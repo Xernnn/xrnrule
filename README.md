@@ -77,7 +77,7 @@ Phone                                        Laptop (Hyprland or KDE Plasma 6)
               \                               /
    your home server: xrnrule-sync (server/): blocks, unlocks, minutes used, bought minutes,
                      history, logos, the status page and updates
-                     xrnloops-sync (from xrnloops): habits and their ticks
+                     xrnloop-sync (from xrnloop): habits and their ticks
 ```
 
 A block is about a thing, not a device: a "YouTube" block can cover the phone app,
@@ -91,7 +91,7 @@ or more of these:
      today's goal, with pause, a five-minute break and end) or from the play button on the laptop's
      page;
    - minutes in a *different* app, such as a reading app, or a plain wait timer;
-   - a habit **linked** to [xrnloops](#habits-and-xrnloops), so only a real tick there counts;
+   - a habit **linked** to [xrnloop](#habits-and-xrnloop), so only a real tick there counts;
    - an **NFC tag** stuck somewhere out of reach (the kitchen, the gym bag): holding the phone
      to it opens the block from any screen. A new tag is read twice, since some cards show a new
      id on every read.
@@ -221,7 +221,7 @@ server behind HTTPS, under a path such as `/xrnrule`. It keeps no logic of its o
   sign-in (see [Security](#security)).
 
 Logins come from an htpasswd file of bcrypt hashes; the same file and session key can serve
-xrnloops-sync, so one sign-in covers both web pages. A device can sign in with a device token
+xrnloop-sync, so one sign-in covers both web pages. A device can sign in with a device token
 of its own instead (`Authorization: Bearer xrndev_…`): one login per device, for the services it
 uses, kept as a SHA-256 in `device-tokens.json` beside the users file and revoked on its own,
 without a restart. A token can't be traded for the pages' cookie. `server/deploy.sh [ssh host]` tests the server,
@@ -298,7 +298,7 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   (`--new-key`; without it a missing key stops the release). **Back it up.** The key is the
   extension's identity: an update signed with another one is refused, and the phone would have to
   install afresh under a new ID.
-- **The app** is the sideload release build, signed with the key it shares with xrnloops
+- **The app** is the sideload release build, signed with the key it shares with xrnloop
   (`../xrn-signing.properties`; the release refuses to go without it, since the phone only takes
   an update signed like the app it has). On the phone, Settings → Updates → **Allow installing
   updates** once. A new build downloads by itself every few hours; a notification and a banner on
@@ -333,7 +333,7 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   Ten wrong passwords (or device tokens) from one address in 15 minutes lock that address out; the address is the
   one Funnel saw, not a header the caller could forge. Uploads are capped at 8 MB, unpacked or
   not.
-- **The web pages** (this status page and the xrnloops habits page, on a host shared with
+- **The web pages** (this status page and the xrnloop habits page, on a host shared with
   other apps) trade the password for a 30-day cookie that no script can read, and keep nothing
   else: a script bug anywhere on the host can't walk off with the password. The cookie only
   counts with a header other sites can't send, and a new password ends every session. The
@@ -361,7 +361,7 @@ the SDK with `local.properties` (`sdk.dir=…`) or `ANDROID_HOME`. The server ne
 
 ```sh
 ./gradlew :domain:test                 # engine unit tests (pure JVM)
-./gradlew :desktop:test                # the laptop daemon (end to end only with python3 + bcrypt and ../xrnloops beside this repo)
+./gradlew :desktop:test                # the laptop daemon (end to end only with python3 + bcrypt and ../xrnloop beside this repo)
 ./gradlew :app:testSideloadDebugUnitTest   # the phone app's unit tests
 ./gradlew :app:assembleSideloadDebug   # full build, with hardcore mode
 ./gradlew :app:assemblePlayDebug       # Play-safe build: no Device Admin
@@ -403,18 +403,18 @@ autostart. NFC only if a block asks for a tag. The Settings screen shows what's 
 links to each one. Sites need the browser extension (above); the app only listens for it on
 `127.0.0.1`.
 
-## Habits, and xrnloops
+## Habits, and xrnloop
 
-Habits live on your server's habit service (xrnloops-sync, from xrnloops, a GPLv3 fork of
+Habits live on your server's habit service (xrnloop-sync, from xrnloop, a GPLv3 fork of
 [Loop Habit Tracker](https://github.com/iSoron/uhabits)). xrnrule
-on the phone and on the laptop, xrnloops and the habits web page all read and write the same
+on the phone and on the laptop, xrnloop and the habits web page all read and write the same
 habits and ticks there, so a habit ticked anywhere opens the blocks that ask for it everywhere.
 Amounts logged on two devices at once add up; nothing needs to be installed next to xrnrule.
 
-xrnloops stays the habit tracker (its list, habit screens, reminders and widgets) and xrnrule
+xrnloop stays the habit tracker (its list, habit screens, reminders and widgets) and xrnrule
 the blocker; they work together through the habit server. xrnrule keeps its own copy of the
 habits, with Loop's rules for scores, streaks and automatic ticks in `:domain`, so blocks can ask
-for a habit on the laptop too. xrnloops tells xrnrule the moment something is ticked in it (a
+for a habit on the laptop too. xrnloop tells xrnrule the moment something is ticked in it (a
 signature-protected broadcast, so both apps must be signed with the same key), and xrnrule asks
 it to sync every half hour, raising an alert when it doesn't answer.
 
@@ -441,7 +441,7 @@ clusters and padlocks, "DO ALL" and the habit rows, the block form, "Block again
 self-paced unlocks, and the block screen's "finish your habits first!". None of its code or
 artwork is in this repo. Where xrnrule goes its own way: one set of blocks shared by the phone,
 a Linux laptop and their browsers; websites through an extension, never Accessibility; habits
-shared with xrnloops; and your own server instead of an account.
+shared with xrnloop; and your own server instead of an account.
 
 ## License
 
