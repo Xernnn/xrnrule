@@ -9,7 +9,7 @@ bought minutes, the daily unlock limit, the 15-minute break and lockdowns are sh
 ```
  xrnrule-desktop (systemd user service, JVM, runs :domain's engine)
    ├─ syncs the shared state with xrnrule-sync     (server/xrnrule-sync.py)
-   ├─ shares habits and ticks with xrnloops-sync   (../xrnloops/server)
+   ├─ shares habits and ticks with xrnloop-sync    (../xrnloop/server)
    ├─ D-Bus  ← KWin script (kwin/): which window is in front; closes blocked ones
    │   (on Hyprland: its own sockets instead, see below)
    └─ http://127.0.0.1:47321
@@ -64,15 +64,15 @@ there at login (`systemctl --user show-environment` shows it); `install.sh` impo
 Edit `~/.config/xrnrule/desktop.properties`:
 
 ```properties
-server=https://your-server        # where xrnrule-sync (/xrnrule) and xrnloops-sync (/xrnloops) live
+server=https://your-server        # where xrnrule-sync (/xrnrule) and xrnloop-sync (/xrnloop) live
 user=you
 passwordFile=~/path/to/a/file/with/the/password   # or password=…
 port=47321
 ```
 
 Then `systemctl --user restart xrnrule-desktop`. The phone uses the same server address with
-`/xrnrule` on the end (xrnrule → Settings → Sync with laptop), and xrnloops uses `/xrnloops`
-(xrnloops → Settings → Sync with home server).
+`/xrnrule` on the end (xrnrule → Settings → Sync with laptop), and xrnloop uses `/xrnloop`
+(xrnloop → Settings → Sync with home server).
 
 Without a server it blocks on the laptop only, and nothing it does reaches the phone.
 
@@ -101,7 +101,7 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
   **Leave this site** starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
   day are in **Settings** on the local page (shared with the phone; easing them waits 60 s).
 - **Unlocking** works as on the phone. Tick or log the habit (on the block's card, the phone, in
-  xrnloops or on the habits web page: they share one habit server), tick a to-do item, or wait
+  xrnloop or on the habits web page: they share one habit server), tick a to-do item, or wait
   out a timer *on the block page*: it stands in
   for the blocked app, as the phone's shield does. Then press **Open**.
 - **When an unlock runs out**, open blocked apps are closed and blocked tabs move to the
@@ -151,7 +151,7 @@ laptop's own first, else the server's copy.
 ## Working on the page
 
 The page is `src/main/resources/web/`; what it shares with the sync server's status page (the
-look `xrn.css`, `ui.js`, Insights `insights.js`, the font, xrnloops' tile) lives in
+look `xrn.css`, `ui.js`, Insights `insights.js`, the font, xrnloop's tile) lives in
 `server/web/` and the build copies it in. To look at it on made-up data, with nothing enforced,
 synced or fetched (never point it at the real data dir):
 

@@ -8,7 +8,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Optional: a signing key shared with xrnloops (both apps must carry the same signature), kept
+// Optional: a signing key shared with xrnloop (both apps must carry the same signature), kept
 // outside both repos in ../xrn-signing.properties (storeFile, storePassword, keyAlias, keyPassword;
 // storeFile relative to that file's folder). Without that file, builds are signed with this
 // machine's debug key.

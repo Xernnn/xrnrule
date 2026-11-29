@@ -304,7 +304,7 @@ class Device(
 }
 
 /**
- * The habit server (`xrnloops-sync.py`, §2.5): a record per habit and per entry, each write takes
+ * The habit server (`xrnloop-sync.py`, §2.5): a record per habit and per entry, each write takes
  * the next seq, and a write naming the version it was made from wins only if that is still the
  * stored one. Everything crosses as JSON, both ways, as on the wire.
  */
@@ -388,7 +388,7 @@ class FakeHabitServer(var dayStartHour: Int = 0) {
         entries.clear(); entries.putAll(backup.third)
     }
 
-    /** Another client (xrnloops, the web app) writing without a base version: the later mtime wins. */
+    /** Another client (xrnloop, the web app) writing without a base version: the later mtime wins. */
     fun put(entry: EntryRecord) = write(HabitWrite(emptyList(), listOf(entry)))
 
     fun put(habit: HabitRecord) = write(HabitWrite(listOf(habit), emptyList()))
