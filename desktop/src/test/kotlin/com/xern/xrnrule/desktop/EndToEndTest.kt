@@ -32,18 +32,18 @@ private const val LOGIN = "pw"
 
 /**
  * Two devices sharing blocks through the real servers: `server/xrnrule-sync.py` and
- * `../xrnloops/server/xrnloops-sync.py`, started on free ports. Both devices are laptop
+ * `../xrnloop/server/xrnloop-sync.py`, started on free ports. Both devices are laptop
  * clients ([SharedSyncClient], [HabitClient]); the phone's `SharedSync` and `HabitSync` make the
  * same rounds against the same servers and merge, so this covers the path an unlock and a tick
  * take between them.
  *
- * Skipped when python3 with bcrypt, or the xrnloops checkout next to this repo, is missing.
+ * Skipped when python3 with bcrypt, or the xrnloop checkout next to this repo, is missing.
  */
 class EndToEndTest {
 
     private val repo = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").isFile }
     private val habitServer = File(repo, "server/xrnrule-sync.py")
-    private val loopServer = File(repo, "../xrnloops/server/xrnloops-sync.py")
+    private val loopServer = File(repo, "../xrnloop/server/xrnloop-sync.py")
     private val dir = Files.createTempDirectory("xrnrule-e2e").toFile()
     private val processes = mutableListOf<Process>()
     private val scopes = mutableListOf<CoroutineScope>()
@@ -63,7 +63,7 @@ class EndToEndTest {
             ProcessBuilder("python3", "-c", "import bcrypt").start().waitFor() == 0
         }.getOrDefault(false)
         assumeTrue("needs python3 with bcrypt", hasPython)
-        assumeTrue("needs ../xrnloops", loopServer.isFile)
+        assumeTrue("needs ../xrnloop", loopServer.isFile)
         val hash = ProcessBuilder("python3", "-c", "import bcrypt; print(bcrypt.hashpw(b'pw', bcrypt.gensalt(4)).decode())")
             .start().inputStream.bufferedReader().readText().trim()
         val users = File(dir, "users").apply { writeText("you:$hash\n") }
@@ -122,7 +122,7 @@ class EndToEndTest {
         conn.setRequestProperty("Authorization", "Basic " + Base64.getEncoder().encodeToString("you:pw".toByteArray()))
         conn.setRequestProperty("Content-Type", "application/json")
         conn.outputStream.use { it.write(body.toByteArray()) }
-        check(conn.responseCode == 200) { "xrnloops-sync answered ${conn.responseCode}" }
+        check(conn.responseCode == 200) { "xrnloop-sync answered ${conn.responseCode}" }
     }
 
     @Test
@@ -166,7 +166,7 @@ class EndToEndTest {
         postHabits(
             """{"habits":[{"uuid":"plank","mtime":$now,"deleted":false,"data":{"name":"Plank","freqNum":1,"freqDen":1,"type":0}}],"entries":[]}""",
         )
-        postHabits("""{"dayStartHour":3,"habits":[],"entries":[]}""") // what xrnloops sends with "Extend the day" on
+        postHabits("""{"dayStartHour":3,"habits":[],"entries":[]}""") // what xrnloop sends with "Extend the day" on
         val laptop = device("laptop", ShiftedClock(hour = 1))
         runBlocking {
             laptop.store.edit { w ->
