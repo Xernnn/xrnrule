@@ -51,9 +51,9 @@ tasks.processResources {
     from(versionFile)
     from(rootProject.file("extension/manifest.json")) { rename { "extension-manifest.json" } }
     // What the local page shares with the sync server's status page (server/web): the look, the
-    // icons, the Insights page, the font and xrnloops' tile. One copy of each, kept there.
+    // icons, the Insights page, the font and xrnloop's tile. One copy of each, kept there.
     from(rootProject.file("server/web")) {
-        include("xrn.css", "ui.js", "insights.js", "MiSansLatinVF.woff2", "xrnloops.svg")
+        include("xrn.css", "ui.js", "insights.js", "MiSansLatinVF.woff2", "xrnloop.svg")
         into("web")
     }
 }
@@ -75,10 +75,10 @@ tasks.test {
         events("failed")
         exceptionFormat = TestExceptionFormat.FULL
     }
-    // ServerIconsTest and EndToEndTest run the sync servers themselves (xrnloops' when it is checked
+    // ServerIconsTest and EndToEndTest run the sync servers themselves (xrnloop's when it is checked
     // out beside this repo). Without them as inputs, a change to a server alone took the last
     // results from the build cache, on CI too, and its tests never ran against it.
-    inputs.files(rootProject.file("server/xrnrule-sync.py"), rootProject.file("../xrnloops/server/xrnloops-sync.py"))
+    inputs.files(rootProject.file("server/xrnrule-sync.py"), rootProject.file("../xrnloop/server/xrnloop-sync.py"))
         .withPropertyName("syncServers")
         .withPathSensitivity(PathSensitivity.NAME_ONLY)
 }

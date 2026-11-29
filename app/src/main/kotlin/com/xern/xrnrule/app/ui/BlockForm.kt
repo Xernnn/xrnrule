@@ -521,9 +521,9 @@ private fun UnlockSections(form: BlockFormState, apps: List<InstalledApp>, store
 
     KindCard(
         icon = Icons.Outlined.Link,
-        // xrnloops' tile names the app.
+        // xrnloop's tile names the app.
         title = "Linked habit",
-        tile = { LoopsTile(size = it) },
+        tile = { LoopTile(size = it) },
         kind = kinds.loop,
         selected = form.loopOn,
         summary = andList(form.links.map { it.name } + form.tasks.filter { it.text.isNotBlank() }.map { it.text }).ifEmpty { "no habit linked yet" },

@@ -397,7 +397,7 @@ object AppLinks {
     fun handle(intent: Intent?) {
         intent?.getStringExtra(EXTRA_FOCUS)?.let { focus.value = it }
         if (intent?.getBooleanExtra(EXTRA_UPDATES, false) == true) updates.value = true
-        // xrnrule://open?block=<id>: xrnloops' lock line and earned banner (LinksContract.OPEN_*).
+        // xrnrule://open?block=<id>: xrnloop's lock line and earned banner (LinksContract.OPEN_*).
         val data = intent?.data
         if (data?.scheme == LinksContract.OPEN_SCHEME && data.host == LinksContract.OPEN_HOST) {
             data.getQueryParameter(LinksContract.OPEN_PARAM_BLOCK)?.takeIf { it.isNotBlank() }?.let { block.value = it }

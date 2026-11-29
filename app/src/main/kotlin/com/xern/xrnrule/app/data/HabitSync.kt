@@ -32,7 +32,7 @@ import java.net.URL
 
 /**
  * Keeps this phone's habits and their entries in step with the habit server (contract §2.5):
- * xrnloops-sync, next to xrnrule-sync on the home server, which xrnloops and the web app use too.
+ * xrnloop-sync, next to xrnrule-sync on the home server, which xrnloop and the web app use too.
  *
  * A round: read every record after [World.habitSyncSeq] (a page at a time) →
  * [BlockEvent.HabitServerPulled], which merges them in (I38) → send what changed here, each
@@ -61,7 +61,7 @@ class HabitSync(
     private val _failingSince = MutableStateFlow<Long?>(null)
     val failingSince: StateFlow<Long?> = _failingSince.asStateFlow()
 
-    /** The habit server: xrnrule-sync's URL with `/xrnloops` for its last part (§2.5). */
+    /** The habit server: xrnrule-sync's URL with `/xrnloop` for its last part (§2.5). */
     val url: String get() = habitServerUrl(settings.url)
 
     fun start() {
@@ -186,7 +186,7 @@ class HabitSync(
 
     private class AuthException : IOException("login refused")
 
-    /** xrnloops-sync's `/api/changes`. Blocking; called on [Dispatchers.IO]. */
+    /** xrnloop-sync's `/api/changes`. Blocking; called on [Dispatchers.IO]. */
     private inner class Api(private val baseUrl: String, user: String, password: String) {
         private val auth = "Basic " + Base64.encodeToString("$user:$password".toByteArray(), Base64.NO_WRAP)
 
@@ -244,11 +244,11 @@ class HabitSync(
         private const val WATCH_IDLE_MS = 1_000L
         private const val WATCH_RETRY_MS = 5_000L
 
-        /** `https://host/xrnrule` → `https://host/xrnloops`; any other URL gets `/xrnloops` on its host. */
+        /** `https://host/xrnrule` → `https://host/xrnloop`; any other URL gets `/xrnloop` on its host. */
         fun habitServerUrl(syncUrl: String): String {
             val url = syncUrl.trim().trimEnd('/')
-            if (url.endsWith("/xrnrule")) return url.removeSuffix("/xrnrule") + "/xrnloops"
-            return runCatching { URL(url).let { u -> "${u.protocol}://${u.authority}/xrnloops" } }.getOrDefault("$url/xrnloops")
+            if (url.endsWith("/xrnrule")) return url.removeSuffix("/xrnrule") + "/xrnloop"
+            return runCatching { URL(url).let { u -> "${u.protocol}://${u.authority}/xrnloop" } }.getOrDefault("$url/xrnloop")
         }
     }
 }

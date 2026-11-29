@@ -69,7 +69,7 @@ if [[ ! -f "$config/xrnrule/desktop.properties" ]]; then
   mkdir -p "$config/xrnrule"
   cat > "$config/xrnrule/desktop.properties" <<'PROPS'
 # xrnrule on the laptop. Leave server empty to block on this laptop only.
-# Both sync services hang off the server: <server>/xrnrule and <server>/xrnloops.
+# Both sync services hang off the server: <server>/xrnrule and <server>/xrnloop.
 server=
 user=
 # Either password=… or a file holding just the password:

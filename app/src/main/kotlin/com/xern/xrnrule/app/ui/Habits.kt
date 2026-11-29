@@ -234,7 +234,7 @@ private fun CountStepper(value: Int, range: IntRange, label: String, onChange: (
 /**
  * The sheet for making or changing a habit: a name, what it measures, how often or how much, a
  * colour and an icon. [kinds] are the kinds on offer (a timer card offers timers only). What it
- * doesn't show (reminder, question, notes) is kept as it was: xrnloops edits those.
+ * doesn't show (reminder, question, notes) is kept as it was: xrnloop edits those.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

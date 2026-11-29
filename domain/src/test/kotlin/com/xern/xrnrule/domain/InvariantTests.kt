@@ -1940,7 +1940,7 @@ class InvariantTests {
 
     @Test
     fun i35_settingAnEntryKeepsItsNote() {
-        // The note was written in xrnloops; the day was then ticked from a block card, set from
+        // The note was written in xrnloop; the day was then ticked from a block card, set from
         // the laptop's page or given a "yesterday" amount, none of which carry notes. The entry was
         // rewritten with none, pushed, and the later mtime won: the note was gone everywhere.
         val clock = FakeClock()

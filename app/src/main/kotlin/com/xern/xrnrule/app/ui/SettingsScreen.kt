@@ -311,8 +311,8 @@ internal fun SettingsContent(summary: SettingsSummary, onOpen: (SettingsPage) ->
             GroupCard {
                 SettingRow("Unlocks", Icons.Outlined.LockOpen, kinds.appTime.color, value = summary.unlocks, first = true, onClick = { onOpen(SettingsPage.UNLOCKS) })
                 SettingRow("Habits", Icons.Outlined.TaskAlt, kinds.habit.color, value = summary.habits, onClick = { onOpen(SettingsPage.HABITS) })
-                // xrnloops' tile stands for its name.
-                SettingRow("", null, kinds.loop.color, value = summary.loop, onClick = onLoop, leading = { LoopsTile(size = 28.dp) }, valueFirst = true)
+                // xrnloop's tile stands for its name.
+                SettingRow("", null, kinds.loop.color, value = summary.loop, onClick = onLoop, leading = { LoopTile(size = 28.dp) }, valueFirst = true)
                 summary.extension?.let {
                     SettingRow("Browser extension", Icons.Outlined.Extension, kinds.blue.color, value = it, onClick = { onOpen(SettingsPage.WEBSITES) })
                 }
@@ -562,7 +562,7 @@ private fun HabitsPage(world: World, deps: SettingsDeps) {
             text = {
                 val used = world.blocksUsing(habit.id)
                 Text(
-                    "It goes from xrnloops and the web app too, with its history." +
+                    "It goes from xrnloop and the web app too, with its history." +
                         if (used.isEmpty()) "" else " ${andList(used.map { it.name })} can't open until you edit ${if (used.size == 1) "it" else "them"}.",
                 )
             },
@@ -594,7 +594,7 @@ private fun StatusLine(text: String, ok: Boolean) {
 
 /**
  * The home-server link that shares unlocks, breaks and blocks with the laptop (contract §2.4), and
- * habits with xrnloops, the web app and the laptop (§2.5): one login for both.
+ * habits with xrnloop, the web app and the laptop (§2.5): one login for both.
  */
 @Composable
 private fun SyncPage(shared: SharedSync, habits: HabitSync) {

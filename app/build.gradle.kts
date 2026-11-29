@@ -8,7 +8,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Optional: a signing key shared with xrnloops (both apps must carry the same signature), kept
+// Optional: a signing key shared with xrnloop (both apps must carry the same signature), kept
 // outside both repos in ../xrn-signing.properties (storeFile, storePassword, keyAlias, keyPassword;
 // storeFile relative to that file's folder). Without that file, builds are signed with this
 // machine's debug key.
@@ -26,8 +26,8 @@ android {
         targetSdk = 35
         // The phone and the self-update channel go by versionCode alone; the name is for people.
         // scripts/release.mjs may raise the code past what the server has, and leaves the name.
-        versionCode = 28
-        versionName = "0.9.0"
+        versionCode = 29
+        versionName = "0.9.1"
     }
 
     buildFeatures {
