@@ -75,10 +75,10 @@ class AppContainer(context: Context) {
         scope = appScope,
     )
 
-    /** Habits and their entries, shared with xrnloops, the web app and the laptop (contract §2.5). */
+    /** Habits and their entries, shared with xrnloop, the web app and the laptop (contract §2.5). */
     val habits = HabitSync(context, store, shared.settings, appScope)
 
-    /** xrnloops, the habit tracker (our Loop fork, `../xrnloops`): its ticks reach us through the habit server. */
+    /** xrnloop, the habit tracker (our Loop fork, `../xrnloop`): its ticks reach us through the habit server. */
     val loop = LoopHabits(context, habits, appScope)
 
     /** New versions of the app from the same home server — real in `sideload`, a no-op in `play`. */

@@ -21,11 +21,11 @@ dưới đây phải có unit test tương ứng trong `:domain/src/test`.
 | **CombineMode** | Chỉ dùng khi `trigger.type == COMBINED`: `AND` (cần cả hai) hoặc `OR` (cần một trong hai). |
 | **Habit app** | `trigger.habitPackages` — app(s) nơi đồng hồ TIMER đếm giờ. Rỗng (mặc định) nghĩa là "đếm giờ trong chính app Target"; nếu khác rỗng, đếm giờ trong (các) app này thay vì Target — cho phép habit "mở app khác N phút để unlock app bị chặn". |
 | **ChecklistItem** | Một mục to-do thuộc một Block (chỉ dùng khi `trigger.type` là `CHECKLIST` hoặc `COMBINED`). |
-| **Habit** | Một habit có tên trong **danh sách habit duy nhất** (`World.habits`), dùng chung giữa các thiết bị qua **habit server** (§2.5), không qua `SharedState`; nhiều block cùng trỏ tới một habit được. Mô hình là của Loop Habit Tracker (xrnloops, bản fork Loop, vẫn là app theo dõi habit riêng) cộng thêm đồng hồ và icon: `kind` `CHECK` (Loop: yes/no), `COUNT` (Loop: số, có `unit`), `TIMER` (Loop: số, đơn vị phút, đếm bằng đồng hồ tập trung, I37); `goal` (số, xem *Lượng*), `targetType` `AT_LEAST`/`AT_MOST` (habit số), `freqNum`/`freqDen` (`CHECK`: `freqNum` lần trong `freqDen` ngày; habit số: `goal` cho mỗi `freqDen` ngày), `color` (chỉ số bảng màu Loop 0–19), `icon`, `question`, `description`, `archived`, `position`, `reminder`. |
+| **Habit** | Một habit có tên trong **danh sách habit duy nhất** (`World.habits`), dùng chung giữa các thiết bị qua **habit server** (§2.5), không qua `SharedState`; nhiều block cùng trỏ tới một habit được. Mô hình là của Loop Habit Tracker (xrnloop, bản fork Loop, vẫn là app theo dõi habit riêng) cộng thêm đồng hồ và icon: `kind` `CHECK` (Loop: yes/no), `COUNT` (Loop: số, có `unit`), `TIMER` (Loop: số, đơn vị phút, đếm bằng đồng hồ tập trung, I37); `goal` (số, xem *Lượng*), `targetType` `AT_LEAST`/`AT_MOST` (habit số), `freqNum`/`freqDen` (`CHECK`: `freqNum` lần trong `freqDen` ngày; habit số: `goal` cho mỗi `freqDen` ngày), `color` (chỉ số bảng màu Loop 0–19), `icon`, `question`, `description`, `archived`, `position`, `reminder`. |
 | **Lượng** | Theo cách mã hóa của Loop: số nguyên **phần nghìn** đơn vị của habit (20 cái = 20 000). Đơn vị của `TIMER` là phút: 1 phút = 1000, nên `ms` của đồng hồ = `ms / 60`. |
 | **Ngày habit** | Ngày mà habit được ghi: ngày local của `now_wall − habitDayStartHour giờ` (`World.habitDayStartHour`, 0–23, lấy từ habit server: Loop "kéo dài ngày qua nửa đêm" = 3). Tick lúc 1 giờ sáng khi giờ bắt đầu là 3 thuộc về hôm trước. Chỉ habit dùng ngày này; block, hạn mức, lịch vẫn theo nửa đêm. |
 | **Habit entry** | `World.habitEntries["habitId@epochDay"]` (ngày habit) = `HabitEntry(value, notes, mtime, seq, dirty, baseValue)`, giữ **toàn bộ** lịch sử. `value` theo Loop: habit `CHECK` có `UNKNOWN=-1`, `NO=0`, `YES_AUTO=1` (Loop tự điền, không bao giờ lưu), `YES_MANUAL=2`, `SKIP=3`; habit số là lượng. `seq`, `dirty`, `baseValue`: sổ sách đồng bộ (I38). |
-| **Habit item** | `ChecklistItem` có `habitId != null`: block cần habit đó. `linkedDay` chọn ngày habit nào được tính: `TODAY` (mặc định) hoặc `YESTERDAY` (habit thường tick cuối ngày). `countsGoal` (habit `CHECK` không hằng ngày, kiểu "3 lần/tuần"): tính cả ngày Loop tự điền vì đã đạt mục tiêu. Xong khi habit có đủ **một phần mở khóa** trong ngày đó mà block này chưa tiêu (I23, I24, I36). User không tick tay được. *Linked item* cũ (`externalHabitId`, khi habit còn nằm ở xrnloops) được đổi thành habit item cùng id (I23). |
+| **Habit item** | `ChecklistItem` có `habitId != null`: block cần habit đó. `linkedDay` chọn ngày habit nào được tính: `TODAY` (mặc định) hoặc `YESTERDAY` (habit thường tick cuối ngày). `countsGoal` (habit `CHECK` không hằng ngày, kiểu "3 lần/tuần"): tính cả ngày Loop tự điền vì đã đạt mục tiêu. Xong khi habit có đủ **một phần mở khóa** trong ngày đó mà block này chưa tiêu (I23, I24, I36). User không tick tay được. *Linked item* cũ (`externalHabitId`, khi habit còn nằm ở xrnloop) được đổi thành habit item cùng id (I23). |
 | **Tag item** | `ChecklistItem` có `tag != null`: block cần điện thoại đọc một thẻ NFC (`Tags.id`: 8 byte đầu SHA-256 của UID, không lưu UID). Chạm tay không tick được, đọc đúng thẻ thì tick (I43). Như mục thường, `done` của nó được chia sẻ, nên quét bằng điện thoại cũng mở được block ở laptop. |
 | **Focus run** | `World.focus`: đồng hồ tập trung đang chạy (hoặc đang dừng) cho một habit `TIMER`. Chỉ ở máy này (I37). |
 | **Credit** | Quyền mở khóa đã kiếm được, có hạn dùng (TTL). |
@@ -176,7 +176,7 @@ tăng `dailyCapMs`, và bắt đầu Pause (I25). Với nhiều luật (I44): b�
 habit vào block chỉ có giờ, thì chặt hơn. Với habit (`BlockEdits.habitLoosens`, chỉ khi có block
 dùng nó): phần mở khóa (I36) nhỏ đi, đổi `kind`, hay tần suất `freqNum/freqDen` của habit `CHECK`
 thấp đi (Loop tự điền nhiều ngày hơn). Xóa habit **không** nới lỏng: habit item của nó ở lại và
-không bao giờ xong nữa (I36), muốn bỏ thì sửa block. Sửa habit ở xrnloops hay web app (§2.5) không
+không bao giờ xong nữa (I36), muốn bỏ thì sửa block. Sửa habit ở xrnloop hay web app (§2.5) không
 qua guard: đó là app theo dõi của chính user. Với các luật mới: thêm một `exceptSites`, tắt hay
 tăng `sessionMs`, giảm `sessionBreakMs`, chuyển `perDevice` sang `true` (mỗi máy có nguyên hạn
 mức), chuyển `selfPaced` sang `true` (mở khóa trải ra cả ngày, I41), bớt một thiết bị khỏi
@@ -337,12 +337,12 @@ một map vẫn là đã xóa. Bản của server thiếu những gì máy này 
 
 ### 2.5 Habit server: danh sách habit chung
 
-Habit và entry đi qua **habit server** (`xrnloops-sync`, trước là server của xrnloops), không qua
+Habit và entry đi qua **habit server** (`xrnloop-sync`, trước là server của xrnloop), không qua
 `xrnrule-sync`: mỗi habit và mỗi (habit, ngày) là một bản ghi riêng có `mtime` và `seq` của server,
-và người viết sau thắng theo từng bản ghi. xrnloops và web app habit cũng ghi
+và người viết sau thắng theo từng bản ghi. xrnloop và web app habit cũng ghi
 vào đây theo cách đó. xrnrule thì ghi kèm `baseSeq` (bản nó dựa vào): server chỉ nhận nếu đó vẫn
 là bản đang lưu, không thì trả bản mới hơn để trộn lại (I38). Server giữ các trường mà người viết
-không gửi (`icon`, `timer` mà xrnloops không biết).
+không gửi (`icon`, `timer` mà xrnloop không biết).
 
 **Một vòng:** đọc các bản ghi mới hơn `World.habitSyncSeq` (theo trang) → `HabitServerPulled` (engine
 trộn từng bản ghi, I38) → đẩy mọi bản ghi `dirty` kèm `baseSeq` → `HabitServerPushed` (bản được
@@ -539,7 +539,7 @@ sealed interface BlockEvent {
   chỉ là thống kê, **không bao giờ** vào engine, nên dừng, hỏng hay xóa nó không qua được giới hạn
   nào. Hạn mức vẫn đếm theo I19 (phần mọi máy cộng lại, trừ `perDevice`), không theo thống kê này;
   máy không dùng (khóa màn hình, ngủ, không chạm phím chuột) chỉ dừng thống kê, không dừng hạn mức.
-- Habit server (`xrnloops-sync`), giao thức HTTP của nó và lúc nào đồng bộ; nhắc nhở, widget, biểu
+- Habit server (`xrnloop-sync`), giao thức HTTP của nó và lúc nào đồng bộ; nhắc nhở, widget, biểu
   đồ — chi tiết lớp ngoài; engine chỉ nhận `HabitServerPulled`/`HabitServerPushed` (§2.5). Luật
   điểm số, chuỗi ngày và tự điền của Loop nằm ở `LoopRules` trong `:domain` (port từ Loop, test bằng
   số liệu test của Loop), dùng chung cho engine (I23) và biểu đồ.

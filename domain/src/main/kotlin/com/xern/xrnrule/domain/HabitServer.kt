@@ -7,7 +7,7 @@ import java.time.format.DateTimeParseException
 
 /*
  * The habit server's records (contract §2.5) and how this device's habits and entries merge
- * with them (I38). The shapes match `xrnloops-sync.py`'s JSON; the phone and the laptop both
+ * with them (I38). The shapes match `xrnloop-sync.py`'s JSON; the phone and the laptop both
  * send and read them, so they live here, next to the rules that use them.
  */
 

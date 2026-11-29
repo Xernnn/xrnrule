@@ -311,7 +311,7 @@ class DesktopTest {
         val config = Config.load(props)
         assertEquals("secret", config.password)
         assertEquals("https://example.org/xrnrule", config.ruleUrl)
-        assertEquals("https://example.org/xrnloops", config.loopUrl)
+        assertEquals("https://example.org/xrnloop", config.loopUrl)
         assertEquals("http://127.0.0.1:40000", config.localUrl)
         assertTrue(config.syncConfigured)
         assertTrue(config.openBlockPage)
@@ -326,7 +326,7 @@ class DesktopTest {
         assertTrue(config("https://home.example.org").syncConfigured)
         assertTrue(config("http://127.0.0.1:5232").syncConfigured)
         assertTrue(config("http://localhost:5232").syncConfigured)
-        assertFalse(config("https://home.example.org").copy(loopUrl = "http://home.example.org/xrnloops").syncConfigured)
+        assertFalse(config("https://home.example.org").copy(loopUrl = "http://home.example.org/xrnloop").syncConfigured)
     }
 
     @Test

@@ -52,15 +52,15 @@ htpasswd file (Radicale's works as-is, so the calendar password is the sync pass
 The devices send Basic auth with every request, or a device token, `Authorization: Bearer
 xrndev_...`: a login of its own for one device and the services it names, which the server's
 owner makes and revokes in device-tokens.json beside the users file (see DeviceTokens). A token
-for other services only is answered 403. The web pages (this status page, the xrnloops
+for other services only is answered 403. The web pages (this status page, the xrnloop
 web app on the same host) sign in once and then carry an HttpOnly cookie, `xrn_session`, so the
 password never sits where a page's script could read it: the host is shared with other apps,
 and a script bug in any of them could read the pages' storage. The cookie counts only with an
 `X-Xrn-Client` header, which another site's page can't send. It's signed with `session.key`,
-made next to the users file on first start, which xrnloops-sync shares, so either sign-in works
+made next to the users file on first start, which xrnloop-sync shares, so either sign-in works
 for both. A new password ends every session; so does deleting session.key. Signing out ends that
 one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would have run out,
-a list that xrnhub, xrnloops-sync and xrninsta (which take the same cookie) also write to and refuse.
+a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write to and refuse.
 
     python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/radicale/users \
         --web ~/xrnrule-sync/web
@@ -255,7 +255,7 @@ def check_login(header):
 
 def load_session_key():
     """The key that signs login cookies: random, made on first start next to the users file, so
-    every server reading that file (xrnloops-sync too) takes the others' cookies."""
+    every server reading that file (xrnloop-sync too) takes the others' cookies."""
     path = os.path.join(os.path.dirname(args.users), "session.key")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -292,7 +292,7 @@ def session_mac(body, tag):
 
 def signed_out_path():
     """The cookies signed out on any server that shares the users file and session.key (xrnhub,
-    xrnloops-sync and xrninsta too): {sha256 of the cookie: when it would have run out}, beside them."""
+    xrnloop-sync and xrnins too): {sha256 of the cookie: when it would have run out}, beside them."""
     return os.path.join(os.path.dirname(args.users), "signed-out.json")
 
 
@@ -422,7 +422,7 @@ def end_session(cookie_header):
 
 
 def session_cookie(value, max_age):
-    # Path=/: the xrnloops web app (/xrnloops) signs in for this page too.
+    # Path=/: the xrnloop web app (/xrnloop) signs in for this page too.
     return f"{SESSION_COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
 
 
@@ -442,7 +442,7 @@ class DeviceTokens:
     users file, which no server writes:
 
         {"tokens": [{"id": "<8 hex>", "user": "alex", "device": "laptop",
-                     "services": ["xrnloops", "xrnrule"], "sha256": "<SHA-256 of the secret, hex>",
+                     "services": ["xrnloop", "xrnrule"], "sha256": "<SHA-256 of the secret, hex>",
                      "created": <unix seconds>}]}
 
     Only the secret's SHA-256 is kept, so a copy of the file signs no one in; the secret is 32
