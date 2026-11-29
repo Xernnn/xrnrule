@@ -46,11 +46,11 @@ import java.util.Properties
 /**
  * `~/.config/xrnrule/desktop.properties`:
  *
- *     server=https://your-server         # both sync services hang off it: /xrnrule, /xrnloops
+ *     server=https://your-server         # both sync services hang off it: /xrnrule, /xrnloop
  *     user=you
  *     passwordFile=~/.config/xrnrule/password   # a file holding just the password; or password=...
  *     port=47321                         # the local page and the browser extension's door
- *     # ruleUrl=… / loopUrl=…           # only if the two services don't live at server/xrnrule, server/xrnloops
+ *     # ruleUrl=… / loopUrl=…           # only if the two services don't live at server/xrnrule, server/xrnloop
  *     # openBlockPage=false              # don't open the block page when a blocked app is closed
  *
  * Without a server the daemon still enforces, just on its own.
@@ -62,7 +62,7 @@ data class Config(
     val port: Int,
     val dataDir: File,
     val ruleUrl: String = "$server/xrnrule",
-    val loopUrl: String = "$server/xrnloops",
+    val loopUrl: String = "$server/xrnloop",
     val openBlockPage: Boolean = true,
     /** Where the password came from, when `passwordFile` named it. */
     val passwordFile: File? = null,
@@ -118,7 +118,7 @@ data class Config(
                 port = props.getProperty("port")?.toIntOrNull() ?: DEFAULT_PORT,
                 dataDir = path(props.getProperty("dataDir") ?: "$dataHome/xrnrule"),
                 ruleUrl = props.getProperty("ruleUrl")?.trim()?.trimEnd('/') ?: "$server/xrnrule",
-                loopUrl = props.getProperty("loopUrl")?.trim()?.trimEnd('/') ?: "$server/xrnloops",
+                loopUrl = props.getProperty("loopUrl")?.trim()?.trimEnd('/') ?: "$server/xrnloop",
                 openBlockPage = props.getProperty("openBlockPage")?.trim() != "false",
                 passwordFile = passwordFile.takeIf { props.getProperty("password") == null },
             )
