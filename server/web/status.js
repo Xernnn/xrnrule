@@ -1,7 +1,7 @@
 // xrnrule status page: a read-only view of the state the phone and the laptop share
 // (docs/domain-contract.md §2.4), kept live with a long-poll, and Insights: both devices' event
 // log and limit use as this server keeps them (/events, /limits). It shares its login with the
-// xrnloops web app on the same server: a cookie either page's sign-in sets, which no script can
+// xrnloop web app on the same server: a cookie either page's sign-in sets, which no script can
 // read (xrnrule-sync.py, "/session"). The password itself is never kept. The look, the icons and
 // Insights are shared with the laptop's local page (the desktop build copies them). The real icons
 // of what blocks cover come from this server too (/icons, which the phone and the laptop fill).
@@ -12,7 +12,9 @@ import { normalizeBlocks, mergeShared, renderInsights, dayByBlock, dayLine, cloc
 
 const KEY_SIGNED_IN = "xrn.signedIn"; // a hint only: whether to try the cookie or show the form
 const KEY_USER = "xrn.user"; // the name last signed in with here, to fill in the form next time
-const KEY_OLD_AUTH = "xrnloops.auth"; // the password, as these pages kept it before the cookie
+// The password, as these pages kept it before the cookie: boot() trades it for one and drops it.
+// A key that browsers already hold, so it keeps the name it was written under (xrnloop was xrnloops).
+const KEY_OLD_AUTH = "xrnloops.auth";
 const KEY_INSIGHTS = "xrnrule.insights";
 const HEADERS = { "X-Xrn-Client": "web" }; // what makes the cookie count
 const DAY = 86_400_000;
@@ -379,7 +381,7 @@ function header() {
     h("span", { class: "spacer" }),
     h("span", { class: `sync${online ? "" : " off"}`, title: updated.at ? `Updated ${whenFmt.format(new Date(updated.at))}${updated.by ? ` · ${updated.by}` : ""}` : "Not synced" },
       !online && icon("cloudOff"), h("span", {}, online ? "Live" : "Offline")),
-    h("a", { class: "app-link", href: "../xrnloops/", title: "xrnloops" }, h("img", { src: "xrnloops.svg", alt: "xrnloops" })),
+    h("a", { class: "app-link", href: "../xrnloop/", title: "xrnloop" }, h("img", { src: "xrnloop.svg", alt: "xrnloop" })),
     h("button", { class: "icon-btn", type: "button", title: "Sign out", "aria-label": "Sign out", onclick: () => signOut("") }, icon("logout"))));
 }
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- xrnloops' tile (xrnhub/web/apps/xrnloops.svg): its green, the "xrn" stroke and the white
-     loop arrow. Where xrnrule links to xrnloops, this stands for its name. -->
+<!-- xrnloop's tile (xrnhub/web/apps/xrnloop.svg): its green, the "xrn" stroke and the white
+     loop arrow. Where xrnrule links to xrnloop, this stands for its name. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="32dp"
     android:height="32dp"

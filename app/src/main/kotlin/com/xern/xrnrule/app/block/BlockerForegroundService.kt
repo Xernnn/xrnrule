@@ -396,9 +396,9 @@ class BlockerForegroundService : LifecycleService() {
                 if (blocksStuck) add("Blocks and unlocks (${container.shared.status.value?.message ?: "failing"}): xrnrule → Settings → Sync with laptop.")
                 if (habitsStuck) add("Habits (${container.habits.status.value?.message ?: "failing"}): xrnrule → Settings → Sync with laptop.")
                 if (loopUnreachable) {
-                    add("xrnloops doesn't answer: turn on its Autostart (phone Settings → Apps → xrnloops).")
+                    add("xrnloop doesn't answer: turn on its Autostart (phone Settings → Apps → xrnloop).")
                 } else if (loopStuck) {
-                    add("xrnloops: its Settings → Sync with home server.")
+                    add("xrnloop: its Settings → Sync with home server.")
                 }
             }
             notifications.alert(

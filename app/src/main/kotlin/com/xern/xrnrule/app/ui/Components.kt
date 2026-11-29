@@ -215,10 +215,10 @@ fun BrandTile(modifier: Modifier = Modifier, size: Dp = 30.dp) {
     Image(painterResource(R.drawable.tile_xrnrule), contentDescription = "xrnrule", modifier = modifier.size(size))
 }
 
-/** xrnloops' tile, standing for its name where xrnrule names or links to it. */
+/** xrnloop's tile, standing for its name where xrnrule names or links to it. */
 @Composable
-fun LoopsTile(modifier: Modifier = Modifier, size: Dp = 28.dp) {
-    Image(painterResource(R.drawable.tile_xrnloops), contentDescription = "xrnloops", modifier = modifier.size(size))
+fun LoopTile(modifier: Modifier = Modifier, size: Dp = 28.dp) {
+    Image(painterResource(R.drawable.tile_xrnloop), contentDescription = "xrnloop", modifier = modifier.size(size))
 }
 
 /**
