@@ -21,22 +21,23 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * The link's other direction: which xrnloops habits unlock which block here, so xrnloops' habit
+ * The link's other direction: which xrnloop habits unlock which block here, so xrnloop's habit
  * list can say "Social · 30 min" (locked), "Social · till 14:30" (open) or "Social · 12 min left"
  * (open, self-paced: I41) under a habit.
- * xrnloops keeps an identical copy of these constants
- * (`org.isoron.uhabits.xrnrule.XrnruleLinksContract`, `../xrnloops/.../xrnrule/XrnruleLinks.kt`);
+ * xrnloop keeps an identical copy of these constants
+ * (`org.isoron.uhabits.xrnrule.XrnruleLinksContract`, `../xrnloop/.../xrnrule/XrnruleLinks.kt`);
  * change both together.
  *
  * - Read: `content://com.xern.xrnrule.links/links` ([LoopLinksProvider]), one row per habit item
  *   of every enabled habit block. Guarded by [LoopContract.PERMISSION], like the rest of the link.
- * - Push: [ACTION_LINKS_CHANGED] to xrnloops when a row would change ([LoopLinks.start]). No data;
- *   xrnloops reads the provider again.
+ * - Push: [ACTION_LINKS_CHANGED] to xrnloop when a row would change ([LoopLinks.start]). No data;
+ *   xrnloop reads the provider again. The old app, under its old id, hears its own old action
+ *   ([LoopContract.APPS]).
  */
 object LinksContract {
     const val AUTHORITY = "com.xern.xrnrule.links"
     const val PATH_LINKS = "links"
-    const val ACTION_LINKS_CHANGED = "com.xern.xrnloops.action.LINKS_CHANGED"
+    const val ACTION_LINKS_CHANGED = "com.xern.xrnloop.action.LINKS_CHANGED"
 
     /** The habit's id, which is Loop's `uuid` (the habit server shares it). */
     const val COLUMN_HABIT_UUID = "habit_uuid"
@@ -83,7 +84,7 @@ object LinksContract {
 /**
  * One provider row, before app labels are looked up. Also what [LoopLinks] compares, so it leaves
  * out a self-paced unlock's use left: that changes every second the blocked app is used, and
- * xrnloops reads it again anyway when it comes to the front.
+ * xrnloop reads it again anyway when it comes to the front.
  */
 data class LinkRow(
     val habitId: String,
@@ -148,22 +149,24 @@ object LoopLinks {
     )
 
     /**
-     * From [XrnruleApp.onCreate]: tells xrnloops whenever a row changes (a block opens or closes,
-     * gains or loses a habit), once at start too, since xrnloops may hold rows from before.
+     * From [XrnruleApp.onCreate]: tells xrnloop whenever a row changes (a block opens or closes,
+     * gains or loses a habit), once at start too, since xrnloop may hold rows from before. It goes
+     * to each id the habit app may have; one that isn't installed gets nothing.
      */
     fun start(app: XrnruleApp) {
         val store = app.container.store
         scope.launch {
             store.world.map { rows(it) }.distinctUntilChanged().collect {
-                val intent = Intent(LinksContract.ACTION_LINKS_CHANGED).setPackage(LoopContract.LOOP_PACKAGE)
-                app.sendBroadcast(intent, LoopContract.PERMISSION)
+                for (loop in LoopContract.APPS) {
+                    app.sendBroadcast(Intent(loop.linksChanged).setPackage(loop.packageName), LoopContract.PERMISSION)
+                }
             }
         }
     }
 }
 
 /**
- * Read-only: xrnloops (same key, [LoopContract.PERMISSION]) reads its habits' blocks here. Only
+ * Read-only: xrnloop (same key, [LoopContract.PERMISSION]) reads its habits' blocks here. Only
  * ever reads [com.xern.xrnrule.app.data.WorldStore.world]'s current value, from a binder thread.
  */
 class LoopLinksProvider : ContentProvider() {

@@ -25,7 +25,7 @@ class XrnruleApp : Application() {
         Appearance.init(this)
         CornerClockLook.init(this)
         container = AppContainer(this)
-        // xrnloops' habit list shows what each habit unlocks here; tell it when that changes.
+        // xrnloop's habit list shows what each habit unlocks here; tell it when that changes.
         LoopLinks.start(this)
         // The engine's core loop lives in the service so it survives the UI being gone.
         BlockerForegroundService.start(this)

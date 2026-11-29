@@ -22,7 +22,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Link to xrnloops, our Loop Habit Tracker fork (../xrnloops). The Loop build declares the same
+    <!-- Link to xrnloop, our Loop Habit Tracker fork (../xrnloop). The Loop build declares the same
          signature permission, so either app can be installed first; both need the same key. -->
     <permission
         android:name="com.xern.xrnrule.permission.HABITS"
@@ -113,7 +113,7 @@
             </intent-filter>
         </service>
 
-        <!-- xrnloops reads which of its habits unlock which block (loop/LoopLinks.kt); only our Loop build can. -->
+        <!-- xrnloop reads which of its habits unlock which block (loop/LoopLinks.kt); only our Loop build can. -->
         <provider
             android:name=".loop.LoopLinksProvider"
             android:authorities="com.xern.xrnrule.links"
