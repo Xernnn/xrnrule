@@ -747,7 +747,7 @@ function buildForm(b) {
         const on = d.linked.has(x.uuid);
         return h("label", {},
           h("input", { type: "checkbox", checked: on, onchange: (e) => { e.target.checked ? d.linked.set(x.uuid, { uuid: x.uuid, name: x.name, yesterday: false }) : d.linked.delete(x.uuid); rebuildForm(); } }),
-          h("img", { class: "favicon", src: "/xrnloops.svg", alt: "" }),
+          h("img", { class: "favicon", src: "/xrnloop.svg", alt: "" }),
           x.name,
           on && h("small", {}, h("label", { class: "check inline" }, h("input", { type: "checkbox", class: "pick", checked: d.linked.get(x.uuid).yesterday, onchange: (e) => (d.linked.get(x.uuid).yesterday = e.target.checked) }), "yesterday's tick")));
       }) : h("div", { class: "note" }, "No habits yet"))
@@ -773,7 +773,7 @@ function buildForm(b) {
               const x = habits.find((y) => y.uuid === chosen?.value);
               if (x) itemOp({ op: "link", habit: { uuid: x.uuid, name: x.name } });
             },
-          }, h("img", { class: "favicon", src: "/xrnloops.svg", alt: "" }), "Link habit"))),
+          }, h("img", { class: "favicon", src: "/xrnloop.svg", alt: "" }), "Link habit"))),
       field(`Block again after (minutes, up to ${min(state.dailyCapMs)} a day)`, number("unlockMin", { max: min(state.dailyCapMs) })),
       field("Counted as", seg("selfPaced", [[false, "Timer"], [true, "Self paced"]])));
   } else if (mode === "SCHEDULE") {
@@ -1025,8 +1025,8 @@ function settingsView() {
       h("button", { type: "button", class: theme === v ? "on" : "", "data-key": `theme:${v}`, onclick: () => { saveTheme(THEME_KEY, v); render(); } }, label)))),
     row(icon("desktop"), "Windows", windows[1], null, windows[0]),
     row(icon("extension"), "Browser extension", ext[1], null, ext[0]),
-    state.habitsUrl && h("a", { class: "srow", href: state.habitsUrl, target: "_blank" }, h("span", { class: "lead" }, h("img", { src: "/xrnloops.svg", alt: "" })),
-      h("div", { class: "stitle" }, h("span", {}, "xrnloops"), h("small", { class: state.loop?.ok === false ? "bad" : "" }, state.loop?.ok === false ? state.loop.message : "Synced")), icon("openNew")),
+    state.habitsUrl && h("a", { class: "srow", href: state.habitsUrl, target: "_blank" }, h("span", { class: "lead" }, h("img", { src: "/xrnloop.svg", alt: "" })),
+      h("div", { class: "stitle" }, h("span", {}, "xrnloop"), h("small", { class: state.loop?.ok === false ? "bad" : "" }, state.loop?.ok === false ? state.loop.message : "Synced")), icon("openNew")),
     row(icon("lockOpen"), "Unlock time a day", null, h("span", { class: "val num" }, `${min(state.dailyCapMs)} min`)),
     row(icon("desktop"), "Version", state.version ?? "–")));
   settingsPage.bar.replaceChildren(settingsDirty ? h("div", { class: "savebar" },
@@ -1186,7 +1186,7 @@ function header() {
     h("span", { class: "spacer" }),
     onBlockPage ? h("a", { class: "btn outline", href: "/" }, "All blocks") : [
       sync && h("span", { class: `sync ${sync[0]}`, title: state.sync?.message ?? sync[2] }, icon(sync[1]), h("span", {}, sync[2])),
-      state?.habitsUrl && h("a", { class: "app-link", href: state.habitsUrl, target: "_blank", title: "xrnloops" }, h("img", { src: "/xrnloops.svg", alt: "xrnloops" })),
+      state?.habitsUrl && h("a", { class: "app-link", href: state.habitsUrl, target: "_blank", title: "xrnloop" }, h("img", { src: "/xrnloop.svg", alt: "xrnloop" })),
     ]));
 }
 

@@ -211,7 +211,7 @@ class Kinds(private val dark: Boolean, private val surface: Color) {
     val timer = kind(0xFFE0473A, 0xFFDC2626)
     /** Minutes in other apps. */
     val appTime = kind(0xFF40C8E0, 0xFF0891B2)
-    /** xrnloops habits. */
+    /** xrnloop habits. */
     val loop = kind(0xFFA78BFA, 0xFF7C3AED)
     /** Daily limits. */
     val limit = kind(0xFFFFD60A, 0xFFCA8A04)

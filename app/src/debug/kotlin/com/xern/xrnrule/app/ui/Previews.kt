@@ -388,9 +388,9 @@ fun LauncherIconPreview() = Frame {
 fun TilesPreview() = Frame {
     Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
         BrandTile(size = 64.dp)
-        LoopsTile(size = 64.dp)
+        LoopTile(size = 64.dp)
         BrandTile(size = 30.dp)
-        LoopsTile(size = 28.dp)
+        LoopTile(size = 28.dp)
     }
 }
 
