@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
  * - Read: `content://com.xern.xrnrule.links/links` ([LoopLinksProvider]), one row per habit item
  *   of every enabled habit block. Guarded by [LoopContract.PERMISSION], like the rest of the link.
  * - Push: [ACTION_LINKS_CHANGED] to xrnloop when a row would change ([LoopLinks.start]). No data;
- *   xrnloop reads the provider again. The old app, under its old id, hears its own old action
+ *   xrnloop reads the provider again. Each id the habit app may have hears its own action
  *   ([LoopContract.APPS]).
  */
 object LinksContract {
