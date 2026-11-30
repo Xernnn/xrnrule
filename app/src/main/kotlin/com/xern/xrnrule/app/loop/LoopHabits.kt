@@ -23,13 +23,6 @@ object LoopContract {
     const val LOOP_PACKAGE = "com.xern.xrnloop"
     const val AUTHORITY = "$LOOP_PACKAGE.provider"
 
-    /**
-     * Transitional: xrnloop's id before it was renamed (2026-11-30). The renamed app installs as a
-     * new one beside it, and the old one goes once its first sync has brought the habits back; till
-     * then a tick can be made in either. Remove this and [APPS]' second entry once no phone has it.
-     */
-    const val OLD_LOOP_PACKAGE = "com.xern.xrnloops"
-
     /** Signature permission both apps declare: only apps signed with the same key can talk. */
     const val PERMISSION = "com.xern.xrnrule.permission.HABITS"
     const val ACTION_HABITS_CHANGED = "com.xern.xrnrule.action.HABITS_CHANGED"
@@ -42,12 +35,11 @@ object LoopContract {
     const val KEY_SYNCED = "synced"
 
     /**
-     * The habit app under each id it may have, the current one first. Its fork names its provider
-     * and its links action after the id, so the old app has the old ones.
+     * The habit app under each id it may have. Its fork names its provider and its links action
+     * after the id.
      */
     val APPS = listOf(
         LoopApp(LOOP_PACKAGE, AUTHORITY, LinksContract.ACTION_LINKS_CHANGED),
-        LoopApp(OLD_LOOP_PACKAGE, "$OLD_LOOP_PACKAGE.provider", "$OLD_LOOP_PACKAGE.action.LINKS_CHANGED"),
     )
 }
 
@@ -66,7 +58,7 @@ enum class LoopStatus { NOT_INSTALLED, NO_ACCESS, READY }
  * background nor answers.
  *
  * Nothing here unlocks anything: a block only counts ticks it reads from the habit server, so the
- * habit app missing, renamed or under its old id ([LoopContract.APPS]) changes what Settings and
+ * habit app missing or under another id ([LoopContract.APPS]) changes what Settings and
  * the alerts say, never a limit.
  */
 class LoopHabits(
@@ -91,7 +83,7 @@ class LoopHabits(
         else -> LoopStatus.READY
     }
 
-    /** The habit app's own screen: the renamed app's, or the old one's while only that is here. */
+    /** The habit app's own screen. */
     fun launchIntent(): Intent? =
         LoopContract.APPS.firstNotNullOfOrNull { context.packageManager.getLaunchIntentForPackage(it.packageName) }
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -107,8 +99,8 @@ class LoopHabits(
 
     /**
      * Asks xrnloop to sync with the home server now (it waits up to ~5 s), instead of whenever
-     * it would have. Older builds, or one with sync off, answer null or `synced = false`. While the
-     * old id is installed too, both are asked: a tick made in either has to reach the server.
+     * it would have. Older builds, or one with sync off, answer null or `synced = false`. Each
+     * installed id is asked: a tick made in any has to reach the server.
      */
     private fun pushFromLoop() {
         val apps = if (hasAccess()) installed() else emptyList()
@@ -134,7 +126,7 @@ class LoopHabits(
     private fun hasAccess(): Boolean =
         context.checkSelfPermission(LoopContract.PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    /** The habit app's ids this phone has: the renamed app, the old one, both for a while, or none. */
+    /** The habit app's ids this phone has, or none. */
     private fun installed(): List<LoopApp> = LoopContract.APPS.filter { app ->
         runCatching { context.packageManager.getPackageInfo(app.packageName, 0) }.isSuccess
     }
@@ -152,9 +144,8 @@ internal data class SyncAnswer(val configured: Boolean, val synced: Boolean)
 
 /**
  * What the installed habit apps' answers to a sync add up to (null: that one didn't answer). With
- * one installed it is that one's answer, as before the rename; with both ids installed, either one
- * going quiet or failing is said, as it would be on its own. None installed is fine and reachable:
- * there is nothing to ask.
+ * one installed it is that one's answer; with more, any one going quiet or failing is said, as it
+ * would be on its own. None installed is fine and reachable: there is nothing to ask.
  */
 internal data class LoopHealth(val unreachable: Boolean, val fine: Boolean) {
     companion object {
