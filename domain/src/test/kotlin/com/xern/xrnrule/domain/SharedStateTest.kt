@@ -207,6 +207,41 @@ class SharedStateTest {
     }
 
     @Test
+    fun locks_aOneSidedHabitBlockThatOpensALockedOneIsRefused() {
+        // I6: any UNLOCKED HABIT block opens its targets for every HABIT block on them. Both forms
+        // refuse a block that would open a locked one (BlockEdits.opens), but a block written into
+        // the laptop's world.json, or the server's copy, came through: one with a task you tick
+        // yourself, on the locked block's app, opened that app in a tap for the rest of the lock.
+        val lock = BlockLock(untilWall = t + 30 * DAY_MS, setAtWall = t - DAY_MS)
+        val strict = timerBlock("strict", target = "com.insta", requiredMs = 60L * 60_000).copy(editedAtWall = t - DAY_MS, lock = lock)
+        val other = checklistBlock("other", target = "com.other").copy(editedAtWall = t - DAY_MS)
+        val otherItems = items("other", 1)
+        val base = SharedState(blocks = mapOf("strict" to strict, "other" to other), items = otherItems.associateBy { it.id })
+        fun oneSided(changed: SharedState): SharedState {
+            val fromThere = merge(base, base, changed)
+            assertEquals("the same either way round", fromThere, merge(base, changed, base))
+            return fromThere
+        }
+
+        val easy = checklistBlock("easy", target = "com.insta").copy(editedAtWall = t)
+        val easyItems = items("easy", 1)
+        val made = oneSided(base.copy(blocks = base.blocks + ("easy" to easy), items = base.items + easyItems.associateBy { it.id }))
+        assertNull("a new block on its app is refused", made.blocks["easy"])
+        assertTrue("with its tasks", made.items.keys.none { it.startsWith("easy") })
+
+        val given = other.copy(targetPackages = setOf("com.other", "com.insta"), editedAtWall = t)
+        val widened = oneSided(base.copy(blocks = base.blocks + ("other" to given)))
+        assertEquals("another block given its app is back as it was", other, widened.blocks.getValue("other"))
+
+        // What doesn't reach the locked block's targets stands, and so does all of it once the lock ends.
+        val apart = easy.copy(targetPackages = setOf("com.apart"))
+        val elsewhere = oneSided(base.copy(blocks = base.blocks + ("easy" to apart), items = base.items + easyItems.associateBy { it.id }))
+        assertEquals(apart, elsewhere.blocks["easy"])
+        val after = SharedState.merge(base, base, base.copy(blocks = base.blocks + ("easy" to easy)), nowWall = lock.untilWall)
+        assertEquals(easy, after.blocks["easy"])
+    }
+
+    @Test
     fun locks_anEmergencyUnlockWithItsLogEntryGoesThrough() {
         with(LockedBlock()) {
             val ended = block.copy(lock = BlockLock(t, t), dailyAllowanceMs = 120 * minutes, editedAtWall = t + 1)

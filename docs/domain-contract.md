@@ -265,6 +265,11 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
   `checklistEditedAtWall` của bên đó). Checklist của nó cũng vậy: bên đó đổi checklist theo cách nới
   lỏng (`itemsLoosen`, cả xóa block) thì checklist về như `base`, còn tick và phần đã tiêu vẫn tính
   (như hàng checklist item). Bản của bên kia đứng, và máy này đẩy lại kết quả.
+- Mở block khác (I6, §2.3) cũng vậy: một block `HABIT` mà một bên tạo, hay đổi (cấu hình hay
+  checklist), so với `base` để unlock của nó mở thêm target của một block `HABIT` đang khóa như trên
+  (`BlockEdits.opens`, so với các block của `base`) bị từ chối: block mới bị bỏ cùng checklist của
+  nó, block đã có về như `base` (giữ khóa của bên đó; checklist về như `base` chỉ khi nó bị nới
+  lỏng). Hai form đều từ chối lần lưu đó; chỉ bản sửa tay mới có nó.
 - Trừ khi bên đó đã **mở khẩn cấp** khóa ấy (I40): khóa của nó có `untilWall == setAtWall`,
   `setAtWall` không sớm hơn khóa đang giữ, và `emergencyLog` có `"blockId@setAtWall"` trong
   `Defaults.EMERGENCY_UNLOCKS` mục đầu của nó (theo giờ, rồi theo khóa): thêm mục vào nhật ký không
