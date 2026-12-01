@@ -314,6 +314,20 @@ class BlockDraftTest {
     }
 
     @Test
+    fun aHabitItemAskingForAnotherHabitOrNoneLoosens() {
+        // An item keeps its id while what it asks for changes only in a copy written by hand (the
+        // forms make a new item for a new habit): the laptop's world.json or the server's copy. A
+        // locked block's "gym" item pointed at a habit ticked in a tap, or made a task you tick
+        // yourself, went through the lock (I39) and the merge as no change at all.
+        val item = ChecklistItem(id = "i", blockId = "b", text = "gym", order = 0, habitId = "gym")
+        assertTrue("another habit", itemsLoosen(listOf(item), listOf(item.copy(habitId = "water"))))
+        assertTrue("a task ticked by hand", itemsLoosen(listOf(item), listOf(item.copy(habitId = null))))
+        val linked = ChecklistItem(id = "i", blockId = "b", text = "gym", order = 0, externalHabitId = "gym")
+        assertFalse("an old linked item made a habit item (I23) is the same habit", itemsLoosen(listOf(linked), listOf(item)))
+        assertFalse("a habit on a task", itemsLoosen(listOf(item.copy(habitId = null)), listOf(item)))
+    }
+
+    @Test
     fun anEditKeepsStateAndLock_andADeleteTakesEverything() {
         val clock = FakeClock()
         val (block, items) = made(habitBlock)

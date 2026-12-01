@@ -169,7 +169,8 @@ chuẩn (bỏ target, giảm timer, giảm số mục `CHECKLIST` cần (`requir
 nhiều nhất), `AND → OR`, đổi habit app, tăng thời gian mở khóa / TTL / hạn mức (kể cả đổi mode
 sang một mode không có hạn mức, `hasLimit`, dù các số hạn mức còn ghi trên block),
 giảm độ dài lockdown, đổi lịch, `HARDCORE → SOFT`, đổi mode hay loại trigger). Ngoài ra cũng
-là nới lỏng: xóa block, xóa một mục checklist, đổi `linkedDay`/`countsGoal` của habit item,
+là nới lỏng: xóa block, xóa một mục checklist, đổi habit mà habit item đòi (sang habit khác, hay
+bỏ habit thành mục tick tay), đổi `linkedDay`/`countsGoal` của habit item,
 tăng `dailyCapMs`, và bắt đầu Pause (I25). Với nhiều luật (I44): bỏ hay đổi giờ chặn (kể cả
 `schedule` của `SCHEDULE`), bỏ habit, thêm habit vào block có hạn mức theo thứ tự hạn mức trước
 (thêm một đường vượt hạn mức), thêm hạn mức ngày vào block `HABIT` theo thứ tự hạn mức trước
