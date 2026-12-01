@@ -207,6 +207,20 @@ class SharedStateTest {
     }
 
     @Test
+    fun locks_aHabitItemPointedAtAnotherHabitIsRefused() {
+        with(LockedBlock()) {
+            val gym = ChecklistItem(id = "a1-gym", blockId = "a1", text = "gym", order = 3, habitId = "gym")
+            val agreed = state(block, todos + gym)
+            for (easier in listOf(gym.copy(habitId = "water"), gym.copy(habitId = null))) {
+                val handWritten = state(block.copy(checklistEditedAtWall = t), todos + easier)
+                for (merged in listOf(SharedState.merge(agreed, agreed, handWritten, nowWall = t), SharedState.merge(agreed, handWritten, agreed, nowWall = t))) {
+                    assertEquals("gym", merged.items.getValue("a1-gym").habitId)
+                }
+            }
+        }
+    }
+
+    @Test
     fun locks_aOneSidedHabitBlockThatOpensALockedOneIsRefused() {
         // I6: any UNLOCKED HABIT block opens its targets for every HABIT block on them. Both forms
         // refuse a block that would open a locked one (BlockEdits.opens), but a block written into
