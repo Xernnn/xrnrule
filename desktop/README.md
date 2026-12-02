@@ -92,8 +92,10 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
   links a task to a habit, or deletes it. Sites are shared with the phone; laptop apps only matter here. Tightening is
   instant. Anything that loosens a block waits 60 seconds with the page open, like on the
   phone, and a hardcore block can only be loosened on the phone.
-- **Opening a blocked app** closes it at once (a tray app like Steam is also stopped), and the
-  block page opens in the browser to say why.
+- **Opening a blocked app** closes it at once, and the block page opens in the browser to say
+  why. When a block starts while the app is open (an unlock running out, blocked hours
+  beginning), its windows close, and a tray app like Steam, left running behind its closed
+  window, is stopped a few seconds later.
 - **Popups** are few: one at a time, gone by themselves after 10 seconds, and the same one at
   most every 10 minutes. The end of an unlock only pops up if the block has a site or a laptop
   app to lock here.
@@ -103,7 +105,7 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
   the site is open again, the tab goes back where it was. On limited sites the extension can
   show a corner clock (Settings on the local page) and warns at 10, 5, 3 and 1 minutes left.
 - **Buying minutes.** On a daily limit's or a schedule's block page, **Take N more minutes** under
-  **Leave this site** starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
+  **Back** (or **Close**, for an app) starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
   day are in **Settings** on the local page (shared with the phone; easing them waits 60 s).
 - **Unlocking** works as on the phone. Tick or log the habit (on the block's card, the phone, in
   xrnloop or on the habits web page: they share one habit server), tick a to-do item, or wait
@@ -149,7 +151,10 @@ habit history), `shared-base.json` (the copy last agreed with the server), `cloc
 set by hand, and the time zone blocks go by), `usage.json` (screen time: minutes per app and site
 a day, [docs/laptop-screen-time.md](../docs/laptop-screen-time.md)), `site-icons/`
 (each blocked website's own icon, asked of that site, served to the page at `/api/site-icon`), and
-`server-icons/` (the sync server's copies of the other devices' logos, the phone's apps above all).
+`server-icons/` (the sync server's copies of the other devices' logos, the phone's apps above all),
+`telemetry.log` (this laptop's own event log for Insights), `events-sent` (how far the server has it),
+`browsers.txt` (the browsers the extension has spoken from, I49), and a `*.unreadable-*.json` copy
+of a file that couldn't be read at a start.
 The page asks `/api/icon?key=site:<host>|desk:<app id>|app:<package>` for any of them: the
 laptop's own first, else the server's copy.
 
