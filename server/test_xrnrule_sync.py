@@ -874,6 +874,28 @@ class SyncServerTest(unittest.TestCase):
         with srv.events_lock:
             self.assertEqual([("phone", "blocked"), ("laptop", "habit")], [(e["d"], e["t"]) for e in srv.load_events("cut")])
 
+    def test_events_ageing_out_rewrite_the_log_at_most_once_a_day(self):
+        # One more event passing 120 days old wrote the whole log out again: about once for every
+        # event logged, a hundred times a day for a megabyte each.
+        day_s = 86400
+        now_s = time.time()
+        cutoff = int((now_s - srv.EVENTS_KEEP_DAYS * day_s) * 1000)
+        srv.add_events("aging", "phone", [{"t": "blocked", "at": cutoff + i * 60_000, "target": f"t{i}"} for i in range(1, 30)])
+        with unittest.mock.patch.object(srv, "rewrite_events", wraps=srv.rewrite_events) as rewrites:
+            for minutes in range(1, 20):  # each minute one more of them passes 120 days old
+                with unittest.mock.patch.object(srv.time, "time", return_value=now_s + minutes * 60):
+                    with srv.events_lock:
+                        srv.load_events("aging")
+                    # Meanwhile what's past 120 days isn't read back.
+                    self.assertEqual(f"t{minutes}", srv.events_since("aging", 0)[0]["target"])
+            self.assertEqual(0, rewrites.call_count)
+            with unittest.mock.patch.object(srv.time, "time", return_value=now_s + day_s + 600), \
+                    unittest.mock.patch.object(srv.os, "fsync", wraps=os.fsync) as synced:
+                with srv.events_lock:
+                    srv.load_events("aging")
+            self.assertEqual(1, rewrites.call_count)
+            self.assertEqual(1, synced.call_count, "on disk before it replaces the old log")
+
     def test_a_batch_doesnt_go_over_the_whole_log_again(self):
         # The set of every stored event's key, up to 50,000, was built anew for each POST /events.
         now = int(time.time() * 1000)
