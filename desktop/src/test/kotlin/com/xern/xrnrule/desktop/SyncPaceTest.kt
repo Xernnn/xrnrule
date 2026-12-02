@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -73,5 +75,28 @@ class SyncPaceTest {
         SharedSyncClient(config, store, FileTelemetry(File(dir, "telemetry.log")), scope).start()
         Thread.sleep(3_000)
         assertTrue("asked ${polls.get()} times in 3 s", polls.get() in 1..2)
+    }
+
+    @Test
+    fun anAuthFailureBacksOffAndReadsThePasswordFileAgain() {
+        // A refused login was tried again every 5 s by the rounds and every 10 s by the long-poll,
+        // on both servers, with the password read at start only: once the password changed, the
+        // laptop's address was locked out within half a minute (10 wrong logins in 15 minutes),
+        // and the status page, the habits page and the bar widgets with it, until a restart.
+        val file = File(dir, "sync.password").apply { writeText("old\n") }
+        val config = Config("https://example.org", "alex", "old", 0, dir, passwordFile = file)
+        val http = Http(config.user, config.password)
+        val pace = LoginPace(config, http)
+        assertFalse(pace.refused)
+        val waits = (1..7).map { pace.refusedMs() }
+        assertEquals(listOf(60_000L, 120_000L, 240_000L, 480_000L, 900_000L, 900_000L, 900_000L), waits)
+        assertTrue("nothing but the rounds asks meanwhile", pace.refused)
+        // The password changed (xrn-secret rewrote its file): it's read at the next refusal and tried soon.
+        file.writeText("new\n")
+        assertEquals(LoginPace.SHORT_MS, pace.refusedMs())
+        assertEquals("new", http.password)
+        pace.ok()
+        assertFalse(pace.refused)
+        assertEquals("a refusal after a good login starts at a minute again", 60_000L, pace.refusedMs())
     }
 }
