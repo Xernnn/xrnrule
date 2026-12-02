@@ -7,6 +7,10 @@
 //     a heartbeat late;
 //   - the corner clock (if turned on in xrnrule's settings) and a warning at 10, 5, 3 and 1
 //     minutes left.
+//
+// In a frame of another page (an embedded player), it only says when it plays, as a page playing
+// out of sight does (I47), so a limited site's embed counts toward its limit and is blocked once
+// that's used up. It never speaks for the page around it, nor draws anything in it.
 
 (() => {
   const X = self.Xrn;
@@ -21,7 +25,16 @@
   let lastFrame = 0;
   const warned = new Set();
 
-  const inFront = () => document.visibilityState === "visible" && document.hasFocus();
+  /** In another page's frame. Comparing windows is allowed across origins; only a missing top isn't a frame. */
+  const embedded = (() => {
+    try {
+      return window.top != null && window.top !== window;
+    } catch {
+      return true;
+    }
+  })();
+
+  const inFront = () => !embedded && document.visibilityState === "visible" && document.hasFocus();
 
   function send(msg) {
     return new Promise((resolve) => {
@@ -64,7 +77,7 @@
     if (stopped) return;
     const front = inFront();
     const playing = !front && sounding();
-    if (document.visibilityState !== "visible" && !playing) return;
+    if ((embedded || document.visibilityState !== "visible") && !playing) return;
     handle(await send({ type: "beat", host: X.locationOf(location.href), focused: front, playing }));
   }
 
@@ -79,6 +92,7 @@
       location.replace(X.blockUrl(v.page, OWN_PAGE, v.site || X.locationOf(location.href), location.href));
       return;
     }
+    if (embedded) return; // what's left shows on the page you're on, not in someone else's
     base = v;
     baseAt = Date.now();
     inFrontMs = 0;

@@ -113,9 +113,28 @@
       .then(reply, () => reply({ site, blocked: true, offline: true }));
   }
 
+  /**
+   * In another page's frame: this page is open to every site (web_accessible_resources), and framed
+   * out of sight it would keep saying [site] is in front, a wait timer on it running (I4) with
+   * nobody here. Only the tab's own page stands in for a site.
+   */
+  const framed = (() => {
+    try {
+      return window.top != null && window.top !== window;
+    } catch {
+      return true;
+    }
+  })();
+
+  /**
+   * The block page an answer names. Served, only one on this page's own address: an app holding
+   * the port while xrnrule was down could otherwise send the tab anywhere it likes.
+   */
+  const page = (v) => (served ? X.enginePage(v.page, location.origin) : v.page);
+
   function beat() {
     // A tab in the background says nothing: the site isn't in front, so neither is the overlay.
-    if (gone || !site || document.visibilityState !== "visible") return;
+    if (framed || gone || !site || document.visibilityState !== "visible") return;
     ask(document.hasFocus(), (v) => {
       if (!v || gone) return;
       show(v);
@@ -125,10 +144,10 @@
         gone = true;
         if (backHere) location.replace(back);
         else document.getElementById("title").textContent = `${site} is open again`;
-      } else if (v.page && !location.href.startsWith(v.page)) {
+      } else if (page(v) && !location.href.startsWith(page(v))) {
         // xrnrule answers again and has a block page of its own: that one says more.
         gone = true;
-        location.replace(X.blockUrl(v.page, null, site, back));
+        location.replace(X.blockUrl(page(v), null, site, back));
       }
     });
   }

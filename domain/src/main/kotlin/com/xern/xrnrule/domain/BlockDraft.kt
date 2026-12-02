@@ -447,17 +447,21 @@ data class BlockDraft(
 
 /**
  * Whether going from [old] to [new] items makes the checklist easier: an item gone, a habit item
- * counting a different day or goal days, or a tag item wanting another tag (one that may be in
- * your pocket) or none (contract §2.3, I43). Adding items only tightens it.
+ * asking for another habit or none (a task ticked by hand), counting a different day or goal
+ * days, or a tag item wanting another tag (one that may be in your pocket) or none (contract
+ * §2.3, I43). Adding items only tightens it.
  */
 fun itemsLoosen(old: List<ChecklistItem>, new: List<ChecklistItem>): Boolean {
     val newById = new.associateBy { it.id }
     return old.any { o ->
         val n = newById[o.id] ?: return@any true
-        (o.derived && (n.linkedDay != o.linkedDay || (n.countsGoal && !o.countsGoal))) ||
+        (o.derived && (n.askedHabit != o.askedHabit || n.linkedDay != o.linkedDay || (n.countsGoal && !o.countsGoal))) ||
             (o.tag != null && n.tag != o.tag)
     }
 }
+
+/** The habit a habit item asks for, an old linked item's included (I23); null for any other item. */
+private val ChecklistItem.askedHabit: String? get() = habitId ?: externalHabitId
 
 /** A habit whose ticked days and goal days are the same: every day, or an amount. */
 fun isDaily(habit: Habit): Boolean = habit.numerical || habit.freqNum == habit.freqDen

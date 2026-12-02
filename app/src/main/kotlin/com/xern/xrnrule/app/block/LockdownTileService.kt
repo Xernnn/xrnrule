@@ -10,7 +10,9 @@ import com.xern.xrnrule.app.XrnruleApp
 import com.xern.xrnrule.app.ui.MainActivity
 import com.xern.xrnrule.app.ui.formatRemaining
 import com.xern.xrnrule.domain.BlockEvent
+import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
 
 /**
@@ -30,7 +32,7 @@ class LockdownTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val world = container.store.world.value
-        val lockdowns = world.blocks.filter { it.mode == BlockMode.LOCKDOWN && world.appliesHere(it) } // this phone's (I42)
+        val lockdowns = tileLockdowns(world)
         if (lockdowns.isEmpty()) {
             openApp()
             return
@@ -45,7 +47,7 @@ class LockdownTileService : TileService() {
     private fun refresh(justStarted: Boolean = false) {
         val tile = qsTile ?: return
         val world = container.store.world.value
-        val lockdowns = world.blocks.filter { it.mode == BlockMode.LOCKDOWN && world.appliesHere(it) } // this phone's (I42)
+        val lockdowns = tileLockdowns(world)
         val left = lockdowns.maxOfOrNull { container.engine.lockdownRemainingMs(world, it.id, container.clock) } ?: 0L
         val running = left > 0 || (justStarted && lockdowns.isNotEmpty())
         tile.label = "Lock down"
@@ -73,3 +75,11 @@ class LockdownTileService : TileService() {
         }
     }
 }
+
+/**
+ * The lockdown blocks the tile starts and counts: this phone's (I42), and only those turned on. A
+ * block turned off blocks nothing, so starting its lockdown showed time left on a lockdown that
+ * held nothing back.
+ */
+internal fun tileLockdowns(world: World): List<Block> =
+    world.blocks.filter { it.mode == BlockMode.LOCKDOWN && it.enabled && world.appliesHere(it) }

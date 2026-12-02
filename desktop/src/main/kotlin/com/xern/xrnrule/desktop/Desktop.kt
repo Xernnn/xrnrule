@@ -244,9 +244,14 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         /**
          * A word of [appId] (split at `.`, `-`, `_`) is a browser's name: `app.zen_browser.zen`,
          * `org.chromium.Chromium`. Never part of a word, which would take zenity (Steam's prompts)
-         * for Zen and close it after 10 s as a browser without the extension (I49).
+         * for Zen and close it after 10 s as a browser without the extension (I49). Or its desktop
+         * entry, among [apps], says it's a web browser: Epiphany, qutebrowser, Falkon, Waterfox,
+         * Mullvad and Tor Browser, any of them a `flatpak install --user` away, have none of those
+         * words, and with a fresh profile, no extension, every site block was gone in them.
          */
-        fun isBrowser(appId: String): Boolean = appId.lowercase().split(NOT_A_WORD).any { it in BROWSERS }
+        fun isBrowser(appId: String, apps: () -> List<DesktopApps.App> = DesktopApps::all): Boolean =
+            appId.lowercase().split(NOT_A_WORD).any { it in BROWSERS } ||
+                apps().any { it.browser && (it.id == appId || it.wmClass == appId) }
 
         /**
          * A browser's own window that the extension can't list, by its title: Picture-in-Picture
@@ -447,7 +452,14 @@ object KWin : WindowSystem {
 object DesktopApps {
     /** [icon]: its entry's `Icon=`, a name in the icon themes or a file ([LaptopAppIcons]); not for the page. */
     @Serializable
-    data class App(val id: String, val name: String, val wmClass: String? = null, @Transient val icon: String? = null)
+    data class App(
+        val id: String,
+        val name: String,
+        val wmClass: String? = null,
+        @Transient val icon: String? = null,
+        /** Its entry's `Categories=` has `WebBrowser`: a browser, whatever it's called (I49). */
+        @Transient val browser: Boolean = false,
+    )
 
     private val home = System.getProperty("user.home")
     private val dirs = listOf(
@@ -492,6 +504,7 @@ object DesktopApps {
         var wmClass: String? = null
         var icon: String? = null
         var hidden = false
+        var browser = false
         var type: String? = null
         for (line in lines) {
             if (line.startsWith("[")) {
@@ -507,10 +520,11 @@ object DesktopApps {
                 "Icon" -> icon = value.takeIf { it.isNotEmpty() }
                 "NoDisplay", "Hidden" -> if (value == "true") hidden = true
                 "Type" -> type = value
+                "Categories" -> browser = value.split(';').any { it.trim() == "WebBrowser" }
             }
         }
         if (hidden || type != "Application" || name == null) return null
-        return App(f.name.removeSuffix(".desktop"), name, wmClass, icon)
+        return App(f.name.removeSuffix(".desktop"), name, wmClass, icon, browser)
     }
 
     /** The id we block by: the window's `.desktop` id, else the app whose WM class it has, else the class. */

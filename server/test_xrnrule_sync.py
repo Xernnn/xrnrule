@@ -156,6 +156,35 @@ class SyncServerTest(unittest.TestCase):
         self.assertEqual({"b": 1}, json.loads(body))
         self.assertNotEqual(etag, headers2["ETag"])
 
+    def test_a_write_while_a_long_polls_wait_runs_out_still_wakes_it(self):
+        # A write whose notify came as one of the poll's one-second waits ran out: the wait said
+        # "timed out", the poll went on comparing the version it had read before, and answered 304
+        # at its deadline. The laptop then heard of the phone's change up to 25 s late.
+        _, _, headers = self.call("GET", "/state")
+        etag = headers["ETag"]
+
+        class Missed:
+            def __init__(self, real):
+                self.real, self.missed = real, False
+
+            def wait(self, timeout):
+                if self.missed:
+                    return self.real.wait(timeout)
+                self.missed = True  # another thread's write, while this wait timed out
+                doc = srv.read_state("alex")
+                srv.write_state("alex", {"version": doc["version"] + 1, "data": {"raced": 1}})
+                return False
+
+            def notify_all(self):
+                self.real.notify_all()
+
+        with unittest.mock.patch.object(srv, "changed", Missed(srv.changed)):
+            start = time.monotonic()
+            status, body, _ = self.call("GET", "/state?wait=4", headers={"If-None-Match": etag})
+        self.assertEqual(200, status)
+        self.assertEqual({"raced": 1}, json.loads(body))
+        self.assertLess(time.monotonic() - start, 2)
+
     def test_long_poll_times_out_with_304(self):
         _, _, headers = self.call("GET", "/state")
         start = time.monotonic()
@@ -600,6 +629,45 @@ class SyncServerTest(unittest.TestCase):
                          sorted((e["d"], e["t"], e["ms"]) for e in got))
         self.assertEqual({now - 301000}, {e["start"] for e in got})  # one session, logged by both
 
+    def test_a_device_name_that_isnt_one_is_refused(self):
+        # X-Device was taken as sent, up to 64 characters: a header folded onto a second line
+        # ("phone\r\n Set-Cookie: …") was kept whole as the state's "by", and came back in
+        # X-Updated-By with its line break, a header of the caller's making in every later answer.
+        _, _, h = self.call("GET", "/state")
+        body = b'{"a":1}'
+        auth = base64.b64encode(f"alex:{RIGHT}".encode())
+        port = int(self.base.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(b"PUT /state HTTP/1.1\r\nHost: x\r\nAuthorization: Basic " + auth + b"\r\nIf-Match: " + h["ETag"].encode()
+                      + b"\r\nX-Device: phone\r\n Set-Cookie: made=1\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            answer = s.recv(65536)
+        self.assertTrue(answer.startswith(b"HTTP/1.0 400") or answer.startswith(b"HTTP/1.1 400"), answer[:40])
+        self.assertNotIn(b"made=1", self.call_raw_state_headers())
+        for name in ("phone with spaces", "ph\u00f6ne", "x" * 65):
+            self.assertEqual(400, self.call("POST", "/events", {"events": []}, {"X-Device": name})[0], name)
+        self.assertEqual(200, self.call("POST", "/events", {"events": []}, {"X-Device": "laptop-1.b_c"})[0])
+
+    def call_raw_state_headers(self):
+        status, _, headers = self.call("GET", "/state")
+        return str(headers).encode()
+
+    def test_limit_use_not_written_is_written_once_the_disk_takes_it(self):
+        # limits.json counted as written before it was: a full disk or an I/O error on the old
+        # phone threw out of the PUT (no answer at all), and what wasn't written wasn't tried again
+        # until the next change.
+        now = int(time.time() * 1000)
+        limits_file = os.path.join(srv.args.data, "users", "disk", "limits.json")
+        state = {"allowance": {"b1": {"phone-1": {"dayStartWall": now - 1000, "ms": 60000, "atWall": now, "opens": 0}}}}
+        srv.limits_written.pop("disk", None)
+        with unittest.mock.patch.object(srv.os, "replace", side_effect=OSError("no space left on device")):
+            srv.note_limits("disk", state)  # no exception out of a write
+        self.assertIn("disk", srv.limits_dirty, "not written, so still behind")
+        self.assertFalse(os.path.exists(limits_file))
+        srv.note_limits("disk", state)  # the next look, with nothing new: the disk takes it now
+        self.assertNotIn("disk", srv.limits_dirty)
+        with open(limits_file) as f:
+            self.assertEqual(60000, json.load(f)["b1"]["phone-1"][str(now - 1000)])
+
     def test_each_days_limit_use_is_kept_after_the_state_moves_on(self):
         # A device's use of a limit is in the state for its current day only; the history pages
         # show a block's use against its limit day by day, so the server keeps each day's.
@@ -841,6 +909,60 @@ class SyncServerTest(unittest.TestCase):
                 srv.events.pop("busy")
                 self.assertEqual([f"t{i}" for i in range(8, 18)], [e["target"] for e in srv.load_events("busy")])
             self.assertEqual([f"t{i}" for i in range(8, 18)], on_disk())
+
+    def events_file(self, user):
+        return os.path.join(srv.args.data, "users", user, "events.jsonl")
+
+    def restart_events(self):
+        with srv.events_lock:
+            srv.events.clear()
+            srv.event_keys.clear()
+
+    def test_an_events_file_with_bytes_that_arent_utf8_still_answers(self):
+        # A power cut in the middle of an append can leave half of "ạ", and a line can be anything
+        # at all. Reading the log threw on the first, and every /events request went unanswered.
+        now = int(time.time() * 1000)
+        self.assertEqual(1, srv.add_events("torn", "phone", [{"t": "blocked", "at": now - 10, "target": "a.com", "name": "Mạng"}]))
+        with open(self.events_file("torn"), "ab") as f:
+            f.write("ạ".encode()[:2] + b"\n" + b'[1, 2]\n{"t": "blocked", "at": "soon"}\n')
+        self.restart_events()
+        with srv.events_lock:
+            self.assertEqual(["a.com"], [e.get("target") for e in srv.load_events("torn")])
+        self.assertEqual(1, srv.add_events("torn", "laptop", [{"t": "habit", "at": now}]))
+
+    def test_an_event_line_cut_short_doesnt_take_the_next_one_with_it(self):
+        # The next append went on the end of the cut line, and both were lost at the next start.
+        now = int(time.time() * 1000)
+        srv.add_events("cut", "phone", [{"t": "blocked", "at": now - 10, "target": "a.com"}])
+        with open(self.events_file("cut"), "ab") as f:
+            f.write(b'{"d":"phone","t":"blo')
+        self.restart_events()
+        self.assertEqual(1, srv.add_events("cut", "laptop", [{"t": "habit", "at": now, "block": "b1"}]))
+        self.restart_events()
+        with srv.events_lock:
+            self.assertEqual([("phone", "blocked"), ("laptop", "habit")], [(e["d"], e["t"]) for e in srv.load_events("cut")])
+
+    def test_events_ageing_out_rewrite_the_log_at_most_once_a_day(self):
+        # One more event passing 120 days old wrote the whole log out again: about once for every
+        # event logged, a hundred times a day for a megabyte each.
+        day_s = 86400
+        now_s = time.time()
+        cutoff = int((now_s - srv.EVENTS_KEEP_DAYS * day_s) * 1000)
+        srv.add_events("aging", "phone", [{"t": "blocked", "at": cutoff + i * 60_000, "target": f"t{i}"} for i in range(1, 30)])
+        with unittest.mock.patch.object(srv, "rewrite_events", wraps=srv.rewrite_events) as rewrites:
+            for minutes in range(1, 20):  # each minute one more of them passes 120 days old
+                with unittest.mock.patch.object(srv.time, "time", return_value=now_s + minutes * 60):
+                    with srv.events_lock:
+                        srv.load_events("aging")
+                    # Meanwhile what's past 120 days isn't read back.
+                    self.assertEqual(f"t{minutes}", srv.events_since("aging", 0)[0]["target"])
+            self.assertEqual(0, rewrites.call_count)
+            with unittest.mock.patch.object(srv.time, "time", return_value=now_s + day_s + 600), \
+                    unittest.mock.patch.object(srv.os, "fsync", wraps=os.fsync) as synced:
+                with srv.events_lock:
+                    srv.load_events("aging")
+            self.assertEqual(1, rewrites.call_count)
+            self.assertEqual(1, synced.call_count, "on disk before it replaces the old log")
 
     def test_a_batch_doesnt_go_over_the_whole_log_again(self):
         # The set of every stored event's key, up to 50,000, was built anew for each POST /events.

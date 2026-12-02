@@ -651,7 +651,7 @@ data class World(
     /** The entry of [habitId] on habit day [epochDay], if any (I35). */
     fun entry(habitId: String, epochDay: Long): HabitEntry? = habitEntries[HabitEntry.key(habitId, epochDay)]
 
-    /** The habit day it is now (§1): the local date of now minus [habitDayStartHour] hours. */
+    /** The habit day it is now (§1): today, or yesterday while the clock reads earlier than [habitDayStartHour]. */
     fun habitDay(clock: Clock): Long = clock.habitEpochDay(habitDayStartHour)
 
     /** Blocks with a habit item asking for [habitId]. */

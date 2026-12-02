@@ -6,7 +6,8 @@ The server keeps no logic of its own: each device merges three ways on its side 
 with If-Match, so two devices can't overwrite each other. Made to run on a small home server
 next to Radicale, published under a path (e.g. /xrnrule) by a reverse proxy such as Tailscale
 Funnel, which may or may not strip that prefix. Standard library only, plus `bcrypt` to read an
-htpasswd file (Radicale's works as-is, so the calendar password is the sync password).
+htpasswd file of bcrypt hashes (the one the other xrn sync servers read too, so one sync
+password signs in to each of them).
 
     GET  /state               200, the document; ETag: "<version>"
                               If-None-Match: "<version>" -> 304 when unchanged (a cheap check)
@@ -62,7 +63,7 @@ for both. A new password ends every session; so does deleting session.key. Signi
 one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would have run out,
 a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write to and refuse.
 
-    python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/radicale/users \
+    python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/xrn-sync/users \
         --web ~/xrnrule-sync/web
 """
 import argparse
@@ -670,6 +671,15 @@ def settle_guess(addr, name, right):
         fail_settled.notify_all()
 
 
+DEVICE_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def device_name(header):
+    """X-Device as sent ("phone", "laptop"), or None when it isn't one: a name of letters, digits,
+    dots, dashes and underscores. It's stored and sent back in X-Updated-By, so nothing else gets in."""
+    return header if header is not None and DEVICE_NAME.fullmatch(header) else None
+
+
 def devices_path(user):
     return os.path.join(args.data, "users", user, "devices.json")
 
@@ -690,12 +700,16 @@ def note_device(user, device):
             seen[user] = devices
         devices[device] = int(time.time() * 1000)
         if time.monotonic() - seen_written.get(user, -SEEN_WRITE_S) >= SEEN_WRITE_S:
-            seen_written[user] = time.monotonic()
             path = devices_path(user)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(devices, f)
-            os.replace(path + ".tmp", path)
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(devices, f)
+                os.replace(path + ".tmp", path)
+            except OSError as e:  # a check-in kept in memory isn't worth failing the request it came with
+                print(f"devices of {user} not written ({e})", file=sys.stderr, flush=True)
+                return
+            seen_written[user] = time.monotonic()
 
 
 def devices_of(user):
@@ -735,18 +749,24 @@ def clean_event(raw, device, latest):
 
 
 def load_events(user):
-    """The user's events (cached), oldest first, dropping any past EVENTS_KEEP_DAYS, any stamped
-    more than EVENTS_AHEAD_MS ahead and any past the newest EVENTS_MAX (from before those were
-    refused). Call under events_lock."""
+    """The user's events (cached), oldest first, dropping any stamped more than EVENTS_AHEAD_MS
+    ahead, any past the newest EVENTS_MAX (from before those were refused) and those past
+    EVENTS_KEEP_DAYS, these a day's worth at a time: one aging out at every event logged wrote the
+    whole log out again each time. Read them with events_since, which leaves the old ones out.
+    Call under events_lock."""
     if user not in events:
         kept = []
         try:
-            with open(events_path(user), encoding="utf-8") as f:
+            # A power cut mid-append can leave half a character, or half a line: such a line is
+            # skipped, never the whole log.
+            with open(events_path(user), encoding="utf-8", errors="replace") as f:
                 for line in f:
                     try:
-                        kept.append(json.loads(line))
+                        e = json.loads(line)
                     except ValueError:
-                        pass
+                        continue
+                    if isinstance(e, dict) and isinstance(e.get("at"), int):
+                        kept.append(e)
         except OSError:
             pass
         kept.sort(key=lambda e: e.get("at", 0))  # the file is in the order events came in
@@ -756,7 +776,7 @@ def load_events(user):
     cutoff = int((now - EVENTS_KEEP_DAYS * 86400) * 1000)
     latest = int(now * 1000) + EVENTS_AHEAD_MS
     have = events[user]
-    if have and (have[0].get("at", 0) < cutoff or have[-1].get("at", 0) > latest or len(have) > EVENTS_MAX):
+    if have and (have[0].get("at", 0) < cutoff - 86400 * 1000 or have[-1].get("at", 0) > latest or len(have) > EVENTS_MAX):
         events[user] = [e for e in have if cutoff <= e.get("at", 0) <= latest][-EVENTS_MAX:]
         event_keys.pop(user, None)
         rewrite_events(user)
@@ -765,13 +785,37 @@ def load_events(user):
     return events[user]
 
 
+def events_since(user, since):
+    """The user's events at [since] (ms) and after, oldest first, none past EVENTS_KEEP_DAYS."""
+    cutoff = int((time.time() - EVENTS_KEEP_DAYS * 86400) * 1000)
+    with events_lock:
+        return [e for e in load_events(user) if e.get("at", 0) >= max(since, cutoff)]
+
+
 def rewrite_events(user):
+    """The log written anew, as state.json is: a new file, synced to disk, then moved over the old
+    one, so a power cut leaves the old log or the new, never an empty one."""
     path = events_path(user)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         for e in events[user]:
             f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(path + ".tmp", path)
+
+
+def ends_a_line(path):
+    """Whether the file at [path] is empty, missing or ends with a newline."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                return True
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b"\n"
+    except OSError:
+        return True
 
 
 def add_events(user, device, raw_events):
@@ -798,7 +842,10 @@ def add_events(user, device, raw_events):
             else:
                 path = events_path(user)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
+                cut = not ends_a_line(path)
                 with open(path, "a", encoding="utf-8") as f:
+                    if cut:  # a line cut short by a power cut would swallow the first one
+                        f.write("\n")
                     for e in new:
                         f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
         return len(new)
@@ -872,14 +919,22 @@ def note_limits(user, data):
 
 
 def write_limits(user):
-    """Call under limits_lock."""
+    """Writes limits.json as state.json is written: a new file, synced to disk, then moved over the
+    old one. It counts as written only once that worked; a failed write is tried again at the next
+    look, and never takes the request it came with down. Call under limits_lock."""
+    path = limits_path(user)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(limits[user], f, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print(f"limits of {user} not written ({e}), trying again with the next", file=sys.stderr, flush=True)
+        return
     limits_written[user] = time.monotonic()
     limits_dirty.discard(user)
-    path = limits_path(user)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(limits[user], f, separators=(",", ":"))
-    os.replace(path + ".tmp", path)
 
 
 def limits_of(user):
@@ -1168,6 +1223,15 @@ def read_state(user):
     return doc
 
 
+def state_stamp(user):
+    """Which state.json is there now: each write replaces the file, so a new one is another stamp."""
+    try:
+        st = os.stat(state_path(user))
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 def keep_backup(path):
     """The first write of a day keeps what's there, for BACKUP_DAYS days."""
     folder = os.path.join(os.path.dirname(path), "backups")
@@ -1386,7 +1450,7 @@ class Handler(BaseHTTPRequestHandler):
             challenge = {} if quiet else {"WWW-Authenticate": 'Basic realm="xrnrule"'}
             self.send(401, "login required", headers={**challenge, **(ICON_HEADERS if image else {})})
             return None
-        note_device(user, self.headers.get("X-Device"))
+        note_device(user, device_name(self.headers.get("X-Device")))
         return user
 
     def do_GET(self):
@@ -1408,8 +1472,7 @@ class Handler(BaseHTTPRequestHandler):
                 since = int(query.get("since", 0))
             except ValueError:
                 return self.send(400, "bad since")
-            with events_lock:
-                found = [e for e in load_events(user) if e.get("at", 0) >= since]
+            found = events_since(user, since)
             return self.send(200, json.dumps({"events": found}, ensure_ascii=False, separators=(",", ":")),
                              "application/json; charset=utf-8")
         if path == "/limits":
@@ -1450,14 +1513,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with lock:
                 doc = read_state(user)
+                seen = state_stamp(user)
                 deadline = time.monotonic() + wait
                 while known and known == str(doc["version"]):
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
-                    if changed.wait(min(left, GONE_CHECK_S)):
-                        doc = read_state(user)
-                    elif self.caller_gone():
+                    # Whatever the wait says, a file that changed is read again: a write whose
+                    # notify came as the wait ran out leaves it "timed out", and the version read
+                    # before held this poll to its deadline.
+                    woke = changed.wait(min(left, GONE_CHECK_S))
+                    stamp = state_stamp(user)
+                    if woke or stamp != seen:
+                        doc, seen = read_state(user), stamp
+                    if known == str(doc["version"]) and self.caller_gone():
                         self.close_connection = True
                         return self.log_message("caller left a long-poll after %.0fs",
                                                 wait - (deadline - time.monotonic()))
@@ -1503,9 +1572,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, KeyError, TypeError, RecursionError):  # RecursionError: nested too deep
             return self.send(400, 'body must be {"events": [...]}')
-        device = (self.headers.get("X-Device") or "")[:64]
+        device = device_name(self.headers.get("X-Device"))
         if not device:
-            return self.send(400, "X-Device required")
+            return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         added = add_events(user, device, raw)
         self.send(200, json.dumps({"ok": True, "added": added}), "application/json")
 
@@ -1513,9 +1582,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.body()
         if raw is None:
             return
-        device = (self.headers.get("X-Device") or "")[:64]
+        device = device_name(self.headers.get("X-Device"))
         if not device:
-            return self.send(400, "X-Device required")
+            return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         try:
             grew = add_usage(user, device, json.loads(raw))
         except (ValueError, TypeError, RecursionError):  # RecursionError: nested too deep
@@ -1555,6 +1624,9 @@ class Handler(BaseHTTPRequestHandler):
         want = (self.headers.get("If-Match") or "").strip()
         if not want:
             return self.send(428, "If-Match required")
+        by = self.headers.get("X-Device")
+        if by is not None and not device_name(by):
+            return self.send(400, "X-Device: letters, digits, '.', '-' and '_', at most 64")
         with lock:
             try:
                 cur = read_state(user)
@@ -1563,9 +1635,8 @@ class Handler(BaseHTTPRequestHandler):
             if want != "*" and etag_version(want) != str(cur["version"]):
                 return self.send(412, "changed since you read it", headers={"ETag": f'"{cur["version"]}"'})
             version = cur["version"] + 1
-            by = (self.headers.get("X-Device") or "")[:64]
             write_state(user, {"version": version, "updated": datetime.now(timezone.utc).isoformat(),
-                               "by": by, "data": data})
+                               "by": by or "", "data": data})
             changed.notify_all()
         try:
             note_limits(user, data)

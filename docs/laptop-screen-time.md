@@ -89,8 +89,9 @@ daemon sends everything once, and every ten minutes today and yesterday go again
 `YYYY-MM-DD`, the laptop's local date. Laptop app ids come with their names, which other devices
 can't look up. The server checks the shape (a real date within the kept range, at most a day
 ahead; ids and hosts of the usual characters; figures between 0 and 25 hours; at most 500 apps
-and 500 sites a day) and skips anything else. It writes the file at most every 5 minutes, so a
-restart may lose the last few; the laptop's resend of today and yesterday puts them back.
+and 500 sites a day) and skips anything else. It writes the file at most every 5 minutes, and
+at once when it's stopped (runit's restart sends SIGTERM), so only a crash or a power cut may lose
+the last few; the laptop's resend of today and yesterday puts them back.
 
 **The phone sends too** (`UsageUpload`), in the same format, as device `phone`: each day's time per
 app (its package) and per site, with the apps' names as the phone shows them. It needs no job of its

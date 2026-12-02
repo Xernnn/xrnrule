@@ -64,11 +64,16 @@ there at login (`systemctl --user show-environment` shows it); `install.sh` impo
 Edit `~/.config/xrnrule/desktop.properties`:
 
 ```properties
-server=https://your-server        # where xrnrule-sync (/xrnrule) and xrnloop-sync (/xrnloop) live
+# Where xrnrule-sync (/xrnrule) and xrnloop-sync (/xrnloop) live.
+server=https://your-server
 user=you
-passwordFile=~/path/to/a/file/with/the/password   # or password=…
+# A file holding just the password, read again after a refused login; or password=…
+passwordFile=~/path/to/a/file/with/the/password
 port=47321
 ```
+
+A comment goes on a line of its own: Java's properties files have no comment after a value, so
+`server=https://… # where…` would be a server address with the comment in it.
 
 Then `systemctl --user restart xrnrule-desktop`. The phone uses the same server address with
 `/xrnrule` on the end (xrnrule → Settings → Sync with laptop), and xrnloop uses `/xrnloop`
@@ -87,8 +92,10 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
   links a task to a habit, or deletes it. Sites are shared with the phone; laptop apps only matter here. Tightening is
   instant. Anything that loosens a block waits 60 seconds with the page open, like on the
   phone, and a hardcore block can only be loosened on the phone.
-- **Opening a blocked app** closes it at once (a tray app like Steam is also stopped), and the
-  block page opens in the browser to say why.
+- **Opening a blocked app** closes it at once, and the block page opens in the browser to say
+  why. When a block starts while the app is open (an unlock running out, blocked hours
+  beginning), its windows close, and a tray app like Steam, left running behind its closed
+  window, is stopped a few seconds later.
 - **Popups** are few: one at a time, gone by themselves after 10 seconds, and the same one at
   most every 10 minutes. The end of an unlock only pops up if the block has a site or a laptop
   app to lock here.
@@ -98,7 +105,7 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
   the site is open again, the tab goes back where it was. On limited sites the extension can
   show a corner clock (Settings on the local page) and warns at 10, 5, 3 and 1 minutes left.
 - **Buying minutes.** On a daily limit's or a schedule's block page, **Take N more minutes** under
-  **Leave this site** starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
+  **Back** (or **Close**, for an app) starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
   day are in **Settings** on the local page (shared with the phone; easing them waits 60 s).
 - **Unlocking** works as on the phone. Tick or log the habit (on the block's card, the phone, in
   xrnloop or on the habits web page: they share one habit server), tick a to-do item, or wait
@@ -119,12 +126,16 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
 ## Limits
 
 This is a self-control tool, not a lock. Without root, nothing stops you stopping the
-service, disabling the extension, or using a browser without it. The daemon makes that
-visible instead:
+service: blocked desktop apps then stay open. The rest holds as well as it can, and says so:
 
-- it notifies **"Website blocking is off"** when a browser is in front but the extension
-  isn't answering;
-- the local page warns when the KWin script (or Hyprland) hasn't reported in, or sync is failing.
+- with the service stopped, the extension blocks every site that has a rule after a minute in
+  all (I48);
+- while a block has sites here and **Block other browsers** is on (I49), a browser whose
+  extension is turned off is closed after two minutes in front in all, then after 10 seconds
+  each time, and another browser without it after 10 seconds in front; the daemon notifies
+  **"Website blocking is off"** while such a browser is in front;
+- the local page warns when the KWin script (or Hyprland) hasn't reported in since the daemon
+  started, or sync is failing.
 
 Desktop apps are matched by their `.desktop` id (what KWin calls `desktopFileName`), or by
 WM class when a window has none (on Hyprland, see above).
@@ -144,7 +155,10 @@ habit history), `shared-base.json` (the copy last agreed with the server), `cloc
 set by hand, and the time zone blocks go by), `usage.json` (screen time: minutes per app and site
 a day, [docs/laptop-screen-time.md](../docs/laptop-screen-time.md)), `site-icons/`
 (each blocked website's own icon, asked of that site, served to the page at `/api/site-icon`), and
-`server-icons/` (the sync server's copies of the other devices' logos, the phone's apps above all).
+`server-icons/` (the sync server's copies of the other devices' logos, the phone's apps above all),
+`telemetry.log` (this laptop's own event log for Insights), `events-sent` (how far the server has it),
+`browsers.txt` (the browsers the extension has spoken from, I49), and a `*.unreadable-*.json` copy
+of a file that couldn't be read at a start.
 The page asks `/api/icon?key=site:<host>|desk:<app id>|app:<package>` for any of them: the
 laptop's own first, else the server's copy.
 

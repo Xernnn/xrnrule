@@ -104,6 +104,21 @@ class BlockEditsTest {
     }
 
     @Test
+    fun aLimitDroppedWithItsModeLoosensWhateverItsNumbersSay() {
+        // A SCHEDULE block has no limit (Block.hasLimit), whatever dailyAllowanceMs or opensPerDay
+        // still say. The forms zero them, but a block from the laptop's world.json or the server's
+        // copy needn't: half an hour a day, all day, became one minute of blocked hours a week, and
+        // neither the guard nor a lock saw it.
+        val oneMinute = Schedule(setOf(1), TimeWindow(0, 1))
+        val limit = modeBlock("l", BlockMode.ALLOWANCE, dailyAllowanceMs = 30L * 60_000)
+        assertTrue(BlockEdits.loosens(limit, limit.copy(mode = BlockMode.SCHEDULE, schedule = oneMinute)))
+        val opens = modeBlock("o", BlockMode.ALLOWANCE).copy(opensPerDay = 3)
+        assertTrue(BlockEdits.loosens(opens, opens.copy(mode = BlockMode.SCHEDULE, schedule = oneMinute)))
+        val waits = modeBlock("w", BlockMode.ALLOWANCE, dailyAllowanceMs = 30L * 60_000).copy(openWaitS = 10)
+        assertTrue("a wait goes with the limit it's on", BlockEdits.loosens(waits, waits.copy(mode = BlockMode.SCHEDULE, schedule = Schedule.ALWAYS)))
+    }
+
+    @Test
     fun aLimitBelowZeroIsNoLimitAtAll() {
         // Minutes times 60 000 that overflowed came out negative, and the engine reads any limit
         // that isn't above zero as none: as loosening as taking the limit off.
