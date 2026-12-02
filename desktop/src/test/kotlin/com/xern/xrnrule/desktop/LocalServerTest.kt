@@ -402,6 +402,27 @@ class LocalServerTest {
     }
 
     @Test
+    fun aFormSavedAfterItsWaitKeepsWhatThePhoneChangedMeanwhile() {
+        // The page saves through /api/block, which put the whole form over the block at confirm:
+        // a site the phone added during the minute's wait went with no wait of its own, and a
+        // limit the phone lowered came back up. The contract (§2.3) has the confirm apply only what
+        // the form changed, onto the block as it is then.
+        val d = Daemon(listOf(habitOn("mine", "youtube.com").copy(targetSites = setOf("youtube.com", "reddit.com"), dailyAllowanceMs = 30 * 60_000L, habitFirst = true)))
+        fun mine() = d.store.world.value.block("mine")!!
+        val token = d.postJson(
+            "/api/block",
+            """{"id":"mine","name":"Mine","sites":["youtube.com"],"timerMin":60,"limitOn":true,"dailyOn":true,"allowanceMin":30,"habitFirst":true}""",
+        )["token"]!!.jsonPrimitive.content
+        runBlocking {
+            d.store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == "mine") it.copy(targetSites = it.targetSites + "x.com", dailyAllowanceMs = 20 * 60_000L) else it }) }
+        }
+        d.clock.mono += LocalServer.GUARD_MS
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/confirm", """{"token":"$token"}"""))
+        assertEquals("reddit.com off, as the form said; x.com kept", setOf("youtube.com", "x.com"), mine().targetSites)
+        assertEquals("the phone's lower limit kept: the form didn't touch it", 20 * 60_000L, mine().dailyAllowanceMs)
+    }
+
+    @Test
     fun i16_theExtensionsBeatNamesNoApp() {
         // No extension sends an app with its heartbeat, but /ext/heartbeat took one: any program on
         // the laptop could name a habit app (I16) in front and run its timer without it ever opening.
