@@ -1,5 +1,5 @@
 // xrnrule extension: what every part shares. Plain functions and constants, no chrome.*, so the
-// tests (test/extension-test.mjs) load this file as it is. Classic script: it sets self.Xrn.
+// tests (test/shared.test.mjs and the others in test/) load this file as it is. Classic script: it sets self.Xrn.
 
 self.Xrn = (() => {
   /** Where xrnrule listens on this device: the laptop daemon, or the phone app. */
