@@ -28,6 +28,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -398,6 +399,15 @@ class LocalServerTest {
         val answer = d.postJson("/api/confirm", """{"token":"$token"}""")
         assertTrue(answer.toString(), answer.error().orEmpty().contains("hardcore"))
         assertEquals(setOf("youtube.com", "x.com"), sites())
+    }
+
+    @Test
+    fun i16_theExtensionsBeatNamesNoApp() {
+        // No extension sends an app with its heartbeat, but /ext/heartbeat took one: any program on
+        // the laptop could name a habit app (I16) in front and run its timer without it ever opening.
+        val d = Daemon()
+        assertEquals(200, d.post("/ext/heartbeat", """{"app":"com.example.reader","host":"example.com","focused":true}"""))
+        assertNotEquals("com.example.reader", d.foreground.sent?.first)
     }
 
     @Test

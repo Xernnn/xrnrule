@@ -131,7 +131,9 @@ class LocalServer(
             }
             ex.requestMethod == "POST" && path == "/ext/heartbeat" -> {
                 val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body(ex))
-                foreground.onHeartbeat(beat.copy(fromBlockPage = false))
+                // A page speaks for a site, never for an app: any program here can call this, and an
+                // app named in front would run that app's timer (I16) with the app never opened.
+                foreground.onHeartbeat(beat.copy(app = null, fromBlockPage = false))
                 send(ex, 200, siteVerdict(beat.host))
             }
             ex.requestMethod == "POST" && path == "/api/heartbeat" -> {
