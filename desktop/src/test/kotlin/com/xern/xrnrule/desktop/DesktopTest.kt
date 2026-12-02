@@ -169,6 +169,21 @@ class DesktopTest {
     }
 
     @Test
+    fun i49_aBrowserIsKnownByItsDesktopEntryToo() {
+        // Epiphany, Falkon, qutebrowser, Waterfox, Mullvad or Tor Browser, installed with
+        // `flatpak install --user`: none has a browser's name in its id, so none was ever a browser
+        // in front, closed when it has no extension, and every site block was gone in it.
+        val dir = Files.createTempDirectory("xrnrule-apps").toFile()
+        File(dir, "org.gnome.Epiphany.desktop").writeText("[Desktop Entry]\nType=Application\nName=Web\nCategories=GNOME;GTK;Network;WebBrowser;\n")
+        File(dir, "com.example.Game.desktop").writeText("[Desktop Entry]\nType=Application\nName=Game\nCategories=Game;\n")
+        val apps = DesktopApps.scan(listOf(dir))
+        assertTrue(Foreground.isBrowser("org.gnome.Epiphany") { apps })
+        assertFalse("an app that isn't one", Foreground.isBrowser("com.example.Game") { apps })
+        assertFalse("still never part of a word", Foreground.isBrowser("org.gnome.Zenity") { apps })
+        dir.deleteRecursively()
+    }
+
+    @Test
     fun i49_aBlockPageLeftInTheBackgroundIsNotTheExtensionAnswering() {
         val clock = TestClock()
         val known = File(Files.createTempDirectory("xrnrule").toFile(), "browsers.txt").apply { writeText("zen\n") }
