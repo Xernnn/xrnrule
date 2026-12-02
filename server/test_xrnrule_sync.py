@@ -156,6 +156,35 @@ class SyncServerTest(unittest.TestCase):
         self.assertEqual({"b": 1}, json.loads(body))
         self.assertNotEqual(etag, headers2["ETag"])
 
+    def test_a_write_while_a_long_polls_wait_runs_out_still_wakes_it(self):
+        # A write whose notify came as one of the poll's one-second waits ran out: the wait said
+        # "timed out", the poll went on comparing the version it had read before, and answered 304
+        # at its deadline. The laptop then heard of the phone's change up to 25 s late.
+        _, _, headers = self.call("GET", "/state")
+        etag = headers["ETag"]
+
+        class Missed:
+            def __init__(self, real):
+                self.real, self.missed = real, False
+
+            def wait(self, timeout):
+                if self.missed:
+                    return self.real.wait(timeout)
+                self.missed = True  # another thread's write, while this wait timed out
+                doc = srv.read_state("alex")
+                srv.write_state("alex", {"version": doc["version"] + 1, "data": {"raced": 1}})
+                return False
+
+            def notify_all(self):
+                self.real.notify_all()
+
+        with unittest.mock.patch.object(srv, "changed", Missed(srv.changed)):
+            start = time.monotonic()
+            status, body, _ = self.call("GET", "/state?wait=4", headers={"If-None-Match": etag})
+        self.assertEqual(200, status)
+        self.assertEqual({"raced": 1}, json.loads(body))
+        self.assertLess(time.monotonic() - start, 2)
+
     def test_long_poll_times_out_with_304(self):
         _, _, headers = self.call("GET", "/state")
         start = time.monotonic()
