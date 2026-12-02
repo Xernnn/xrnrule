@@ -365,7 +365,7 @@ class BlockerForegroundService : LifecycleService() {
         val other = inFront?.takeIf { (pkg, since) ->
             SystemClock.elapsedRealtime() - since >= EXTENSION_GRACE_MS && !inCustomTab() &&
                 container.websites.lacksExtension(pkg) && Browsers.isFullBrowser(this, pkg) &&
-                ExtensionApi.otherBrowsersMatter(world)
+                ExtensionApi.otherBrowsersMatter(world, container.clock)
         }?.first
         // The extension's own browser too, once the extension has been silent there for two
         // minutes in all (turned off, or a private tab it may not run in): from then on it gets
@@ -374,7 +374,7 @@ class BlockerForegroundService : LifecycleService() {
         homeSilence.look(silentBrowser != null && silentBrowser == home, SystemClock.elapsedRealtime())
         val homeShielded = inFront?.takeIf { (pkg, since) ->
             pkg == home && homeSilence.spent && SystemClock.elapsedRealtime() - since >= EXTENSION_GRACE_MS &&
-                !inCustomTab() && ExtensionApi.otherBrowsersMatter(world)
+                !inCustomTab() && ExtensionApi.otherBrowsersMatter(world, container.clock)
         }?.first
         otherBrowser.value = other ?: homeShielded
         val sitesOff = other == null && silentBrowser != null && world.blocks.any { it.enabled && it.targetSites.isNotEmpty() }
