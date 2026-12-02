@@ -741,12 +741,16 @@ def load_events(user):
     if user not in events:
         kept = []
         try:
-            with open(events_path(user), encoding="utf-8") as f:
+            # A power cut mid-append can leave half a character, or half a line: such a line is
+            # skipped, never the whole log.
+            with open(events_path(user), encoding="utf-8", errors="replace") as f:
                 for line in f:
                     try:
-                        kept.append(json.loads(line))
+                        e = json.loads(line)
                     except ValueError:
-                        pass
+                        continue
+                    if isinstance(e, dict) and isinstance(e.get("at"), int):
+                        kept.append(e)
         except OSError:
             pass
         kept.sort(key=lambda e: e.get("at", 0))  # the file is in the order events came in
@@ -774,6 +778,19 @@ def rewrite_events(user):
     os.replace(path + ".tmp", path)
 
 
+def ends_a_line(path):
+    """Whether the file at [path] is empty, missing or ends with a newline."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                return True
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b"\n"
+    except OSError:
+        return True
+
+
 def add_events(user, device, raw_events):
     """Stores the new ones; returns how many were new."""
     with events_lock:
@@ -798,7 +815,10 @@ def add_events(user, device, raw_events):
             else:
                 path = events_path(user)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
+                cut = not ends_a_line(path)
                 with open(path, "a", encoding="utf-8") as f:
+                    if cut:  # a line cut short by a power cut would swallow the first one
+                        f.write("\n")
                     for e in new:
                         f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
         return len(new)

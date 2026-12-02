@@ -842,6 +842,38 @@ class SyncServerTest(unittest.TestCase):
                 self.assertEqual([f"t{i}" for i in range(8, 18)], [e["target"] for e in srv.load_events("busy")])
             self.assertEqual([f"t{i}" for i in range(8, 18)], on_disk())
 
+    def events_file(self, user):
+        return os.path.join(srv.args.data, "users", user, "events.jsonl")
+
+    def restart_events(self):
+        with srv.events_lock:
+            srv.events.clear()
+            srv.event_keys.clear()
+
+    def test_an_events_file_with_bytes_that_arent_utf8_still_answers(self):
+        # A power cut in the middle of an append can leave half of "ạ", and a line can be anything
+        # at all. Reading the log threw on the first, and every /events request went unanswered.
+        now = int(time.time() * 1000)
+        self.assertEqual(1, srv.add_events("torn", "phone", [{"t": "blocked", "at": now - 10, "target": "a.com", "name": "Mạng"}]))
+        with open(self.events_file("torn"), "ab") as f:
+            f.write("ạ".encode()[:2] + b"\n" + b'[1, 2]\n{"t": "blocked", "at": "soon"}\n')
+        self.restart_events()
+        with srv.events_lock:
+            self.assertEqual(["a.com"], [e.get("target") for e in srv.load_events("torn")])
+        self.assertEqual(1, srv.add_events("torn", "laptop", [{"t": "habit", "at": now}]))
+
+    def test_an_event_line_cut_short_doesnt_take_the_next_one_with_it(self):
+        # The next append went on the end of the cut line, and both were lost at the next start.
+        now = int(time.time() * 1000)
+        srv.add_events("cut", "phone", [{"t": "blocked", "at": now - 10, "target": "a.com"}])
+        with open(self.events_file("cut"), "ab") as f:
+            f.write(b'{"d":"phone","t":"blo')
+        self.restart_events()
+        self.assertEqual(1, srv.add_events("cut", "laptop", [{"t": "habit", "at": now, "block": "b1"}]))
+        self.restart_events()
+        with srv.events_lock:
+            self.assertEqual([("phone", "blocked"), ("laptop", "habit")], [(e["d"], e["t"]) for e in srv.load_events("cut")])
+
     def test_a_batch_doesnt_go_over_the_whole_log_again(self):
         # The set of every stored event's key, up to 50,000, was built anew for each POST /events.
         now = int(time.time() * 1000)
