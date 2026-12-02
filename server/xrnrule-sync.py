@@ -1201,6 +1201,15 @@ def read_state(user):
     return doc
 
 
+def state_stamp(user):
+    """Which state.json is there now: each write replaces the file, so a new one is another stamp."""
+    try:
+        st = os.stat(state_path(user))
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 def keep_backup(path):
     """The first write of a day keeps what's there, for BACKUP_DAYS days."""
     folder = os.path.join(os.path.dirname(path), "backups")
@@ -1482,14 +1491,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with lock:
                 doc = read_state(user)
+                seen = state_stamp(user)
                 deadline = time.monotonic() + wait
                 while known and known == str(doc["version"]):
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
-                    if changed.wait(min(left, GONE_CHECK_S)):
-                        doc = read_state(user)
-                    elif self.caller_gone():
+                    # Whatever the wait says, a file that changed is read again: a write whose
+                    # notify came as the wait ran out leaves it "timed out", and the version read
+                    # before held this poll to its deadline.
+                    woke = changed.wait(min(left, GONE_CHECK_S))
+                    stamp = state_stamp(user)
+                    if woke or stamp != seen:
+                        doc, seen = read_state(user), stamp
+                    if known == str(doc["version"]) and self.caller_gone():
                         self.close_connection = True
                         return self.log_message("caller left a long-poll after %.0fs",
                                                 wait - (deadline - time.monotonic()))
