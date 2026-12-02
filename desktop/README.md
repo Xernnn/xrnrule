@@ -126,12 +126,16 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
 ## Limits
 
 This is a self-control tool, not a lock. Without root, nothing stops you stopping the
-service, disabling the extension, or using a browser without it. The daemon makes that
-visible instead:
+service: blocked desktop apps then stay open. The rest holds as well as it can, and says so:
 
-- it notifies **"Website blocking is off"** when a browser is in front but the extension
-  isn't answering;
-- the local page warns when the KWin script (or Hyprland) hasn't reported in, or sync is failing.
+- with the service stopped, the extension blocks every site that has a rule after a minute in
+  all (I48);
+- while a block has sites here and **Block other browsers** is on (I49), a browser whose
+  extension is turned off is closed after two minutes in front in all, then after 10 seconds
+  each time, and another browser without it after 10 seconds in front; the daemon notifies
+  **"Website blocking is off"** while such a browser is in front;
+- the local page warns when the KWin script (or Hyprland) hasn't reported in since the daemon
+  started, or sync is failing.
 
 Desktop apps are matched by their `.desktop` id (what KWin calls `desktopFileName`), or by
 WM class when a window has none (on Hyprland, see above).
