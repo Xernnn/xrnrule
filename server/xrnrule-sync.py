@@ -696,7 +696,10 @@ def devices_path(user):
 
 
 def note_device(user, device):
-    """Remember when [device] (the phone, the laptop) last checked in."""
+    """Remember when [device] (the phone, the laptop) last checked in. devices.json is written as
+    state.json is (a new file, synced to disk, then moved over the old one), at most every
+    SEEN_WRITE_S, and counts as written only once that worked: a failed write is tried again with
+    the next check-in."""
     device = (device or "")[:64]
     if not device:
         return
@@ -716,6 +719,8 @@ def note_device(user, device):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path + ".tmp", "w", encoding="utf-8") as f:
                     json.dump(devices, f)
+                    f.flush()
+                    os.fsync(f.fileno())
                 os.replace(path + ".tmp", path)
             except OSError as e:  # a check-in kept in memory isn't worth failing the request it came with
                 print(f"devices of {user} not written ({e})", file=sys.stderr, flush=True)

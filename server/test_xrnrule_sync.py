@@ -595,6 +595,26 @@ class SyncServerTest(unittest.TestCase):
         self.assertNotIn("", seen)  # the status page itself sends no X-Device
         self.assertTrue(os.path.isfile(srv.devices_path("alex")))
 
+    def test_check_ins_are_on_disk_before_they_count_as_written(self):
+        # devices.json was moved over the old one with no fsync, so a power cut soon after could
+        # leave an empty file in its place: every device's last check-in gone.
+        path = srv.devices_path("checkin")
+        real_fsync = os.fsync
+        synced = []
+        with unittest.mock.patch.object(srv.os, "fsync", side_effect=lambda fd: (synced.append(fd), real_fsync(fd))):
+            srv.note_device("checkin", "phone")
+        self.assertEqual(1, len(synced), "flushed to disk before the rename, as state.json is")
+        # A write that fails stays to do: the next check-in tries again, not SEEN_WRITE_S later.
+        with srv.seen_lock:
+            srv.seen_written["checkin"] -= srv.SEEN_WRITE_S
+        with unittest.mock.patch.object(srv.os, "replace", side_effect=OSError(28, "No space left on device")):
+            srv.note_device("checkin", "laptop")
+        with open(path) as f:
+            self.assertEqual(["phone"], list(json.load(f)))
+        srv.note_device("checkin", "laptop")
+        with open(path) as f:
+            self.assertEqual({"phone", "laptop"}, set(json.load(f)))
+
     def test_shortcuts_are_kept_as_events(self):
         now = int(time.time() * 1000)
         batch = {"events": [
