@@ -15,7 +15,7 @@
     }
   ],
   "web_accessible_resources": [
-    { "resources": ["block.html"], "matches": ["<all_urls>"] }
+    { "resources": ["block.html", "fonts/MiSansLatinVF.woff2"], "matches": ["<all_urls>"] }
   ],
   "action": {
     "default_title": "xrnrule",
