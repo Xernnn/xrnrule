@@ -62,6 +62,8 @@ self.Xrn = (() => {
   }
 
   const hostPart = (location) => location.split("/")[0];
+  /** The names xrnrule's own address answers to. */
+  const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
 
   /**
    * `youtube.com` covers `youtube.com` and `m.youtube.com/anything`, but not `notyoutube.com`;
@@ -92,10 +94,26 @@ self.Xrn = (() => {
    * excludedRequestDomains can't say. [back] is the block page's "where it came from" part.
    * Then, while there's room, a blocked target embedded in another page (a video player) is
    * refused: only as a page of its own is it sent to the block page, which stands in for it.
+   * Above them all, when a blocked target is 127.0.0.1 or localhost, xrnrule's own address
+   * ([engine]) is let through: its pages, the block page among them, would otherwise be sent to
+   * the block page. Only then, so the usual list is the same as ever.
    */
-  function redirectRules(rules, page, ownPage, base) {
+  function redirectRules(rules, page, ownPage, base, engine) {
     const out = [];
     const add = (rule) => { if (out.length < MAX_RULES) out.push({ id: base + out.length, ...rule }); };
+    const local = (rules?.blocked ?? []).some((r) => LOCAL_HOSTS.some((h) => matches(h, hostPart(r.domain))));
+    if (engine && local) {
+      const port = new URL(engine).port;
+      add({
+        priority: 3,
+        action: { type: "allow" },
+        condition: {
+          regexFilter: `^http://(127\\.0\\.0\\.1|localhost)${port ? `:${port}` : "(:80)?"}/`,
+          requestDomains: ["127.0.0.1", "localhost"],
+          resourceTypes: ["main_frame", "sub_frame"],
+        },
+      });
+    }
     const where = (r) => {
       const hosts = (r.except || []).filter((e) => !e.includes("/"));
       return {
@@ -147,6 +165,22 @@ self.Xrn = (() => {
   function blockedBy(rules, host) {
     if (!rules || !host) return null;
     return (rules.blocked || []).find((r) => matches(host, r.domain) && !(r.except || []).some((e) => matches(host, e))) || null;
+  }
+
+  /**
+   * Whether [url] is one of xrnrule's own pages: on its address ([engine], such as
+   * `http://127.0.0.1:47321`), or that port as `localhost`, which it answers too. Only these are
+   * left alone. Any other page on this computer (a game or a video server on another port) is a
+   * site like any other.
+   */
+  function onEngine(url, engine) {
+    try {
+      const u = new URL(url);
+      const e = new URL(engine);
+      return u.protocol === e.protocol && u.port === e.port && (u.hostname === e.hostname || u.hostname === "localhost");
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -203,5 +237,5 @@ self.Xrn = (() => {
     }
   }
 
-  return { DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, enginePage, blockUrl, mmss, warning };
+  return { DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, onEngine, enginePage, blockUrl, mmss, warning };
 })();

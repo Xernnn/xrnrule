@@ -83,6 +83,12 @@
 
   function handle(v) {
     if (!v || stopped) return;
+    if (v.engine) {
+      // One of xrnrule's own pages (its page, the block page it serves): nothing to say or draw.
+      stopped = true;
+      teardown();
+      return;
+    }
     if (v.blocked) {
       // Not stopped here: a page can refuse to go (beforeunload, "Stay on page"), and then this
       // copy must beat on and send it off again, or it would never be counted or blocked again.

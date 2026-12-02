@@ -143,3 +143,24 @@ test("the once-a-second clock runs only while something is left on the page's si
   await settle();
   assert.equal(painters(), 1, "one, however many answers");
 });
+
+test("a page on this computer is a site like any other; only xrnrule's own pages are left alone", async () => {
+  // The manifest kept the script off every port of 127.0.0.1 and localhost, so a game or a
+  // video server run there was never counted, timed or sent to the block page.
+  const manifest = JSON.parse(read("manifest.json"));
+  for (const skipped of manifest.content_scripts[0].exclude_matches ?? []) {
+    assert.doesNotMatch(skipped, /127\.0\.0\.1|localhost/, "no port of this computer is skipped wholesale");
+  }
+  const local = page("http://localhost:3000/play", () => ({ site: "localhost/play", blocked: true, page: null }));
+  await settle();
+  assert.deepEqual(local.sent.map((m) => m.host), ["localhost/play"]);
+  assert.equal(local.replaced.length, 1, "blocked there too");
+  // On xrnrule's own address the background says so, and the script stops for good.
+  const own = page("http://127.0.0.1:47321/", () => ({ engine: true }));
+  await settle();
+  own.beatAgain();
+  own.fromBackground({ type: "audible", audible: true });
+  await settle();
+  assert.equal(own.sent.length, 1, "one beat, answered as xrnrule's own page, then nothing");
+  assert.equal(own.replaced.length, 0);
+});
