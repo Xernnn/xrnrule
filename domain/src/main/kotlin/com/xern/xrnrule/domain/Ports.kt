@@ -32,9 +32,17 @@ fun Clock.localDate(): LocalDate = Instant.ofEpochMilli(nowWallMs()).atZone(zone
 
 fun Clock.epochDay(): Long = localDate().toEpochDay()
 
-/** The habit day (contract §1): the local date of now minus [startHour] hours. */
-fun Clock.habitEpochDay(startHour: Int): Long =
-    Instant.ofEpochMilli(nowWallMs() - startHour.coerceIn(0, 23) * 3_600_000L).atZone(zone()).toLocalDate().toEpochDay()
+/**
+ * The habit day (contract §1): today's local date, or yesterday's while the clock reads earlier
+ * than [startHour], as xrnloop counts it on the phone and on its server. Not the date of [startHour]
+ * hours of real time ago: across a change to or from daylight saving that put a tick between 03:00
+ * and 04:00 on the day before, or turned the day at the second 02:00.
+ */
+fun Clock.habitEpochDay(startHour: Int): Long {
+    val now = Instant.ofEpochMilli(nowWallMs()).atZone(zone())
+    val date = now.toLocalDate()
+    return (if (now.hour < startHour.coerceIn(0, 23)) date.minusDays(1) else date).toEpochDay()
+}
 
 fun Clock.startOfLocalDayMs(): Long =
     localDate().atStartOfDay(zone()).toInstant().toEpochMilli()
