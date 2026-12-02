@@ -629,6 +629,28 @@ class SyncServerTest(unittest.TestCase):
                          sorted((e["d"], e["t"], e["ms"]) for e in got))
         self.assertEqual({now - 301000}, {e["start"] for e in got})  # one session, logged by both
 
+    def test_a_device_name_that_isnt_one_is_refused(self):
+        # X-Device was taken as sent, up to 64 characters: a header folded onto a second line
+        # ("phone\r\n Set-Cookie: …") was kept whole as the state's "by", and came back in
+        # X-Updated-By with its line break, a header of the caller's making in every later answer.
+        _, _, h = self.call("GET", "/state")
+        body = b'{"a":1}'
+        auth = base64.b64encode(f"alex:{RIGHT}".encode())
+        port = int(self.base.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(b"PUT /state HTTP/1.1\r\nHost: x\r\nAuthorization: Basic " + auth + b"\r\nIf-Match: " + h["ETag"].encode()
+                      + b"\r\nX-Device: phone\r\n Set-Cookie: made=1\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            answer = s.recv(65536)
+        self.assertTrue(answer.startswith(b"HTTP/1.0 400") or answer.startswith(b"HTTP/1.1 400"), answer[:40])
+        self.assertNotIn(b"made=1", self.call_raw_state_headers())
+        for name in ("phone with spaces", "ph\u00f6ne", "x" * 65):
+            self.assertEqual(400, self.call("POST", "/events", {"events": []}, {"X-Device": name})[0], name)
+        self.assertEqual(200, self.call("POST", "/events", {"events": []}, {"X-Device": "laptop-1.b_c"})[0])
+
+    def call_raw_state_headers(self):
+        status, _, headers = self.call("GET", "/state")
+        return str(headers).encode()
+
     def test_limit_use_not_written_is_written_once_the_disk_takes_it(self):
         # limits.json counted as written before it was: a full disk or an I/O error on the old
         # phone threw out of the PUT (no answer at all), and what wasn't written wasn't tried again

@@ -670,6 +670,15 @@ def settle_guess(addr, name, right):
         fail_settled.notify_all()
 
 
+DEVICE_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def device_name(header):
+    """X-Device as sent ("phone", "laptop"), or None when it isn't one: a name of letters, digits,
+    dots, dashes and underscores. It's stored and sent back in X-Updated-By, so nothing else gets in."""
+    return header if header is not None and DEVICE_NAME.fullmatch(header) else None
+
+
 def devices_path(user):
     return os.path.join(args.data, "users", user, "devices.json")
 
@@ -1440,7 +1449,7 @@ class Handler(BaseHTTPRequestHandler):
             challenge = {} if quiet else {"WWW-Authenticate": 'Basic realm="xrnrule"'}
             self.send(401, "login required", headers={**challenge, **(ICON_HEADERS if image else {})})
             return None
-        note_device(user, self.headers.get("X-Device"))
+        note_device(user, device_name(self.headers.get("X-Device")))
         return user
 
     def do_GET(self):
@@ -1562,9 +1571,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, KeyError, TypeError, RecursionError):  # RecursionError: nested too deep
             return self.send(400, 'body must be {"events": [...]}')
-        device = (self.headers.get("X-Device") or "")[:64]
+        device = device_name(self.headers.get("X-Device"))
         if not device:
-            return self.send(400, "X-Device required")
+            return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         added = add_events(user, device, raw)
         self.send(200, json.dumps({"ok": True, "added": added}), "application/json")
 
@@ -1572,9 +1581,9 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.body()
         if raw is None:
             return
-        device = (self.headers.get("X-Device") or "")[:64]
+        device = device_name(self.headers.get("X-Device"))
         if not device:
-            return self.send(400, "X-Device required")
+            return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         try:
             grew = add_usage(user, device, json.loads(raw))
         except (ValueError, TypeError, RecursionError):  # RecursionError: nested too deep
@@ -1614,6 +1623,9 @@ class Handler(BaseHTTPRequestHandler):
         want = (self.headers.get("If-Match") or "").strip()
         if not want:
             return self.send(428, "If-Match required")
+        by = self.headers.get("X-Device")
+        if by is not None and not device_name(by):
+            return self.send(400, "X-Device: letters, digits, '.', '-' and '_', at most 64")
         with lock:
             try:
                 cur = read_state(user)
@@ -1622,9 +1634,8 @@ class Handler(BaseHTTPRequestHandler):
             if want != "*" and etag_version(want) != str(cur["version"]):
                 return self.send(412, "changed since you read it", headers={"ETag": f'"{cur["version"]}"'})
             version = cur["version"] + 1
-            by = (self.headers.get("X-Device") or "")[:64]
             write_state(user, {"version": version, "updated": datetime.now(timezone.utc).isoformat(),
-                               "by": by, "data": data})
+                               "by": by or "", "data": data})
             changed.notify_all()
         try:
             note_limits(user, data)
