@@ -1621,6 +1621,47 @@ class SyncServerTest(unittest.TestCase):
         with open(seen, encoding="utf-8") as f:
             self.assertNotIn(token[16:], f.read())
 
+    def test_a_device_token_speaks_only_for_the_device_it_was_made_for(self):
+        # The token's device was never read: a laptop's token could post screen time and events
+        # as X-Device: phone, and write the state "by" the phone. xrn-device names a token after
+        # its device and app, so "laptop-xrnrule" is the laptop.
+        token, entry = self.a_token()
+        entry["device"] = "laptop-xrnrule"
+        phone_token, phone_entry = self.a_token()
+        phone_entry["device"] = "phone"
+        self.write_tokens([entry, phone_entry])
+        addr = "198.18.7.13"
+        today = self.day(5)  # a day the other screen-time tests leave alone
+        now = int(time.time() * 1000)
+        usage = json.dumps({"days": {today: {"apps": {"token.app": 4000}}}}).encode()
+        event = json.dumps({"events": [{"t": "blocked", "at": now, "target": "token.target"}]}).encode()
+        _, _, res = self.device_call(f"Bearer {token}", addr)
+        etag = res.getheader("ETag")
+        as_phone = {"X-Device": "phone"}
+        refused = [
+            self.device_call(f"Bearer {token}", addr, "POST", "/usage", usage, **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "POST", "/events", event, **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "PUT", "/state", b'{"t":1}', **{"If-Match": etag}, **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "GET", "/devices", **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "POST", "/usage", usage, **{"X-Device": "laptop-xrnrule2"})[0],
+        ]
+        self.assertEqual([403] * 5, refused)
+        got = srv.usage_since("alex", srv.date.min)["usage"]
+        self.assertNotIn("token.app", json.dumps(got.get("phone", {})))
+        self.assertNotIn("token.target", self.call("GET", f"/events?since={now - 1000}")[1])
+        # Its own device, named or not: up to the first dash when not.
+        self.assertEqual(200, self.device_call(f"Bearer {token}", addr, "POST", "/usage", usage, **{"X-Device": "laptop"})[0])
+        self.assertEqual(4000, srv.usage_since("alex", srv.date.min)["usage"]["laptop"][today]["apps"]["token.app"])
+        self.assertEqual(200, self.device_call(f"Bearer {token}", addr, "POST", "/events", event)[0])
+        found = json.loads(self.call("GET", f"/events?since={now - 1000}")[1])["events"]
+        self.assertEqual(["laptop"], [e["d"] for e in found if e.get("target") == "token.target"])
+        status, _, res = self.device_call(f"Bearer {token}", addr, "PUT", "/state", b'{"t":2}', **{"If-Match": "*"})
+        self.assertEqual(200, status)
+        self.assertEqual("laptop", self.call("GET", "/state")[2]["X-Updated-By"])
+        self.assertEqual(200, self.device_call(f"Bearer {phone_token}", addr, "POST", "/usage", usage, **as_phone)[0])
+        # A password still names its device as it always has.
+        self.assertEqual(200, self.call("POST", "/usage", {"days": {today: {"apps": {"token.app": 5000}}}}, as_phone)[0])
+
     def test_a_token_never_reaches_the_log(self):
         token, entry = self.a_token()
         self.write_tokens([entry])

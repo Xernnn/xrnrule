@@ -51,17 +51,19 @@ password signs in to each of them).
     HEAD                      any GET above, answered without its body
 
 The devices send Basic auth with every request, or a device token, `Authorization: Bearer
-xrndev_...`: a login of its own for one device and the services it names, which the server's
-owner makes and revokes in device-tokens.json beside the users file (see DeviceTokens). A token
-for other services only is answered 403. The web pages (this status page, the xrnloop
-web app on the same host) sign in once and then carry an HttpOnly cookie, `xrn_session`, so the
-password never sits where a page's script could read it: the host is shared with other apps,
-and a script bug in any of them could read the pages' storage. The cookie counts only with an
-`X-Xrn-Client` header, which another site's page can't send. It's signed with `session.key`,
-made next to the users file on first start, which xrnloop-sync shares, so either sign-in works
-for both. A new password ends every session; so does deleting session.key. Signing out ends that
-one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would have run out,
-a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write to and refuse.
+xrndev_...`: a login of its own for one device and the services it names, which the server's owner
+makes and revokes in device-tokens.json beside the users file (see DeviceTokens). A token for other
+services only is answered 403, and so is one sent with an X-Device other than the device it was
+made for (speaks_for); without X-Device, a token's request is from that device. The web pages (this
+status page, the xrnloop web app on the same host) sign in once and then carry an HttpOnly cookie,
+`xrn_session`, so the password never sits where a page's script could read it: the host is shared
+with other apps, and a script bug in any of them could read the pages' storage. The cookie counts
+only with an `X-Xrn-Client` header, which another site's page can't send. It's signed with
+`session.key`, made next to the users file on first start, which xrnloop-sync shares, so either
+sign-in works for both. A new password ends every session; so does deleting session.key. Signing
+out ends that one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would
+have run out, a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write
+to and refuse.
 
     python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/xrn-sync/users \
         --web ~/xrnrule-sync/web
@@ -502,8 +504,10 @@ class DeviceTokens:
                     if (isinstance(token_id, str) and isinstance(digest, str) and DEVICE_HASH.fullmatch(digest)
                             and isinstance(user, str) and DEVICE_USER.fullmatch(user) and user in users
                             and isinstance(services, list)):
+                        device = t.get("device")
                         tokens[token_id] = {"user": user, "sha256": digest,
-                                            "services": {s for s in services if isinstance(s, str)}}
+                                            "services": {s for s in services if isinstance(s, str)},
+                                            "device": device if isinstance(device, str) else ""}
             except (OSError, ValueError, RecursionError) as e:  # ValueError: also bad UTF-8
                 sys.stderr.write(f"{self.path} can't be read, so no device token signs in: {e}\n")
                 tokens = {}
@@ -512,24 +516,24 @@ class DeviceTokens:
         return tokens
 
     def check(self, header):
-        """(user, False) for a device token that signs in here; (None, True) for a right one that
-        is for other services only; (None, False) for anything else: no device token, or a wrong
-        or revoked one."""
+        """(user, False, device) for a device token that signs in here, [device] the name it was
+        made for ("" for none); (None, True, None) for a right one that is for other services only;
+        (None, False, None) for anything else: no device token, or a wrong or revoked one."""
         if not header or not header.startswith("Bearer "):
-            return None, False
+            return None, False, None
         m = DEVICE_TOKEN.fullmatch(header[7:].strip())
         if not m:
-            return None, False
+            return None, False, None
         token_id, secret = m.groups()
         entry = self.current().get(token_id)
         right = hmac.compare_digest(hashlib.sha256(secret.encode()).hexdigest(),
                                     entry["sha256"] if entry else DEVICE_SPARE)
         if not (entry and right):
-            return None, False
+            return None, False, None
         if self.service not in entry["services"]:
-            return None, True
+            return None, True, None
         self.note(token_id)
-        return entry["user"], False
+        return entry["user"], False, entry["device"]
 
     def note(self, token_id):
         """Writes down that [token_id] was here now, if it last was DEVICE_SEEN_S ago or more."""
@@ -678,6 +682,13 @@ def device_name(header):
     """X-Device as sent ("phone", "laptop"), or None when it isn't one: a name of letters, digits,
     dots, dashes and underscores. It's stored and sent back in X-Updated-By, so nothing else gets in."""
     return header if header is not None and DEVICE_NAME.fullmatch(header) else None
+
+
+def speaks_for(made_for, sent):
+    """Whether a device token made for the device [made_for] may send X-Device: [sent]. xrn-device
+    names a token after its device and app ("laptop-xrnrule"), so that name or its start up to a
+    dash ("laptop"): a laptop's token never writes as the phone."""
+    return made_for == sent or made_for.startswith(sent + "-")
 
 
 def devices_path(user):
@@ -1436,6 +1447,8 @@ class Handler(BaseHTTPRequestHandler):
         answer same-origin only (ICON_HEADERS)."""
         # A web page: its login cookie, with the header another site's page couldn't add.
         cookie_alone = image and session_token(self.headers.get("Cookie"))
+        sent = self.headers.get("X-Device")
+        self.device = device_name(sent)  # the device the request is from, for those that keep one
         if not self.headers.get("Authorization") and (self.headers.get("X-Xrn-Client") or cookie_alone):
             user = check_session(self.headers.get("Cookie"))
             if not user:
@@ -1448,7 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(FAIL_DELAY_S)
             self.send(429, "too many wrong passwords; try again later", headers={"Retry-After": str(FAIL_WINDOW_S)})
             return None
-        right, elsewhere = None, False
+        right, elsewhere, made_for = None, False, None
         try:
             # A password already found right is a session, not a login, and settles nothing: a
             # device sending it with every sync cleared the count for its whole address, so a
@@ -1459,7 +1472,7 @@ class Handler(BaseHTTPRequestHandler):
                 user = check_login(password)
                 right = user is not None
             if not user:
-                user, elsewhere = device_tokens().check(password)
+                user, elsewhere, made_for = device_tokens().check(password)
                 right = None if user or elsewhere else False
         finally:
             if password:
@@ -1477,7 +1490,16 @@ class Handler(BaseHTTPRequestHandler):
             challenge = {} if quiet else {"WWW-Authenticate": 'Basic realm="xrnrule"'}
             self.send(401, "login required", headers={**challenge, **(ICON_HEADERS if image else {})})
             return None
-        note_device(user, device_name(self.headers.get("X-Device")))
+        if made_for is not None:
+            # A device token is one device's login: the request is from that device, whatever
+            # X-Device says, and one naming another is refused before anything is kept.
+            if sent is not None and not speaks_for(made_for, sent):
+                self.send(403, "X-Device names another device than the one this login was made for",
+                          headers=ICON_HEADERS if image else None)
+                return None
+            if sent is None:
+                self.device = device_name(made_for.split("-", 1)[0])
+        note_device(user, self.device)
         return user
 
     def do_GET(self):
@@ -1601,18 +1623,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, 'body must be {"events": [...]}')
         if not whole_text(raw):
             return self.send(400, NOT_TEXT)
-        device = device_name(self.headers.get("X-Device"))
-        if not device:
+        if not self.device:
             return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
-        added = add_events(user, device, raw)
+        added = add_events(user, self.device, raw)
         self.send(200, json.dumps({"ok": True, "added": added}), "application/json")
 
     def post_usage(self, user):
         raw = self.body()
         if raw is None:
             return
-        device = device_name(self.headers.get("X-Device"))
-        if not device:
+        if not self.device:
             return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         try:
             body = json.loads(raw)
@@ -1621,7 +1641,7 @@ class Handler(BaseHTTPRequestHandler):
         if not whole_text(body):
             return self.send(400, NOT_TEXT)
         try:
-            grew = add_usage(user, device, body)
+            grew = add_usage(user, self.device, body)
         except (ValueError, TypeError):
             return self.send(400, 'body must be {"days": {...}}')
         self.send(200, json.dumps({"ok": True, "grew": grew}), "application/json")
@@ -1661,8 +1681,7 @@ class Handler(BaseHTTPRequestHandler):
         want = (self.headers.get("If-Match") or "").strip()
         if not want:
             return self.send(428, "If-Match required")
-        by = self.headers.get("X-Device")
-        if by is not None and not device_name(by):
+        if self.headers.get("X-Device") is not None and not self.device:
             return self.send(400, "X-Device: letters, digits, '.', '-' and '_', at most 64")
         with lock:
             try:
@@ -1673,7 +1692,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(412, "changed since you read it", headers={"ETag": f'"{cur["version"]}"'})
             version = cur["version"] + 1
             write_state(user, {"version": version, "updated": datetime.now(timezone.utc).isoformat(),
-                               "by": by or "", "data": data})
+                               "by": self.device or "", "data": data})
             changed.notify_all()
         try:
             note_limits(user, data)
