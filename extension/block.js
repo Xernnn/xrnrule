@@ -113,9 +113,22 @@
       .then(reply, () => reply({ site, blocked: true, offline: true }));
   }
 
+  /**
+   * In another page's frame: this page is open to every site (web_accessible_resources), and framed
+   * out of sight it would keep saying [site] is in front, a wait timer on it running (I4) with
+   * nobody here. Only the tab's own page stands in for a site.
+   */
+  const framed = (() => {
+    try {
+      return window.top != null && window.top !== window;
+    } catch {
+      return true;
+    }
+  })();
+
   function beat() {
     // A tab in the background says nothing: the site isn't in front, so neither is the overlay.
-    if (gone || !site || document.visibilityState !== "visible") return;
+    if (framed || gone || !site || document.visibilityState !== "visible") return;
     ask(document.hasFocus(), (v) => {
       if (!v || gone) return;
       show(v);
