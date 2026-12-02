@@ -46,12 +46,20 @@ import java.util.Properties
 /**
  * `~/.config/xrnrule/desktop.properties`:
  *
- *     server=https://your-server         # both sync services hang off it: /xrnrule, /xrnloop
+ *     # Both sync services hang off it: /xrnrule, /xrnloop.
+ *     server=https://your-server
  *     user=you
- *     passwordFile=~/.config/xrnrule/password   # a file holding just the password; or password=...
- *     port=47321                         # the local page and the browser extension's door
- *     # ruleUrl=… / loopUrl=…           # only if the two services don't live at server/xrnrule, server/xrnloop
- *     # openBlockPage=false              # don't open the block page when a blocked app is closed
+ *     # A file holding just the password (read again after a refused login); or password=...
+ *     passwordFile=~/.config/xrnrule/password
+ *     # The local page and the browser extension's door.
+ *     port=47321
+ *     # Only if the two services don't live at server/xrnrule, server/xrnloop:
+ *     # ruleUrl=… / loopUrl=…
+ *     # Don't open the block page when a blocked app is closed:
+ *     # openBlockPage=false
+ *
+ * A comment goes on a line of its own: a properties file has none after a value, which would
+ * keep it as part of the value.
  *
  * Without a server the daemon still enforces, just on its own.
  */

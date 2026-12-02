@@ -64,11 +64,16 @@ there at login (`systemctl --user show-environment` shows it); `install.sh` impo
 Edit `~/.config/xrnrule/desktop.properties`:
 
 ```properties
-server=https://your-server        # where xrnrule-sync (/xrnrule) and xrnloop-sync (/xrnloop) live
+# Where xrnrule-sync (/xrnrule) and xrnloop-sync (/xrnloop) live.
+server=https://your-server
 user=you
-passwordFile=~/path/to/a/file/with/the/password   # or password=…
+# A file holding just the password, read again after a refused login; or password=…
+passwordFile=~/path/to/a/file/with/the/password
 port=47321
 ```
+
+A comment goes on a line of its own: Java's properties files have no comment after a value, so
+`server=https://… # where…` would be a server address with the comment in it.
 
 Then `systemctl --user restart xrnrule-desktop`. The phone uses the same server address with
 `/xrnrule` on the end (xrnrule → Settings → Sync with laptop), and xrnloop uses `/xrnloop`
