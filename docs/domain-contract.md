@@ -271,6 +271,13 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
   (`BlockEdits.opens`, so với các block của `base`) bị từ chối: block mới bị bỏ cùng checklist của
   nó, block đã có về như `base` (giữ khóa của bên đó; checklist về như `base` chỉ khi nó bị nới
   lỏng). Hai form đều từ chối lần lưu đó; chỉ bản sửa tay mới có nó.
+- Chỉ **điện thoại** nới lỏng được block `HARDCORE` (nó hỏi mật khẩu; trang laptop gửi việc đó sang
+  điện thoại) và tăng `dailyCapMs` (chỉ điện thoại có chỗ đặt nó). Nên bên không phải điện thoại (ở
+  điện thoại: bản của server; ở laptop: bản của chính nó, `world.json`, cả lúc khởi động; theo
+  `World.deviceKind`) mà nới lỏng, xóa, nới lỏng checklist hay mở qua block khác (I6) một block
+  `HARDCORE` trong `base` thì bị từ chối như với khóa ở trên, và `dailyCapMs` lớn hơn của `base` về
+  như `base`. Lockdown không đang chạy thì sửa tự do, như ở cả hai form. Laptop vẫn nhận các thay đổi
+  này từ server: điện thoại đã làm, hay là bản sửa tay trên server mà vòng sau của điện thoại trả lại.
 - Trừ khi bên đó đã **mở khẩn cấp** khóa ấy (I40): khóa của nó có `untilWall == setAtWall`,
   `setAtWall` không sớm hơn khóa đang giữ, và `emergencyLog` có `"blockId@setAtWall"` trong
   `Defaults.EMERGENCY_UNLOCKS` mục đầu của nó (theo giờ, rồi theo khóa): thêm mục vào nhật ký không
@@ -286,7 +293,8 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
 Laptop còn xét điều này lúc khởi động, trước khi chặn gì: world đọc từ đĩa được trộn với
 `shared-base.json` như một vòng mà server không đổi gì (`SharedStateMerged(base, base)`), nên sửa
 `world.json` lúc daemon dừng không qua được khóa, kể cả khi không có mạng. Test:
-`SharedStateTest.locks_*`, `i39_aOneSidedLooseningByTheLaptopOrTheServerIsRefused`.
+`SharedStateTest.locks_*`, `SharedStateTest.hardcore_onlyThePhoneLoosensAHardcoreBlockOrRaisesTheDailyLimit`,
+`i39_aOneSidedLooseningByTheLaptopOrTheServerIsRefused`.
 
 Bản ghi allowance chỉ được thêm, không bị xóa khi trộn (trừ bản ghi của một máy đã đi, xem dưới), nên máy chủ của bản ghi phải tự thay nó: mỗi
 máy **luôn** chiếu bản ghi của chính nó cho mọi block `hasLimit` có `progress`, kể cả khi chưa dùng
