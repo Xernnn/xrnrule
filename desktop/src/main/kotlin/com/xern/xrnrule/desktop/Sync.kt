@@ -218,10 +218,20 @@ class SharedSyncClient(
                         continue
                     }
                     val r = http.send("${config.ruleUrl}/state?wait=50", headers = mapOf("If-None-Match" to etag), timeoutS = 65)
-                    lastContactWall = System.currentTimeMillis()
-                    if (r.statusCode() == 200) {
-                        request()
-                        delay(1_000) // let the round store the new base before asking again
+                    when (r.statusCode()) {
+                        304 -> lastContactWall = System.currentTimeMillis()
+                        200 -> {
+                            lastContactWall = System.currentTimeMillis()
+                            request()
+                            delay(1_000) // let the round store the new base before asking again
+                        }
+                        // Any other answer comes at once (a 503 for an unreadable copy, Funnel's 502
+                        // while the server restarts, a 429 to a locked-out address): asked again at
+                        // once, it was a request a moment for as long as it lasted.
+                        else -> {
+                            request()
+                            delay(SyncPace.afterRefusalMs(r))
+                        }
                     }
                 } catch (_: Exception) {
                     // A dropped long-poll isn't a failure by itself, and a later 304 wouldn't
@@ -450,6 +460,21 @@ class HabitClient(
         )
         check(r.statusCode() == 200) { "server answered ${r.statusCode()}" }
         return json.decodeFromString(HabitChanges.serializer(), r.body())
+    }
+}
+
+/** How long the laptop leaves the sync servers alone after an answer that isn't the usual one. */
+object SyncPace {
+    /** After an answer that's neither the copy nor "unchanged". */
+    const val REFUSED_MS = 10_000L
+
+    /** At most this long, whatever a Retry-After asks. */
+    const val LONGEST_MS = 15 * 60_000L
+
+    /** [REFUSED_MS], or what the answer's Retry-After asks (a 429 to an address locked out), up to [LONGEST_MS]. */
+    fun afterRefusalMs(r: HttpResponse<*>): Long {
+        val asked = r.headers().firstValue("Retry-After").orElse(null)?.trim()?.toLongOrNull()
+        return asked?.let { (it * 1_000).coerceIn(REFUSED_MS, LONGEST_MS) } ?: REFUSED_MS
     }
 }
 
