@@ -11,7 +11,7 @@ const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf
  * block.js opened at [url], with xrnrule answering every beat with [verdict]. [android]: in the
  * phone's browser; [answer]: xrnrule's own answer to the served page (null: it doesn't answer).
  */
-function blockPage(url, verdict, { android = false, answer = verdict } = {}) {
+function blockPage(url, verdict, { android = false, answer = verdict, framed = false } = {}) {
   const u = new URL(url);
   const elements = {};
   const element = (id) => (elements[id] ??= {
@@ -20,6 +20,7 @@ function blockPage(url, verdict, { android = false, answer = verdict } = {}) {
     addEventListener() {},
   });
   const replaced = [];
+  const asked = [];
   const bodyClasses = new Set();
   const sandbox = {
     URL, URLSearchParams, console,
@@ -31,16 +32,17 @@ function blockPage(url, verdict, { android = false, answer = verdict } = {}) {
     },
     window: { addEventListener() {}, close() {} },
     history: { length: 1, back() {} },
-    location: { href: url, protocol: u.protocol, search: u.search, hash: u.hash, replace: (to) => { replaced.push(to); } },
+    location: { href: url, origin: u.origin, protocol: u.protocol, search: u.search, hash: u.hash, replace: (to) => { replaced.push(to); } },
     setInterval: () => 0, setTimeout: () => 0, clearTimeout() {},
-    chrome: { runtime: { sendMessage: (_msg, reply) => reply(verdict), lastError: undefined } },
+    chrome: { runtime: { sendMessage: (msg, reply) => { asked.push(msg); reply(verdict); }, lastError: undefined } },
     // Answered at once, as a then() chain: what follows runs in the same turn as the await below.
-    fetch: () => (answer ? { then: (f) => ({ then: (g) => g(f({ ok: true, json: () => answer })) }) } : { then: () => ({ then: (_g, h) => h(new Error("refused")) }) }),
+    fetch: (...call) => (asked.push(call), answer ? { then: (f) => ({ then: (g) => g(f({ ok: true, json: () => answer })) }) } : { then: () => ({ then: (_g, h) => h(new Error("refused")) }) }),
   };
   sandbox.self = sandbox;
+  sandbox.window.top = framed ? { someone: "else" } : sandbox.window;
   vm.runInNewContext(read("shared.js"), sandbox);
   vm.runInNewContext(read("block.js"), sandbox);
-  return { replaced, elements, bodyClasses };
+  return { replaced, elements, bodyClasses, asked };
 }
 
 const PAGE = "chrome-extension://test/block.html";
@@ -61,6 +63,17 @@ test("the block page only goes back to the site it stands in for, not anywhere i
   }
   // A rule on a path stands in for that site too.
   assert.deepEqual(blockPage(`${PAGE}?site=example.com%2Fshorts#https://www.example.com/shorts/1`, { blocked: false }).replaced, ["https://www.example.com/shorts/1"]);
+});
+
+test("a block page in another page's frame tells xrnrule nothing", () => {
+  // block.html is open to every site (web_accessible_resources). Framed out of sight by any page,
+  // it beat as the stand-in for whatever ?site= said, so that site was "in front" and a wait
+  // timer on it (I4) ran with nobody on the block page.
+  const p = blockPage(`${PAGE}?site=example.com#https://example.com/`, { blocked: true }, { framed: true });
+  assert.deepEqual(p.asked, []);
+  assert.deepEqual(p.replaced, []);
+  const own = blockPage(`${PAGE}?site=example.com#https://example.com/`, { blocked: true });
+  assert.equal(own.asked.length, 1, "in its own tab it does");
 });
 
 test("the letter's square is xrnrule's tile, and its white letter reaches 3:1 for large text", () => {
