@@ -2914,14 +2914,28 @@ class InvariantTests {
     fun i49_otherBrowsersMatterOnlyWithAWebsiteRuleHere() {
         val clock = FakeClock()
         val site = siteLimit("a", "youtube.com")
-        assertTrue(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock)))
+        assertTrue(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock), clock))
         val appsOnly = modeBlock("b", BlockMode.ALLOWANCE)
-        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(appsOnly), clock = clock)))
-        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site.copy(enabled = false)), clock = clock)))
+        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(appsOnly), clock = clock), clock))
+        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site.copy(enabled = false)), clock = clock), clock))
         val off = Settings(blockOtherBrowsers = false)
-        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock, settings = off)))
+        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock, settings = off), clock))
         val laptopOnly = buildWorld(listOf(site.copy(devices = Devices.LAPTOP)), clock = clock).copy(deviceKind = DeviceKind.PHONE)
-        assertFalse(ExtensionApi.otherBrowsersMatter(laptopOnly))
+        assertFalse(ExtensionApi.otherBrowsersMatter(laptopOnly, clock))
+    }
+
+    @Test
+    fun i50_aLockedBlocksSitesKeepOtherBrowsersOutWithTheSettingOff() {
+        // Turning the setting off only waits 60 s, and in a hand-written copy (the laptop's
+        // world.json, the server's) not even that: a browser without the extension got past a
+        // locked block's sites.
+        val clock = FakeClock()
+        val off = Settings(blockOtherBrowsers = false)
+        val world = locking(buildWorld(listOf(siteLimit("a", "youtube.com")), clock = clock, settings = off), "a", clock, ms = 60_000)
+        assertTrue(ExtensionApi.otherBrowsersMatter(world, clock))
+        assertFalse("a lock on a block without sites keeps nothing out", ExtensionApi.otherBrowsersMatter(locking(buildWorld(listOf(modeBlock("b", BlockMode.ALLOWANCE)), clock = clock, settings = off), "b", clock), clock))
+        clock.advance(60_000)
+        assertFalse("once the lock has run out, the setting stands", ExtensionApi.otherBrowsersMatter(world, clock))
     }
 
     @Test

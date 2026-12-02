@@ -92,9 +92,16 @@ object ExtensionApi {
         }
     }
 
-    /** I49: whether a browser without the extension gets past anything here. */
-    fun otherBrowsersMatter(world: World): Boolean =
-        world.settings.blockOtherBrowsers && world.blocks.any { it.enabled && world.appliesHere(it) && it.targetSites.isNotEmpty() }
+    /**
+     * I49: whether a browser without the extension gets past anything here. A locked block's sites
+     * keep other browsers out with the setting off (I50): turning it off is a loosening that only
+     * waits, and a lock has no way round.
+     */
+    fun otherBrowsersMatter(world: World, clock: Clock): Boolean =
+        world.blocks.any {
+            it.enabled && world.appliesHere(it) && it.targetSites.isNotEmpty() &&
+                (world.settings.blockOtherBrowsers || BlockEdits.locked(it, clock.nowWallMs()))
+        }
 
     fun verdict(engine: BlockEngine, world: World, host: String?, clock: Clock, page: String?): SiteVerdict {
         val site = host?.let { Sites.normalizeTarget(it) }

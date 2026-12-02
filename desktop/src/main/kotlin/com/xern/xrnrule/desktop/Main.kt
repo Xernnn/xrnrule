@@ -128,7 +128,7 @@ fun main() = runBlocking {
         if (seconds % 60 == 0) withContext(Dispatchers.IO) { usage.flush() }
         val world = store.world.value
         if (needsTicking(world)) store.dispatch(BlockEvent.Tick)
-        if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world)) {
+        if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world, clock)) {
             foreground.browsers.toClose(now)?.let { app ->
                 // I49: a browser that can't block sites, or the extension turned off in this one.
                 withContext(Dispatchers.IO) { windows.closeWindowsOf(setOf(app)) }
