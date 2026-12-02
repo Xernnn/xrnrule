@@ -20,7 +20,8 @@ fi
 
 if [[ "${1:-}" != "--no-build" ]]; then
   echo "Building…"
-  (cd "$root" && ./gradlew -q :desktop:installDist)
+  # No Gradle or Kotlin daemon left behind: they held gigabytes of a laptop's memory after one build.
+  (cd "$root" && ./gradlew -q --no-daemon -Pkotlin.compiler.execution.strategy=in-process :desktop:installDist)
 fi
 
 # Moving over from xrnhabit, this project's old name: stop its service, drop its KWin script,
@@ -67,6 +68,8 @@ fi
 
 if [[ ! -f "$config/xrnrule/desktop.properties" ]]; then
   mkdir -p "$config/xrnrule"
+  # Owner-only from the start: it invites password=, and the daemon warns about a file others can read.
+  (umask 077 && : > "$config/xrnrule/desktop.properties")
   cat > "$config/xrnrule/desktop.properties" <<'PROPS'
 # xrnrule on the laptop. Leave server empty to block on this laptop only.
 # Both sync services hang off the server: <server>/xrnrule and <server>/xrnloop.
