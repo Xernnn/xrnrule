@@ -12,7 +12,7 @@ const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf
  * beat with [answer](msg). Timers run only when the test says. location.replace records where it
  * was sent and leaves the page where it is, as a page whose beforeunload is cancelled does.
  */
-function page(url, answer) {
+function page(url, answer, { embedded = false } = {}) {
   const intervals = [];
   const timeouts = [];
   const sent = [];
@@ -38,6 +38,7 @@ function page(url, answer) {
     URL, console, document,
     location: { href: url, replace: (to) => { replaced.push(to); } },
     window: { addEventListener() {} },
+    // In a frame, window.top is the page around it; in the tab's own page, the window itself.
     setInterval: (fn, ms) => intervals.push({ fn, ms }),
     clearInterval: () => {},
     setTimeout: (fn, ms) => timeouts.push({ fn, ms }),
@@ -53,6 +54,7 @@ function page(url, answer) {
     },
   };
   sandbox.self = sandbox;
+  sandbox.window.top = embedded ? { embedding: true } : sandbox.window;
   vm.runInNewContext(read("shared.js"), sandbox);
   vm.runInNewContext(read("content.js"), sandbox);
   const heartbeat = intervals.find((t) => t.ms === sandbox.Xrn.HEARTBEAT_MS);
@@ -99,6 +101,31 @@ test("a tab out of sight whose sound comes from an inner frame or WebAudio is re
   p.beatAgain();
   await settle();
   assert.deepEqual(p.sent, []);
+});
+
+test("an embedded player of a limited site counts for that site", async () => {
+  // The script ran in the tab's own page only, so a site with a daily limit, played in another
+  // page's frame (a YouTube embed on a news page), was never counted, and played on past its limit.
+  let answer = { site: "youtube.com/embed/x1", blocked: false, showClock: true, left: { kind: "LIMIT", ms: 600_000 } };
+  const p = page("https://www.youtube.com/embed/x1", () => answer, { embedded: true });
+  await settle();
+  assert.deepEqual(p.sent, [], "a frame with nothing playing says nothing");
+  const video = { paused: false, ended: false, muted: false, volume: 1, readyState: 4, pause() { this.paused = true; } };
+  p.media.push(video);
+  p.beatAgain();
+  await settle();
+  assert.deepEqual(
+    p.sent.map((m) => [m.type, m.host, m.focused, m.playing]),
+    [["beat", "youtube.com/embed/x1", false, true]],
+    "playing, never in front: the frame doesn't speak for the page around it",
+  );
+  assert.equal(p.intervals.filter((t) => t.ms === 1000).length, 0, "no clock or warnings drawn inside someone else's page");
+  answer = { site: "youtube.com/embed/x1", blocked: true, page: null };
+  p.beatAgain();
+  await settle();
+  assert.ok(video.paused, "once the limit is used up it stops");
+  assert.equal(p.replaced.length, 1, "and the frame, not the page, goes to the block page");
+  assert.equal(JSON.parse(read("manifest.json")).content_scripts[0].all_frames, true, "the script runs in frames at all");
 });
 
 test("the once-a-second clock runs only while something is left on the page's site", async () => {

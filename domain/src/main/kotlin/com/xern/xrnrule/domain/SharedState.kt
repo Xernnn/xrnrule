@@ -237,16 +237,47 @@ data class SharedState(
          */
         private fun withoutLockedChanges(side: SharedState, base: SharedState, emergencies: Map<String, Long>, nowWall: Long): SharedState {
             var out = side
+            val holding = mutableSetOf<String>()
             for ((id, was) in base.blocks) {
                 val held = was.lock?.takeIf { BlockEdits.locked(was, nowWall) } ?: continue
                 val now = side.blocks[id]
                 val ended = now?.lock?.let { it.setAtWall >= held.setAtWall && emergency(id, it, emergencies) } == true
                 if (ended) continue
+                holding += id
                 if (now == null || BlockEdits.loosens(was, now.copy(lock = was.lock))) {
                     val back = was.copy(lock = now?.lock ?: was.lock, checklistEditedAtWall = now?.checklistEditedAtWall ?: was.checklistEditedAtWall)
                     out = out.copy(blocks = out.blocks + (id to back))
                 }
                 if (itemsLoosen(base.itemsOf(id), out.itemsOf(id))) out = withoutChecklistChange(out, base, id)
+            }
+            return withoutOpenings(out, base, holding)
+        }
+
+        /**
+         * I6, I39: [side] without a HABIT block it made, or changed, so that its unlock opens one of
+         * [locked] (blocks locked in [base] that still hold): any UNLOCKED HABIT block opens its
+         * targets for every HABIT block on them, so such a block is a way past the locked one. A new
+         * one is gone, with its checklist; a changed one is back as in [base], with this side's lock
+         * and, unless it was loosened too, this side's checklist. Both forms refuse such a save
+         * ([BlockEdits.opens]); only a copy written by hand (the laptop's world.json, the server's
+         * copy) can hold one.
+         */
+        private fun withoutOpenings(side: SharedState, base: SharedState, locked: Set<String>): SharedState {
+            if (locked.isEmpty()) return side
+            val agreed = World(blocks = base.blocks.values.toList())
+            var out = side
+            for ((id, now) in side.blocks) {
+                if (id in locked) continue
+                val was = base.blocks[id]
+                val itemsLoosened = was != null && itemsLoosen(base.itemsOf(id), side.itemsOf(id))
+                val loosened = was != null && (itemsLoosened || BlockEdits.loosens(was, now.copy(lock = was.lock)))
+                if (BlockEdits.opens(agreed, was, now, loosened).none { it.id in locked }) continue
+                out = if (was == null) {
+                    out.copy(blocks = out.blocks - id, items = out.items.filterValues { it.blockId != id })
+                } else {
+                    val back = out.copy(blocks = out.blocks + (id to was.copy(lock = now.lock, checklistEditedAtWall = now.checklistEditedAtWall)))
+                    if (itemsLoosened) withoutChecklistChange(back, base, id) else back
+                }
             }
             return out
         }

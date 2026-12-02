@@ -49,7 +49,15 @@ class ClockGuardTest {
     /** Whether NTP keeps the laptop's clock: setting it by hand clears this until NTP steps it back. */
     private var ntp = true
 
-    private fun guard() = ClockGuard(laptop, file, synced = { ntp }, systemZone = { laptop.system })
+    /** The kernel's boot id: a new one at every reboot ([newBoot]). */
+    private var boot = 1
+
+    private fun guard() = ClockGuard(laptop, file, synced = { ntp }, systemZone = { laptop.system }, bootId = { "boot-$boot" })
+
+    /** A reboot, as the kernel's boot id says. */
+    private fun newBoot() {
+        boot++
+    }
 
     /** `sudo date -s` [by] ahead (or back): the kernel no longer counts the clock as NTP's. */
     private fun setByHand(by: Long) {
@@ -138,11 +146,28 @@ class ClockGuardTest {
         guard().also { setByHand(day) }.nowWallMs()
         // Rebooted: the boot clock starts again, the wall clock keeps its day ahead.
         laptop.mono = 20_000L
+        newBoot()
         laptop.pass(60_000)
         val clock = guard()
         assertEquals(laptop.wall - day, clock.nowWallMs())
         laptop.pass(60_000)
         assertEquals("no jump since", laptop.wall - day, clock.nowWallMs())
+    }
+
+    @Test
+    fun aRebootIsANewBootEvenWhenTheDaemonStartsLaterIntoIt() {
+        // A new boot was told only by the boot clock reading less than at the daemon's last start.
+        // One whose daemon started later into it (a slower disk unlock, a login left waiting) was
+        // taken for the same boot with the clock moved, and with NTP not yet synced (offline) the
+        // whole time between the two boots became skew: the laptop went back to the last boot's
+        // start, a fresh day of limits, and unlocks and breaks running at full length again.
+        laptop.mono = 20_000L
+        guard().nowWallMs() // the last boot: the daemon started 20 s into it
+        ntp = false
+        laptop.wall += 3 * day
+        laptop.mono = 45_000L // three days on, offline, the daemon started 45 s into this boot
+        newBoot()
+        assertEquals(laptop.wall, guard().nowWallMs())
     }
 
     @Test
@@ -153,6 +178,7 @@ class ClockGuardTest {
         // Rebooted: `date -s` never touched the hardware clock, so the laptop comes back at the right time.
         laptop.wall -= day
         laptop.mono = 20_000L
+        newBoot()
         laptop.pass(60_000)
         val again = guard()
         assertTrue("not back in yesterday", again.nowWallMs() >= seen)
@@ -170,6 +196,7 @@ class ClockGuardTest {
         // against, and the day ahead was a new day of limits, a week ahead a lock run out.
         setByHand(day)
         laptop.mono = 20_000L
+        newBoot()
         laptop.pass(60_000)
         val clock = guard()
         assertEquals("nothing can tell yet", laptop.wall, clock.nowWallMs())
@@ -184,6 +211,7 @@ class ClockGuardTest {
         // Kept across a restart, and across the next reboot too.
         assertTrue(guard().nowWallMs() in real..real + 1_300)
         laptop.mono = 10_000L
+        newBoot()
         laptop.pass(30_000)
         assertTrue(guard().nowWallMs() in real + 30_000..real + 31_300)
     }

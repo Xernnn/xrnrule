@@ -1703,6 +1703,25 @@ class InvariantTests {
     }
 
     @Test
+    fun i23_theDayStartsAtTheClocksHourAcrossDaylightSaving() {
+        // The habit day went back startHour hours of real time, not to that hour on the clock, as
+        // xrnloop's phone and server go. In Sydney, starting at 3: on the morning the clocks go
+        // forward a tick between 03:00 and 04:00 went on the day before, so it opened nothing
+        // today; on the morning they go back, the day turned at the second 02:00.
+        val sydney = java.time.ZoneId.of("Australia/Sydney")
+        val world = World(habitDayStartHour = 3)
+        fun dayAt(utc: String) = world.habitDay(FakeClock(wall = at(utc), zoneId = sydney))
+        fun date(text: String) = java.time.LocalDate.parse(text).toEpochDay()
+        // 4 Oct 2026: 02:00 AEST becomes 03:00 AEDT.
+        assertEquals("01:30 AEST", date("2026-10-03"), dayAt("2026-10-03T15:30:00Z"))
+        assertEquals("03:30 AEDT", date("2026-10-04"), dayAt("2026-10-03T16:30:00Z"))
+        // 4 Apr 2027: 03:00 AEDT becomes 02:00 AEST.
+        assertEquals("02:30 AEDT", date("2027-04-03"), dayAt("2027-04-03T15:30:00Z"))
+        assertEquals("02:30 AEST, the second one", date("2027-04-03"), dayAt("2027-04-03T16:30:00Z"))
+        assertEquals("03:00 AEST", date("2027-04-04"), dayAt("2027-04-03T17:00:00Z"))
+    }
+
+    @Test
     fun i23_linkedItemsBecomeHabitItems() {
         val clock = FakeClock()
         val linked = linkedItem("c1", "meditate").copy(spentEpochDay = clock.epochDay())

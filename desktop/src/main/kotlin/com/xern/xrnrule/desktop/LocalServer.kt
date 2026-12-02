@@ -131,7 +131,9 @@ class LocalServer(
             }
             ex.requestMethod == "POST" && path == "/ext/heartbeat" -> {
                 val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body(ex))
-                foreground.onHeartbeat(beat.copy(fromBlockPage = false))
+                // A page speaks for a site, never for an app: any program here can call this, and an
+                // app named in front would run that app's timer (I16) with the app never opened.
+                foreground.onHeartbeat(beat.copy(app = null, fromBlockPage = false))
                 send(ex, 200, siteVerdict(beat.host))
             }
             ex.requestMethod == "POST" && path == "/api/heartbeat" -> {
@@ -372,7 +374,11 @@ class LocalServer(
             is BlockForms.Result.Invalid -> return error(r.reason)
             is BlockForms.Result.Ok -> r.block
         }
-        return loosening(old, new) { store.edit { w -> (BlockForms.edit(w, form) as? BlockForms.Result.Ok)?.world ?: w } }
+        // Applied as what the form changed, onto the block as it is by then (§2.3): what the phone
+        // added or tightened meanwhile, during the wait above all, stays.
+        return loosening(old, new) {
+            store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == old.id) BlockForms.onto(old, new, it) else it }) }
+        }
     }
 
     /** Deleting a block always loosens it. */

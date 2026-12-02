@@ -346,7 +346,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if ((msg?.type === "setPort" || msg?.type === "checkUpdate") && !fromOwnPage(sender)) return false;
   switch (msg?.type) {
     case "beat": // a private window's page: its tab says so, which the page itself can't change
-      beat(msg.host ?? null, !!msg.focused, !!msg.standIn, !!msg.playing, !!sender?.tab?.incognito).then(reply);
+      // Our block page stands in for a site only as the tab's own page, never framed by another.
+      beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito).then(reply);
       return true; // the reply comes later
     case "check": // the popup: about a host, without saying it's in front
       showAccess().then(async (access) => {

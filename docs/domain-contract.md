@@ -23,7 +23,7 @@ dưới đây phải có unit test tương ứng trong `:domain/src/test`.
 | **ChecklistItem** | Một mục to-do thuộc một Block (chỉ dùng khi `trigger.type` là `CHECKLIST` hoặc `COMBINED`). |
 | **Habit** | Một habit có tên trong **danh sách habit duy nhất** (`World.habits`), dùng chung giữa các thiết bị qua **habit server** (§2.5), không qua `SharedState`; nhiều block cùng trỏ tới một habit được. Mô hình là của Loop Habit Tracker (xrnloop, bản fork Loop, vẫn là app theo dõi habit riêng) cộng thêm đồng hồ và icon: `kind` `CHECK` (Loop: yes/no), `COUNT` (Loop: số, có `unit`), `TIMER` (Loop: số, đơn vị phút, đếm bằng đồng hồ tập trung, I37); `goal` (số, xem *Lượng*), `targetType` `AT_LEAST`/`AT_MOST` (habit số), `freqNum`/`freqDen` (`CHECK`: `freqNum` lần trong `freqDen` ngày; habit số: `goal` cho mỗi `freqDen` ngày), `color` (chỉ số bảng màu Loop 0–19), `icon`, `question`, `description`, `archived`, `position`, `reminder`. |
 | **Lượng** | Theo cách mã hóa của Loop: số nguyên **phần nghìn** đơn vị của habit (20 cái = 20 000). Đơn vị của `TIMER` là phút: 1 phút = 1000, nên `ms` của đồng hồ = `ms / 60`. |
-| **Ngày habit** | Ngày mà habit được ghi: ngày local của `now_wall − habitDayStartHour giờ` (`World.habitDayStartHour`, 0–23, lấy từ habit server: Loop "kéo dài ngày qua nửa đêm" = 3). Tick lúc 1 giờ sáng khi giờ bắt đầu là 3 thuộc về hôm trước. Chỉ habit dùng ngày này; block, hạn mức, lịch vẫn theo nửa đêm. |
+| **Ngày habit** | Ngày mà habit được ghi: ngày local của `now_wall`, lùi một ngày khi giờ local nhỏ hơn `habitDayStartHour` (`World.habitDayStartHour`, 0–23, lấy từ habit server: Loop "kéo dài ngày qua nửa đêm" = 3), như xrnloop trên điện thoại và trên server. Theo giờ trên đồng hồ, không phải bấy nhiêu giờ thật: ngày đổi giờ mùa hè vẫn sang lúc 3 giờ. Tick lúc 1 giờ sáng khi giờ bắt đầu là 3 thuộc về hôm trước. Chỉ habit dùng ngày này; block, hạn mức, lịch vẫn theo nửa đêm. |
 | **Habit entry** | `World.habitEntries["habitId@epochDay"]` (ngày habit) = `HabitEntry(value, notes, mtime, seq, dirty, baseValue)`, giữ **toàn bộ** lịch sử. `value` theo Loop: habit `CHECK` có `UNKNOWN=-1`, `NO=0`, `YES_AUTO=1` (Loop tự điền, không bao giờ lưu), `YES_MANUAL=2`, `SKIP=3`; habit số là lượng. `seq`, `dirty`, `baseValue`: sổ sách đồng bộ (I38). |
 | **Habit item** | `ChecklistItem` có `habitId != null`: block cần habit đó. `linkedDay` chọn ngày habit nào được tính: `TODAY` (mặc định) hoặc `YESTERDAY` (habit thường tick cuối ngày). `countsGoal` (habit `CHECK` không hằng ngày, kiểu "3 lần/tuần"): tính cả ngày Loop tự điền vì đã đạt mục tiêu. Xong khi habit có đủ **một phần mở khóa** trong ngày đó mà block này chưa tiêu (I23, I24, I36). User không tick tay được. *Linked item* cũ (`externalHabitId`, khi habit còn nằm ở xrnloop) được đổi thành habit item cùng id (I23). |
 | **Tag item** | `ChecklistItem` có `tag != null`: block cần điện thoại đọc một thẻ NFC (`Tags.id`: 8 byte đầu SHA-256 của UID, không lưu UID). Chạm tay không tick được, đọc đúng thẻ thì tick (I43). Như mục thường, `done` của nó được chia sẻ, nên quét bằng điện thoại cũng mở được block ở laptop. |
@@ -166,9 +166,11 @@ Ngoài sự kiện, user còn sửa cấu hình block (lớp app gọi `WorldSto
 60 giây, rời màn hình là hủy) với block `SOFT`, hoặc nhập mật khẩu hardcore với block
 `HARDCORE`. Sửa chỉ làm chặt hơn thì áp dụng ngay. `BlockEdits.loosens(old, new)` là định nghĩa
 chuẩn (bỏ target, giảm timer, giảm số mục `CHECKLIST` cần (`requiredAmount`; `-1`, mọi mục, là
-nhiều nhất), `AND → OR`, đổi habit app, tăng thời gian mở khóa / TTL / hạn mức,
+nhiều nhất), `AND → OR`, đổi habit app, tăng thời gian mở khóa / TTL / hạn mức (kể cả đổi mode
+sang một mode không có hạn mức, `hasLimit`, dù các số hạn mức còn ghi trên block),
 giảm độ dài lockdown, đổi lịch, `HARDCORE → SOFT`, đổi mode hay loại trigger). Ngoài ra cũng
-là nới lỏng: xóa block, xóa một mục checklist, đổi `linkedDay`/`countsGoal` của habit item,
+là nới lỏng: xóa block, xóa một mục checklist, đổi habit mà habit item đòi (sang habit khác, hay
+bỏ habit thành mục tick tay), đổi `linkedDay`/`countsGoal` của habit item,
 tăng `dailyCapMs`, và bắt đầu Pause (I25). Với nhiều luật (I44): bỏ hay đổi giờ chặn (kể cả
 `schedule` của `SCHEDULE`), bỏ habit, thêm habit vào block có hạn mức theo thứ tự hạn mức trước
 (thêm một đường vượt hạn mức), thêm hạn mức ngày vào block `HABIT` theo thứ tự hạn mức trước
@@ -264,6 +266,11 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
   `checklistEditedAtWall` của bên đó). Checklist của nó cũng vậy: bên đó đổi checklist theo cách nới
   lỏng (`itemsLoosen`, cả xóa block) thì checklist về như `base`, còn tick và phần đã tiêu vẫn tính
   (như hàng checklist item). Bản của bên kia đứng, và máy này đẩy lại kết quả.
+- Mở block khác (I6, §2.3) cũng vậy: một block `HABIT` mà một bên tạo, hay đổi (cấu hình hay
+  checklist), so với `base` để unlock của nó mở thêm target của một block `HABIT` đang khóa như trên
+  (`BlockEdits.opens`, so với các block của `base`) bị từ chối: block mới bị bỏ cùng checklist của
+  nó, block đã có về như `base` (giữ khóa của bên đó; checklist về như `base` chỉ khi nó bị nới
+  lỏng). Hai form đều từ chối lần lưu đó; chỉ bản sửa tay mới có nó.
 - Trừ khi bên đó đã **mở khẩn cấp** khóa ấy (I40): khóa của nó có `untilWall == setAtWall`,
   `setAtWall` không sớm hơn khóa đang giữ, và `emergencyLog` có `"blockId@setAtWall"` trong
   `Defaults.EMERGENCY_UNLOCKS` mục đầu của nó (theo giờ, rồi theo khóa): thêm mục vào nhật ký không

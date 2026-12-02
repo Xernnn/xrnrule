@@ -20,7 +20,10 @@ import kotlin.math.abs
  * started a new day of limits, and a week ahead ended a week's lock (I39), which the laptop checks
  * by its own clock. A jump is caught at the next reading of the time, before anything reads the
  * moved clock, and one made while the daemon was stopped at its next start, unless the laptop
- * rebooted in between: the boot clock restarts then, so there is nothing to compare against. A boot
+ * rebooted in between: the boot clock restarts then, so there is nothing to compare against. A new
+ * boot is told by the kernel's boot id ([bootId]), not by the boot clock reading less than at the
+ * last look: a daemon started later into this boot than into the last one read as the same boot
+ * with the clock moved, and offline the time went back to the last boot's. A boot
  * keeps the skew (the hardware clock may hold the change), but the time never goes back past the
  * last it saw: `date -s` leaves the hardware clock right, and the skew kept would put the laptop a
  * day behind, back in yesterday, until NTP answered. A clock set ahead across a reboot (NTP off,
@@ -41,6 +44,8 @@ class ClockGuard(
     private val file: File,
     private val synced: () -> Boolean = ::ntpSynchronized,
     private val systemZone: () -> ZoneId = ::systemZone,
+    /** This boot's id, a new one at every boot; null where it can't be read. */
+    private val bootId: () -> String? = ::linuxBootId,
 ) : Clock {
 
     /** I54: the zone the phone set itself, when one is known; wired to the store once there is one. */
@@ -55,6 +60,8 @@ class ClockGuard(
         val zone: String,
         /** The latest time seen ([nowWallMs]), now and then: the time doesn't go back past it after a boot. */
         val seenWall: Long = 0,
+        /** The boot [mono] and [offset] were read in ([bootId]); null in a file from before it was kept. */
+        val boot: String? = null,
     )
 
     @Volatile
@@ -126,22 +133,27 @@ class ClockGuard(
     private fun book(wall: Long, mono: Long): Saved {
         val s = saved
         val offset = wall - mono
-        val sameBoot = mono >= s.mono // otherwise the two offsets aren't comparable
+        val boot = bootId()
+        // Otherwise the two offsets aren't comparable. The boot clock alone can't tell: a boot
+        // looked at later into it than the last one was passes for the same one.
+        val sameBoot = mono >= s.mono && (boot == null || s.boot == null || boot == s.boot)
         val jumped = sameBoot && abs(offset - s.offset) > TOLERANCE_MS
-        if (sameBoot && !jumped) return s
+        if (sameBoot && !jumped) {
+            return if (boot != null && s.boot == null) save(s.copy(boot = boot)) else s
+        }
         val skew = when {
             synced() -> 0
             // A new boot: nothing to compare against, and never back past the time last seen.
             !sameBoot -> minOf(s.skewMs, wall - s.seenWall)
             else -> s.skewMs + (offset - s.offset)
         }
-        return save(s.copy(skewMs = skew, offset = offset, mono = mono, seenWall = maxOf(s.seenWall, wall - skew)))
+        return save(s.copy(skewMs = skew, offset = offset, mono = mono, seenWall = maxOf(s.seenWall, wall - skew), boot = boot))
     }
 
     private fun load(): Saved {
         val read = runCatching { json.decodeFromString(Saved.serializer(), file.readText()) }.getOrNull()
         val wall = raw.nowWallMs()
-        return read ?: save(Saved(offset = wall - raw.nowMonotonicMs(), mono = raw.nowMonotonicMs(), zone = systemZone().id, seenWall = wall))
+        return read ?: save(Saved(offset = wall - raw.nowMonotonicMs(), mono = raw.nowMonotonicMs(), zone = systemZone().id, seenWall = wall, boot = bootId()))
     }
 
     private fun save(s: Saved): Saved {
@@ -174,6 +186,9 @@ class ClockGuard(
 
         /** How often [check] notes the time seen; staler only makes the floor after a boot lower. */
         const val SEEN_EVERY_MS = 10 * 60_000L
+
+        /** The kernel's id for this boot, a new one at every boot. */
+        fun linuxBootId(): String? = runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
 
         /** Whether NTP keeps the clock now. Setting it by hand clears this until NTP sets it again. */
         fun ntpSynchronized(): Boolean = timedatectl("NTPSynchronized") == "yes"

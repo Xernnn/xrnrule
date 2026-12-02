@@ -46,12 +46,20 @@ import java.util.Properties
 /**
  * `~/.config/xrnrule/desktop.properties`:
  *
- *     server=https://your-server         # both sync services hang off it: /xrnrule, /xrnloop
+ *     # Both sync services hang off it: /xrnrule, /xrnloop.
+ *     server=https://your-server
  *     user=you
- *     passwordFile=~/.config/xrnrule/password   # a file holding just the password; or password=...
- *     port=47321                         # the local page and the browser extension's door
- *     # ruleUrl=… / loopUrl=…           # only if the two services don't live at server/xrnrule, server/xrnloop
- *     # openBlockPage=false              # don't open the block page when a blocked app is closed
+ *     # A file holding just the password (read again after a refused login); or password=...
+ *     passwordFile=~/.config/xrnrule/password
+ *     # The local page and the browser extension's door.
+ *     port=47321
+ *     # Only if the two services don't live at server/xrnrule, server/xrnloop:
+ *     # ruleUrl=… / loopUrl=…
+ *     # Don't open the block page when a blocked app is closed:
+ *     # openBlockPage=false
+ *
+ * A comment goes on a line of its own: a properties file has none after a value, which would
+ * keep it as part of the value.
  *
  * Without a server the daemon still enforces, just on its own.
  */
@@ -77,6 +85,12 @@ data class Config(
      */
     val syncRefusal: String?
         get() = listOf(ruleUrl, loopUrl).firstOrNull { it.startsWith("http") && !private(it) }?.let { "$it isn't https" }
+
+    /**
+     * The password as its file says now, or the one given in the properties; null when the file
+     * named can't be read. Read again after a refused login, so a new password goes in without a restart.
+     */
+    fun passwordNow(): String? = passwordFile?.let { file -> runCatching { file.readText().trim() }.getOrNull() } ?: password.takeIf { passwordFile == null }
 
     /** The files holding the sync password that other users can read. */
     fun exposedFiles(configFile: File): List<File> = listOfNotNull(configFile, passwordFile).filter { f ->

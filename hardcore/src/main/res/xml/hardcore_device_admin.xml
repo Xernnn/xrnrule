@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-policies>
-        <!-- Minimal set: enough to block uninstall while active. Deactivation is gated by a
-             password prompt in the app (brainstorm §4.5). -->
+        <!-- Being an active admin is what blocks uninstall. Deactivating it is reached through
+             Settings, which the hardcore guard covers while a hardcore block holds
+             (SettingsGuardOverlay). -->
         <force-lock />
         <watch-login />
     </uses-policies>

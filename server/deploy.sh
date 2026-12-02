@@ -19,6 +19,12 @@ if ! (cd "$REPO" && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest server/test_xr
     echo "    python3 -m unittest server/test_xrnrule_sync.py" >&2
     exit 1
 fi
+# The status page goes with it (web/), so its tests run too: the Python ones never load it.
+if ! (cd "$REPO" && node --test server/*.test.mjs >/dev/null 2>&1); then
+    echo "The status page's tests failed (or node isn't installed), so nothing was changed. Run them for details:" >&2
+    echo "    node --test server/*.test.mjs" >&2
+    exit 1
+fi
 
 echo "Copying it to $HOST..."
 tar czf - -C "$HERE" xrnrule-sync.py web | ssh "$HOST" '
