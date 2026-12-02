@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.9.1 (build 29), browser extension 2.3.13.
+Phone app 0.9.2 (build 30), browser extension 2.3.14.
 
 ## Screenshots
 
@@ -197,6 +197,9 @@ blocks can be made and edited much as on the phone, and the block page where blo
 sites land. It learns which window is in front from Hyprland's event socket, or from a KWin script
 on KDE Plasma 6. `desktop/install.sh` builds it, installs it to `~/.local/share/xrnrule-desktop`
 and starts the service; `~/.config/xrnrule/desktop.properties` names the server and the login.
+A `passwordFile` there is read again after a refused login, so a new password needs no restart,
+and a wrong one is tried less and less often (a minute, then up to 15) rather than getting the
+laptop's address locked out of the server.
 Everything else (popups, the phone going quiet, troubleshooting, looking at the page on made-up
 data) is in [desktop/README.md](desktop/README.md).
 
@@ -208,7 +211,9 @@ server behind HTTPS, under a path such as `/xrnrule`. It keeps no logic of its o
 - **The shared state**, one JSON document per user (`GET`/`PUT /state`): blocks, tasks, unlocks,
   each device's minutes used, bought minutes, settings, locks. Each device merges three ways on
   its side and writes back with `If-Match`, so two devices can't overwrite each other. The laptop
-  long-polls it, so it hears of the phone's changes as soon as they're written.
+  long-polls it, so it hears of the phone's changes as soon as they're written; an answer that
+  isn't the copy or "unchanged" (the server restarting, its copy unreadable) makes it wait 10 s
+  before asking again.
 - **History** (`POST`/`GET /events`, `GET /limits`): blocked tries, habits, unlocks, bought
   minutes and breaks from both devices, and each limit's use a day, kept 120 days, for Insights
   and the weekly review in the habits web app.
@@ -241,9 +246,12 @@ daemon isn't a way past a limit; opening it again brings everything back.
 
 A rule can cover one part of a site: `youtube.com/shorts` blocks Shorts and leaves the rest of
 YouTube alone, and a page moving there without loading anew is caught too. A page playing sound
-behind another one, or with the screen off, counts against its limit. **Block other browsers**
-(on by default) keeps browsers without the extension closed while a block has websites. Turning
-that off takes the usual wait.
+behind another one, or with the screen off, counts against its limit, and so does a limited
+site's player embedded in another page (a video in an article): once the limit is used up, the
+embed turns into the block page. **Block other browsers** (on by default) keeps browsers without
+the extension closed while a block has websites. On the laptop a browser is known by its name
+(Zen, Firefox, Chromium, Brave and the like) or by its desktop entry's WebBrowser category, so
+Epiphany, Falkon or Tor Browser count too. Turning that off takes the usual wait.
 
 On the phone, a blocked tab turns into a small page the app serves itself, and the app's block
 screen covers the browser only while that tab is the one in front. **Leave this site** (or
@@ -327,8 +335,10 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   logo asks with its login cookie alone; nothing else does.
 - **Other apps on the phone** can reach `127.0.0.1:47321` as well. They can read which sites are
   blocked and report a site in front, nothing more, and nothing they send can crash the app.
-  If xrnrule were down and another app took the port, the extension would still send blocked
-  sites only to its own block page or one on `127.0.0.1:47321`, never to a page that app names.
+  If xrnrule were down and another app took the port, the extension would still send a blocked
+  site only to its own block page or a page on `127.0.0.1:47321`, and the block page served there
+  leads on only to one on that same address: that app could show a page of its own in the blocked
+  tab, but never send it to another site.
 - **The sync server** (behind Tailscale Funnel, HTTPS) wants the login for every byte of data.
   Ten wrong passwords (or device tokens) from one address in 15 minutes lock that address out; the address is the
   one Funnel saw, not a header the caller could forge. Uploads are capped at 8 MB, unpacked or
@@ -346,7 +356,9 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
 - **The app lock** keeps the app's screens to whoever can unlock the phone. It's a door, not a
   vault: blocks are enforced by the service, which doesn't wait for it.
 - **Secrets** stay where they're used: the sync password in the phone app's private storage
-  (never backed up) and in a file only you can read on the laptop. The hardcore password exists
+  (never backed up) and in a file only you can read on the laptop. `desktop/install.sh` writes
+  `desktop.properties` that way; for one made before, or by hand, `chmod 600` it (the daemon
+  warns when others can read it). The hardcore password exists
   only as a salted hash on the phone and is never synced or exported.
 - **Install the release build on the phone** (`installSideloadRelease`). The debug build is
   debuggable, so any computer you've allowed USB debugging can read the app's files, the sync
