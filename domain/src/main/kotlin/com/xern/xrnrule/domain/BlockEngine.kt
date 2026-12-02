@@ -35,7 +35,7 @@ class BlockEngine {
             is BlockEvent.StartPause -> onStartPause(world, event, clock, effects)
             is BlockEvent.EndPause -> world.copy(pause = null)
             is BlockEvent.SharedStateMerged ->
-                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs()), clock) // I26
+                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind), clock) // I26
             is BlockEvent.BeginOverride -> onBeginOverride(world, event, clock)
             is BlockEvent.CancelOverride -> world.copy(pendingOverride = null)
             is BlockEvent.ClaimOverride -> onClaimOverride(world, event, clock, effects)
