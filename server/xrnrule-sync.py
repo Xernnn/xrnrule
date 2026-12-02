@@ -735,9 +735,11 @@ def clean_event(raw, device, latest):
 
 
 def load_events(user):
-    """The user's events (cached), oldest first, dropping any past EVENTS_KEEP_DAYS, any stamped
-    more than EVENTS_AHEAD_MS ahead and any past the newest EVENTS_MAX (from before those were
-    refused). Call under events_lock."""
+    """The user's events (cached), oldest first, dropping any stamped more than EVENTS_AHEAD_MS
+    ahead, any past the newest EVENTS_MAX (from before those were refused) and those past
+    EVENTS_KEEP_DAYS, these a day's worth at a time: one aging out at every event logged wrote the
+    whole log out again each time. Read them with events_since, which leaves the old ones out.
+    Call under events_lock."""
     if user not in events:
         kept = []
         try:
@@ -760,7 +762,7 @@ def load_events(user):
     cutoff = int((now - EVENTS_KEEP_DAYS * 86400) * 1000)
     latest = int(now * 1000) + EVENTS_AHEAD_MS
     have = events[user]
-    if have and (have[0].get("at", 0) < cutoff or have[-1].get("at", 0) > latest or len(have) > EVENTS_MAX):
+    if have and (have[0].get("at", 0) < cutoff - 86400 * 1000 or have[-1].get("at", 0) > latest or len(have) > EVENTS_MAX):
         events[user] = [e for e in have if cutoff <= e.get("at", 0) <= latest][-EVENTS_MAX:]
         event_keys.pop(user, None)
         rewrite_events(user)
@@ -769,12 +771,23 @@ def load_events(user):
     return events[user]
 
 
+def events_since(user, since):
+    """The user's events at [since] (ms) and after, oldest first, none past EVENTS_KEEP_DAYS."""
+    cutoff = int((time.time() - EVENTS_KEEP_DAYS * 86400) * 1000)
+    with events_lock:
+        return [e for e in load_events(user) if e.get("at", 0) >= max(since, cutoff)]
+
+
 def rewrite_events(user):
+    """The log written anew, as state.json is: a new file, synced to disk, then moved over the old
+    one, so a power cut leaves the old log or the new, never an empty one."""
     path = events_path(user)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         for e in events[user]:
             f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(path + ".tmp", path)
 
 
@@ -1428,8 +1441,7 @@ class Handler(BaseHTTPRequestHandler):
                 since = int(query.get("since", 0))
             except ValueError:
                 return self.send(400, "bad since")
-            with events_lock:
-                found = [e for e in load_events(user) if e.get("at", 0) >= since]
+            found = events_since(user, since)
             return self.send(200, json.dumps({"events": found}, ensure_ascii=False, separators=(",", ":")),
                              "application/json; charset=utf-8")
         if path == "/limits":
