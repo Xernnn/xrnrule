@@ -38,10 +38,13 @@ fun Clock.epochDay(): Long = localDate().toEpochDay()
  * hours of real time ago: across a change to or from daylight saving that put a tick between 03:00
  * and 04:00 on the day before, or turned the day at the second 02:00.
  */
-fun Clock.habitEpochDay(startHour: Int): Long {
-    val now = Instant.ofEpochMilli(nowWallMs()).atZone(zone())
-    val date = now.toLocalDate()
-    return (if (now.hour < startHour.coerceIn(0, 23)) date.minusDays(1) else date).toEpochDay()
+fun Clock.habitEpochDay(startHour: Int): Long = habitEpochDayAt(nowWallMs(), startHour)
+
+/** The habit day (§1) wall time [wall] falls on, in this clock's zone. */
+fun Clock.habitEpochDayAt(wall: Long, startHour: Int): Long {
+    val at = Instant.ofEpochMilli(wall).atZone(zone())
+    val date = at.toLocalDate()
+    return (if (at.hour < startHour.coerceIn(0, 23)) date.minusDays(1) else date).toEpochDay()
 }
 
 fun Clock.startOfLocalDayMs(): Long =

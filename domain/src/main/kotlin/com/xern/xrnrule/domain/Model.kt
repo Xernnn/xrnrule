@@ -111,6 +111,8 @@ object Defaults {
     const val GONE_DEVICE_MS = 30L * 24 * 60 * 60 * 1000
     /** §2.4, I39: a stamp further ahead of the merging device's clock than this is read as this far ahead. */
     const val FUTURE_STAMP_MS = 2L * 60 * 1000
+    /** I55: a held unlock ends this long after its time, by which its own device has surely ended it. */
+    const val HELD_GRACE_MS = 60_000L
 }
 
 /** When a habit reminds: [days] packs Monday..Sunday into bits 0..6, as Loop does (127 = every day). */
@@ -484,6 +486,11 @@ data class UnlockSession(
     val usedMs: Map<String, Long> = emptyMap(),
     /** I41: this device's monotonic mark for counting use; null = not marking yet. Never shared. */
     val markMonotonic: Long? = null,
+    /**
+     * I55: the habit units this unlock spent, by habit item id: what the phone checks against its
+     * own entries before an unlock redeemed elsewhere opens a locked block there.
+     */
+    val paid: Map<String, PaidUnit> = emptyMap(),
 ) {
     /** Names this session on every device, for the [World.unlockLog] (I28). */
     val key: String get() = "$blockId@$startedAtWall"
@@ -496,6 +503,21 @@ data class UnlockSession(
         if (selfPaced) (durationMs - totalUsedMs).coerceAtLeast(0)
         else (durationMs - (clock.nowMonotonicMs() - startedAtMonotonic)).coerceAtLeast(0)
 }
+
+/**
+ * I24, I55: one unlock's spending of a habit item: on habit day [epochDay], the item's spent amount
+ * came to [upTo] with it.
+ */
+@Serializable
+data class PaidUnit(val epochDay: Long, val upTo: Long)
+
+/**
+ * I55: an unlock from another device that this phone can't back with its own evidence yet: kept and
+ * shared on as it came, opening nothing here. [fresh]: the habit items whose spending it claimed
+ * ([UnlockSession.paid]) was more than this phone had seen spent when it first heard of it.
+ */
+@Serializable
+data class HeldSession(val session: UnlockSession, val fresh: Set<String> = emptySet())
 
 /**
  * One device's run of use "in a row" of an ALLOWANCE block with a row rule (I32): [ms] of use,
@@ -644,6 +666,10 @@ data class World(
     val habitDayStartHour: Int = 0,
     /** The focus timer, if one is running or paused here (I37). */
     val focus: FocusRun? = null,
+    /** I55: credits from elsewhere this phone can't back yet, by block: shared on as they came, opening nothing here. */
+    val heldCredits: Map<String, EarnedCredit> = emptyMap(),
+    /** I55: unlocks from elsewhere this phone can't back yet, by block: shared on as they came, opening nothing here. */
+    val heldSessions: Map<String, HeldSession> = emptyMap(),
 ) {
     fun block(id: String): Block? = blocks.firstOrNull { it.id == id }
     fun habit(id: String): Habit? = habits.firstOrNull { it.id == id }

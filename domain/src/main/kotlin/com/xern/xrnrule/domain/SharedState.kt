@@ -96,8 +96,10 @@ data class SharedState(
                         else -> item.copy(doneAtMonotonic = null)
                     }
                 },
-                credits = world.credits.mapValues { it.value.copy(earnedAtMonotonic = 0) },
-                sessions = world.sessions.mapValues { it.value.copy(startedAtMonotonic = 0, markMonotonic = null) },
+                // I55: what this phone holds goes on as it came, so it never deletes another device's real unlock.
+                credits = (world.heldCredits + world.credits).mapValues { it.value.copy(earnedAtMonotonic = 0) },
+                sessions = (world.heldSessions.mapValues { it.value.session } + world.sessions)
+                    .mapValues { it.value.copy(startedAtMonotonic = 0, markMonotonic = null) },
                 lockdowns = world.lockdowns.mapValues { it.value.copy(startedAtMonotonic = 0) },
                 pause = world.pause?.copy(startedAtMonotonic = 0),
                 lastPauseEpochDay = world.lastPauseEpochDay,
