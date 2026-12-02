@@ -6,7 +6,8 @@ The server keeps no logic of its own: each device merges three ways on its side 
 with If-Match, so two devices can't overwrite each other. Made to run on a small home server
 next to Radicale, published under a path (e.g. /xrnrule) by a reverse proxy such as Tailscale
 Funnel, which may or may not strip that prefix. Standard library only, plus `bcrypt` to read an
-htpasswd file (Radicale's works as-is, so the calendar password is the sync password).
+htpasswd file of bcrypt hashes (the one the other xrn sync servers read too, so one sync
+password signs in to each of them).
 
     GET  /state               200, the document; ETag: "<version>"
                               If-None-Match: "<version>" -> 304 when unchanged (a cheap check)
@@ -62,7 +63,7 @@ for both. A new password ends every session; so does deleting session.key. Signi
 one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would have run out,
 a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write to and refuse.
 
-    python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/radicale/users \
+    python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/xrn-sync/users \
         --web ~/xrnrule-sync/web
 """
 import argparse
