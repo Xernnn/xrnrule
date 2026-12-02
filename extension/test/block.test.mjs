@@ -76,6 +76,17 @@ test("a block page in another page's frame tells xrnrule nothing", () => {
   assert.equal(own.asked.length, 1, "in its own tab it does");
 });
 
+test("served, the page follows only a block page on its own address", () => {
+  // Served by xrnrule on the phone, the page went to whatever block page the answer named. Were
+  // another app holding the port while xrnrule was down, it could send the tab anywhere.
+  const served = "http://127.0.0.1:47321/block?site=youtube.com#https://m.youtube.com/";
+  const elsewhere = blockPage(served, null, { answer: { site: "youtube.com", blocked: true, page: "https://phish.example/block" } });
+  assert.deepEqual(elsewhere.replaced, []);
+  const own = blockPage(served, null, { answer: { site: "youtube.com", blocked: true, page: "http://127.0.0.1:47321/other" } });
+  assert.equal(own.replaced.length, 1);
+  assert.match(own.replaced[0], /^http:\/\/127\.0\.0\.1:47321\/other/);
+});
+
 test("the letter's square is xrnrule's tile, and its white letter reaches 3:1 for large text", () => {
   const tile = read("icons/icon.svg").match(/<rect [^>]*fill="(#[0-9A-Fa-f]{6})"/)[1].toLowerCase();
   const brand = read("page.css").match(/--brand:\s*(#[0-9a-fA-F]{6})/)[1].toLowerCase();
