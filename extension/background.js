@@ -14,7 +14,7 @@
 // page, with shared.js listed before it in the manifest's background.scripts, and has no importScripts.
 if (typeof importScripts === "function" && !self.Xrn) importScripts("shared.js");
 
-const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, locationOf, redirectRules, failClosed, blockedBy, enginePage, blockUrl } = self.Xrn;
+const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, blockUrl } = self.Xrn;
 const OWN_PAGE = chrome.runtime.getURL("block.html");
 /** Our redirect rules' ids. Each rewrite removes the whole range first. */
 const DNR_BASE = 1000;
@@ -245,7 +245,7 @@ async function writeRedirects(rules) {
     return;
   }
   const removeRuleIds = existing.map((r) => r.id).filter((id) => id >= DNR_BASE && id < DNR_BASE + 1000);
-  const addRules = redirectRules(rules, pageOf(rules), OWN_PAGE, DNR_BASE);
+  const addRules = redirectRules(rules, pageOf(rules), OWN_PAGE, DNR_BASE, await engineUrl());
   try {
     await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
   } catch (e) {
@@ -261,9 +261,10 @@ async function moveBlockedTabs(rules) {
   } catch {
     return;
   }
+  const engine = await engineUrl();
   for (const tab of tabs) {
     const location = locationOf(tab.url || "");
-    if (!blockedBy(rules, location)) continue;
+    if (!blockedBy(rules, location) || onEngine(tab.url, engine)) continue;
     chrome.tabs.update(tab.id, { url: blockUrl(pageOf(rules), OWN_PAGE, location, tab.url) }).catch(() => {});
   }
 }
@@ -310,7 +311,7 @@ async function beatActive() {
     return;
   }
   // xrnrule's own pages (its block page stands in for a site) speak for themselves.
-  if (tab?.url?.startsWith(`${await engineUrl()}/`)) return;
+  if (onEngine(tab?.url, await engineUrl())) return;
   const host = tab ? locationOf(tab.url || "") : null;
   const verdict = await beat(host, focused, false, false, !!tab?.incognito);
   if (verdict.blocked && tab && host) {
@@ -346,8 +347,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if ((msg?.type === "setPort" || msg?.type === "checkUpdate") && !fromOwnPage(sender)) return false;
   switch (msg?.type) {
     case "beat": // a private window's page: its tab says so, which the page itself can't change
-      // Our block page stands in for a site only as the tab's own page, never framed by another.
-      beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito).then(reply);
+      (async () => {
+        // xrnrule's own pages are no site in front: the script in them stops at this answer.
+        if (onEngine(sender?.url, await engineUrl())) return { engine: true };
+        // Our block page stands in for a site only as the tab's own page, never framed by another.
+        return beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito);
+      })().then(reply);
       return true; // the reply comes later
     case "check": // the popup: about a host, without saying it's in front
       showAccess().then(async (access) => {
@@ -462,8 +467,9 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   } catch {
     return;
   }
+  const engine = await engineUrl();
   for (const tab of tabs) {
-    if (!locationOf(tab.url || "") || /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(tab.url)) continue;
+    if (!locationOf(tab.url || "") || onEngine(tab.url, engine)) continue;
     chrome.scripting?.executeScript({ target: { tabId: tab.id }, files: ["shared.js", "content.js"] }).catch(() => {});
   }
 });

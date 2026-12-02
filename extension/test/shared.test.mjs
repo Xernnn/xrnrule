@@ -176,3 +176,33 @@ test("the clock stands out as CornerClock does on the phone", () => {
   assert.equal(X.strongClock(30_000), true);
   assert.equal(X.strongClock(0), true);
 });
+
+test("onEngine is xrnrule's own address, as 127.0.0.1 or localhost, and no other port or host", () => {
+  const engine = "http://127.0.0.1:47321";
+  assert.equal(X.onEngine("http://127.0.0.1:47321/", engine), true);
+  assert.equal(X.onEngine("http://localhost:47321/block?site=x", engine), true);
+  assert.equal(X.onEngine("http://127.0.0.1:8096/", engine), false);
+  assert.equal(X.onEngine("http://localhost:3000/", engine), false);
+  assert.equal(X.onEngine("https://127.0.0.1:47321/", engine), false);
+  assert.equal(X.onEngine("http://127.0.0.1.evil.example:47321/", engine), false);
+  assert.equal(X.onEngine("not a url", engine), false);
+  assert.equal(X.onEngine(undefined, engine), false);
+});
+
+test("redirectRules: blocking 127.0.0.1 or localhost never sends xrnrule's own pages away", () => {
+  // Its block page is on 127.0.0.1 too: redirected to itself, it would never load.
+  const rules = { blocked: [{ domain: "127.0.0.1" }, { domain: "localhost" }] };
+  const out = X.redirectRules(rules, "http://127.0.0.1:47321/block", "own.html", 1000, "http://127.0.0.1:47321");
+  const own = out.find((r) => r.action.type === "allow");
+  assert.ok(own, "an allow rule for xrnrule's address");
+  assert.ok(out.filter((r) => r !== own).every((r) => own.priority > r.priority), "above every other rule");
+  assert.deepEqual([...own.condition.resourceTypes].sort(), ["main_frame", "sub_frame"]);
+  const re = new RegExp(own.condition.regexFilter);
+  for (const url of ["http://127.0.0.1:47321/block?site=127.0.0.1#http://127.0.0.1:8096/", "http://localhost:47321/"]) assert.equal(re.test(url), true, url);
+  for (const url of ["http://127.0.0.1:8096/", "http://localhost:3000/", "http://127.0.0.1:473210/", "http://127.0.0.1.evil.example:47321/"]) assert.equal(re.test(url), false, url);
+  assert.equal(out.filter((r) => r.action.type === "redirect").length, 2, "the sites themselves are still sent away");
+  assert.deepEqual(new Set(X.redirectRules(rules, null, "own.html", 1000).map((r) => r.action.type)), new Set(["redirect", "block"]), "without the address, as before");
+  const usual = { blocked: [{ domain: "reddit.com" }] };
+  assert.deepEqual(X.redirectRules(usual, null, "own.html", 1000, "http://127.0.0.1:47321"), X.redirectRules(usual, null, "own.html", 1000),
+    "no local target, the same rules as ever");
+});
