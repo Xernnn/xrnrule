@@ -374,7 +374,11 @@ class LocalServer(
             is BlockForms.Result.Invalid -> return error(r.reason)
             is BlockForms.Result.Ok -> r.block
         }
-        return loosening(old, new) { store.edit { w -> (BlockForms.edit(w, form) as? BlockForms.Result.Ok)?.world ?: w } }
+        // Applied as what the form changed, onto the block as it is by then (§2.3): what the phone
+        // added or tightened meanwhile, during the wait above all, stays.
+        return loosening(old, new) {
+            store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == old.id) BlockForms.onto(old, new, it) else it }) }
+        }
     }
 
     /** Deleting a block always loosens it. */
