@@ -46,6 +46,11 @@ class AuthException : IOException("the server refused the user name or password"
  * [onServerTime] gets each answer's [serverDate] and how long the request took (I54).
  */
 class Http(user: String, password: String, private val onServerTime: (dateMs: Long, tookMs: Long) -> Unit = { _, _ -> }) {
+    /** The password every request sends now; [login] changes it. */
+    @Volatile
+    var password: String = password
+        private set
+
     // HTTP/1.1, not the client's default HTTP/2, which shares one connection and keeps reusing it
     // after a request times out: a VPN dropping or a new Wi-Fi left sync dead until the daemon
     // restarted. Here a request that times out takes its connection with it.
@@ -53,7 +58,16 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
         .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(15))
         .build()
-    private val auth ="Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
+    @Volatile
+    private var auth = basic(user, password)
+
+    /** From now on, [user] and [password]: the password file read again after a refusal ([LoginPace]). */
+    fun login(user: String, password: String) {
+        this.password = password
+        auth = basic(user, password)
+    }
+
+    private fun basic(user: String, password: String) = "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
 
     fun send(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), timeoutS: Long = 20): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI(url))
@@ -135,6 +149,7 @@ class SharedSyncClient(
     private val usage: UsageLog? = null,
 ) : RemoteHistory {
     private val http = Http(config.user, config.password, serverTime(store))
+    private val logins = LoginPace(config, http)
     private val baseFile = File(config.dataDir, BASE_FILE)
     private val eventsSentFile = File(config.dataDir, "events-sent")
     private var telemetrySizeSent = -1L
@@ -164,7 +179,7 @@ class SharedSyncClient(
         if (!config.syncConfigured) return
         scope.launch(Dispatchers.IO) {
             while (true) {
-                runCatching {
+                if (!logins.refused) runCatching {
                     val r = http.send("${config.ruleUrl}/devices")
                     if (r.statusCode() == 200) phoneSeen = PhoneWatch.seen(r.body()) to System.currentTimeMillis()
                 }
@@ -175,10 +190,11 @@ class SharedSyncClient(
             for (r in requests) {
                 try {
                     _status.value = SyncStatus(System.currentTimeMillis(), true, round())
+                    logins.ok()
                     runCatching { sendEvents() } // best effort: what doesn't go now goes next round
                 } catch (e: Exception) {
                     _status.value = SyncStatus(System.currentTimeMillis(), false, describe(e))
-                    delay(5_000)
+                    delay(if (e is AuthException) logins.refusedMs() else 5_000)
                     requests.trySend(Unit)
                 }
             }
@@ -189,7 +205,7 @@ class SharedSyncClient(
                 var minute = 0
                 while (true) {
                     delay(60_000)
-                    runCatching { sendUsage(log, again = minute % 10 == 0) } // best effort: it goes next minute
+                    if (!logins.refused) runCatching { sendUsage(log, again = minute % 10 == 0) } // best effort: it goes next minute
                     minute++
                 }
             }
@@ -213,7 +229,8 @@ class SharedSyncClient(
             while (true) {
                 try {
                     val etag = loadBase()?.etag
-                    if (etag == null) {
+                    // While the login is refused the rounds alone try it, at their pace (LoginPace).
+                    if (etag == null || logins.refused) {
                         delay(2_000)
                         continue
                     }
@@ -318,18 +335,21 @@ class SharedSyncClient(
 
     /** Every device's screen time from [sinceDay] ("2026-11-26"), as the server keeps it. Blocking. */
     override fun usage(sinceDay: String): JsonObject? = runCatching {
+        if (logins.refused) return@runCatching null // a refused login isn't asked again from here
         val (code, text) = http.getText("${config.ruleUrl}/usage?since=$sinceDay")
         if (code != 200) null else json.parseToJsonElement(text) as? JsonObject
     }.getOrNull()
 
     /** Both devices' events since [sinceMs], for the Insights page ([History]). Blocking. */
     override fun events(sinceMs: Long): List<JsonObject>? = runCatching {
+        if (logins.refused) return@runCatching null // a refused login isn't asked again from here
         val (code, text) = http.getText("${config.ruleUrl}/events?since=$sinceMs")
         if (code != 200) null else (json.parseToJsonElement(text) as? JsonObject)?.objects("events")
     }.getOrNull()
 
     /** Each block's daily limit use as the server kept it, for the Insights page. Blocking. */
     override fun limits(): JsonObject? = runCatching {
+        if (logins.refused) return@runCatching null // a refused login isn't asked again from here
         val (code, text) = http.getText("${config.ruleUrl}/limits")
         if (code != 200) null else (json.parseToJsonElement(text) as? JsonObject)?.get("limits") as? JsonObject
     }.getOrNull()
@@ -361,6 +381,7 @@ class HabitClient(
     private val scope: CoroutineScope,
 ) {
     private val http = Http(config.user, config.password, serverTime(store))
+    private val logins = LoginPace(config, http)
     private val json = HabitRecords.json
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private val _status = MutableStateFlow<SyncStatus?>(null)
@@ -372,9 +393,10 @@ class HabitClient(
             for (r in requests) {
                 try {
                     _status.value = SyncStatus(System.currentTimeMillis(), true, round())
+                    logins.ok()
                 } catch (e: Exception) {
                     _status.value = SyncStatus(System.currentTimeMillis(), false, describe(e))
-                    delay(5_000)
+                    delay(if (e is AuthException) logins.refusedMs() else 5_000)
                     requests.trySend(Unit)
                 }
             }
@@ -396,6 +418,10 @@ class HabitClient(
             request()
             while (true) {
                 try {
+                    if (logins.refused) { // the rounds alone try the login while it's refused (LoginPace)
+                        delay(2_000)
+                        continue
+                    }
                     val seq = store.world.value.habitSyncSeq
                     val page = changes(seq, waitS = 50)
                     if (page.seq > seq || HabitRecords.wentBack(store.world.value, page) || (page.dayStartHour != null && page.dayStartHour != store.world.value.habitDayStartHour)) {
@@ -460,6 +486,44 @@ class HabitClient(
         )
         check(r.statusCode() == 200) { "server answered ${r.statusCode()}" }
         return json.decodeFromString(HabitChanges.serializer(), r.body())
+    }
+}
+
+/**
+ * A login the sync server refused: the password file read again at once (a new password since
+ * the start goes in without a restart), and while that changes nothing, a wait that doubles from a
+ * minute up to [SyncPace.LONGEST_MS] before the next try, the rounds alone trying. Retried every 5
+ * and 10 s by every part, a changed password locked the laptop's address out within half a minute
+ * (10 wrong logins in 15 minutes), on xrnrule-sync and xrnloop-sync, and with it the status page,
+ * the habits web page and the bar widgets on this laptop, for as long as the daemon ran.
+ */
+class LoginPace(private val config: Config, private val http: Http) {
+    @Volatile
+    private var refusals = 0
+
+    /** The last login was refused: nothing but the rounds asks the server till one works. */
+    val refused: Boolean get() = refusals > 0
+
+    /** After a refused login: how long before the next try. */
+    fun refusedMs(): Long {
+        val now = config.passwordNow()
+        if (now != null && now.isNotEmpty() && now != http.password) {
+            http.login(config.user, now)
+            return SHORT_MS
+        }
+        refusals++
+        return (FIRST_MS shl (refusals - 1).coerceAtMost(5)).coerceAtMost(SyncPace.LONGEST_MS)
+    }
+
+    /** A login went through. */
+    fun ok() {
+        refusals = 0
+    }
+
+    companion object {
+        /** Before trying a password read anew. */
+        const val SHORT_MS = 5_000L
+        const val FIRST_MS = 60_000L
     }
 }
 

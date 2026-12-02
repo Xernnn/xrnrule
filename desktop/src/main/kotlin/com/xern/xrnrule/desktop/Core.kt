@@ -78,6 +78,12 @@ data class Config(
     val syncRefusal: String?
         get() = listOf(ruleUrl, loopUrl).firstOrNull { it.startsWith("http") && !private(it) }?.let { "$it isn't https" }
 
+    /**
+     * The password as its file says now, or the one given in the properties; null when the file
+     * named can't be read. Read again after a refused login, so a new password goes in without a restart.
+     */
+    fun passwordNow(): String? = passwordFile?.let { file -> runCatching { file.readText().trim() }.getOrNull() } ?: password.takeIf { passwordFile == null }
+
     /** The files holding the sync password that other users can read. */
     fun exposedFiles(configFile: File): List<File> = listOfNotNull(configFile, passwordFile).filter { f ->
         runCatching {
