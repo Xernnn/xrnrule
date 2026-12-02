@@ -126,6 +126,12 @@
     }
   })();
 
+  /**
+   * The block page an answer names. Served, only one on this page's own address: an app holding
+   * the port while xrnrule was down could otherwise send the tab anywhere it likes.
+   */
+  const page = (v) => (served ? X.enginePage(v.page, location.origin) : v.page);
+
   function beat() {
     // A tab in the background says nothing: the site isn't in front, so neither is the overlay.
     if (framed || gone || !site || document.visibilityState !== "visible") return;
@@ -138,10 +144,10 @@
         gone = true;
         if (backHere) location.replace(back);
         else document.getElementById("title").textContent = `${site} is open again`;
-      } else if (v.page && !location.href.startsWith(v.page)) {
+      } else if (page(v) && !location.href.startsWith(page(v))) {
         // xrnrule answers again and has a block page of its own: that one says more.
         gone = true;
-        location.replace(X.blockUrl(v.page, null, site, back));
+        location.replace(X.blockUrl(page(v), null, site, back));
       }
     });
   }
