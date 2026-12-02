@@ -855,6 +855,38 @@ class SyncServerTest(unittest.TestCase):
         with open(path) as f:
             self.assertEqual(2000, json.load(f)["days"]["laptop"][today]["apps"]["zen"])
 
+    def test_text_that_isnt_unicode_is_refused_and_screen_time_still_writes(self):
+        # JSON can carry half of a UTF-16 pair as an escape ("\ud83d", an emoji cut in two), and
+        # json.loads takes it, but no UTF-8 file or answer can hold it. In an app's name it made
+        # every later write of usage.json fail, so screen time stayed in memory until a restart
+        # lost it; in an event or the state, the log and the answers broke the same way.
+        today = self.day()
+        now = int(time.time() * 1000)
+        half = "\ud83d"
+        usage_file = os.path.join(srv.args.data, "users", "alex", "usage.json")
+        with unittest.mock.patch.object(srv, "USAGE_WRITE_S", 0):
+            refused = [
+                self.call("POST", "/usage", {"days": {today: {"apps": {"half.app": 1000}}},
+                                             "names": {"half.app": "Game " + half}}, {"X-Device": "laptop-9"}),
+                self.call("POST", "/usage", {"days": {today: {"apps": {"half.app": 1000}}}, half: {}},
+                          {"X-Device": "laptop-9"}),
+                self.call("POST", "/events", {"events": [{"t": "blocked", "at": now, "name": half}]},
+                          {"X-Device": "laptop-9"}),
+                self.call("PUT", "/state", {"blocks": {"b" + half: {}}}, {"If-Match": "*"}),
+            ]
+            self.assertEqual([400] * 4, [r[0] for r in refused], [r[1] for r in refused])
+            status, _, _ = self.call("POST", "/usage", {"days": {today: {"apps": {"half.app": 7000}}},
+                                                        "names": {"half.app": "Game"}}, {"X-Device": "laptop-9"})
+        self.assertEqual(200, status)
+        with open(usage_file, encoding="utf-8") as f:
+            kept = json.load(f)
+        self.assertEqual(7000, kept["days"]["laptop-9"][today]["apps"]["half.app"], "written at once, as before")
+        self.assertEqual("Game", kept["names"]["half.app"])
+        self.assertEqual(200, self.call("GET", f"/usage?since={today}")[0])
+        _, body, _ = self.call("GET", f"/events?since={now - 1000}")
+        self.assertNotIn("laptop-9", body)
+        self.assertEqual(200, self.call("GET", "/state")[0])
+
     def test_an_event_whose_type_is_no_string_is_dropped_not_a_dropped_connection(self):
         # A list or an object can't be looked up in the set of types: TypeError, no answer at all.
         day_ago = int(time.time() * 1000) - 86400 * 1000  # out of the other tests' way

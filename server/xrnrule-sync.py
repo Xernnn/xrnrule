@@ -1258,6 +1258,30 @@ def nested_within(value, limit):
     return True
 
 
+# Half of a UTF-16 pair: JSON can carry one as an escape ("\ud83d", an emoji cut in two), and
+# json.loads takes it, but no UTF-8 file or answer can hold it.
+HALF_PAIR = re.compile("[\ud800-\udfff]")
+
+
+def whole_text(value):
+    """Whether every string in [value], a parsed body, keys too, is text UTF-8 can write. Half a
+    pair, taken in, made every later write of the file it went to fail (usage.json: screen time
+    held in memory until a restart lost it) and every answer that held it go unanswered. Walked
+    with a list of its own, as nested_within does."""
+    todo = [value]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, str):
+            if HALF_PAIR.search(v):
+                return False
+        elif isinstance(v, dict):
+            todo.extend(v.keys())
+            todo.extend(v.values())
+        elif isinstance(v, list):
+            todo.extend(v)
+    return True
+
+
 def write_state(user, doc):
     path = state_path(user)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1278,6 +1302,9 @@ def etag_version(header):
 # control character in them could rewrite the terminal the log is read in, or (a \r) start a line
 # of its own for xrnhub's log reader. Escaped as http.server's own log_message, replaced here, does.
 LOG_ESCAPES = str.maketrans({**{c: f"\\x{c:02x}" for c in (*range(0x20), *range(0x7F, 0xA0))}, "\\": "\\\\"})
+
+
+NOT_TEXT = "body must be text: half of a UTF-16 pair (a lone \\ud800-\\udfff) can't be kept"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1572,6 +1599,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, KeyError, TypeError, RecursionError):  # RecursionError: nested too deep
             return self.send(400, 'body must be {"events": [...]}')
+        if not whole_text(raw):
+            return self.send(400, NOT_TEXT)
         device = device_name(self.headers.get("X-Device"))
         if not device:
             return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
@@ -1586,8 +1615,14 @@ class Handler(BaseHTTPRequestHandler):
         if not device:
             return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         try:
-            grew = add_usage(user, device, json.loads(raw))
-        except (ValueError, TypeError, RecursionError):  # RecursionError: nested too deep
+            body = json.loads(raw)
+        except (ValueError, RecursionError):  # RecursionError: nested too deep
+            return self.send(400, 'body must be {"days": {...}}')
+        if not whole_text(body):
+            return self.send(400, NOT_TEXT)
+        try:
+            grew = add_usage(user, device, body)
+        except (ValueError, TypeError):
             return self.send(400, 'body must be {"days": {...}}')
         self.send(200, json.dumps({"ok": True, "grew": grew}), "application/json")
 
@@ -1621,6 +1656,8 @@ class Handler(BaseHTTPRequestHandler):
             # Parsed, but past what json.dump can write back: it raised RecursionError after the
             # day's copy was kept, and the device got no answer. Refused before anything is written.
             return self.send(400, f"body nested deeper than {MAX_DEPTH} levels")
+        if not whole_text(data):
+            return self.send(400, NOT_TEXT)
         want = (self.headers.get("If-Match") or "").strip()
         if not want:
             return self.send(428, "If-Match required")
