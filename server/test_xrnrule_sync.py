@@ -629,6 +629,23 @@ class SyncServerTest(unittest.TestCase):
                          sorted((e["d"], e["t"], e["ms"]) for e in got))
         self.assertEqual({now - 301000}, {e["start"] for e in got})  # one session, logged by both
 
+    def test_limit_use_not_written_is_written_once_the_disk_takes_it(self):
+        # limits.json counted as written before it was: a full disk or an I/O error on the old
+        # phone threw out of the PUT (no answer at all), and what wasn't written wasn't tried again
+        # until the next change.
+        now = int(time.time() * 1000)
+        limits_file = os.path.join(srv.args.data, "users", "disk", "limits.json")
+        state = {"allowance": {"b1": {"phone-1": {"dayStartWall": now - 1000, "ms": 60000, "atWall": now, "opens": 0}}}}
+        srv.limits_written.pop("disk", None)
+        with unittest.mock.patch.object(srv.os, "replace", side_effect=OSError("no space left on device")):
+            srv.note_limits("disk", state)  # no exception out of a write
+        self.assertIn("disk", srv.limits_dirty, "not written, so still behind")
+        self.assertFalse(os.path.exists(limits_file))
+        srv.note_limits("disk", state)  # the next look, with nothing new: the disk takes it now
+        self.assertNotIn("disk", srv.limits_dirty)
+        with open(limits_file) as f:
+            self.assertEqual(60000, json.load(f)["b1"]["phone-1"][str(now - 1000)])
+
     def test_each_days_limit_use_is_kept_after_the_state_moves_on(self):
         # A device's use of a limit is in the state for its current day only; the history pages
         # show a block's use against its limit day by day, so the server keeps each day's.

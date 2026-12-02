@@ -690,12 +690,16 @@ def note_device(user, device):
             seen[user] = devices
         devices[device] = int(time.time() * 1000)
         if time.monotonic() - seen_written.get(user, -SEEN_WRITE_S) >= SEEN_WRITE_S:
-            seen_written[user] = time.monotonic()
             path = devices_path(user)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(devices, f)
-            os.replace(path + ".tmp", path)
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(devices, f)
+                os.replace(path + ".tmp", path)
+            except OSError as e:  # a check-in kept in memory isn't worth failing the request it came with
+                print(f"devices of {user} not written ({e})", file=sys.stderr, flush=True)
+                return
+            seen_written[user] = time.monotonic()
 
 
 def devices_of(user):
@@ -905,14 +909,22 @@ def note_limits(user, data):
 
 
 def write_limits(user):
-    """Call under limits_lock."""
+    """Writes limits.json as state.json is written: a new file, synced to disk, then moved over the
+    old one. It counts as written only once that worked; a failed write is tried again at the next
+    look, and never takes the request it came with down. Call under limits_lock."""
+    path = limits_path(user)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(limits[user], f, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print(f"limits of {user} not written ({e}), trying again with the next", file=sys.stderr, flush=True)
+        return
     limits_written[user] = time.monotonic()
     limits_dirty.discard(user)
-    path = limits_path(user)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(limits[user], f, separators=(",", ":"))
-    os.replace(path + ".tmp", path)
 
 
 def limits_of(user):
