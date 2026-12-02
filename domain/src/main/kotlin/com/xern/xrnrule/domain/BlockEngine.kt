@@ -61,6 +61,8 @@ class BlockEngine {
         // I36: habit items follow the entries, whatever moved them (a log here, the focus timer,
         // the habit server); after the sweep, so a block it just re-armed can earn again.
         w = refreshHabitItems(w, clock, effects)
+        // I55: on the phone, what came from elsewhere unbacked may be backed now (its entry arrived).
+        w = recheckHeld(w, clock)
 
         val desired = shieldPlan(w, clock)
         val plan = if (desired != world.appliedShield || event is BlockEvent.BootOrColdStart) desired else null
@@ -367,7 +369,9 @@ class BlockEngine {
      * full length, so opening several blocks at once can't add up past the daily limit.
      */
     fun unlockCommittedMs(world: World, clock: Clock): Long =
-        unlockUsedTodayMs(world, clock) + world.sessions.values.sumOf { it.durationMs }
+        unlockUsedTodayMs(world, clock) + world.sessions.values.sumOf { it.durationMs } +
+            world.heldSessions.values.sumOf { it.session.durationMs } // I55: open elsewhere, so it counts
+
 
     /** Why [BlockEvent.Redeem] would be refused right now, or null if it would go through (I9, I44). */
     fun redeemRejection(world: World, blockId: String, clock: Clock): RejectReason? {
@@ -423,9 +427,11 @@ class BlockEngine {
     }
 
     /** I23: how much of its habit a habit item has on its day; a check counts as 1. */
-    fun itemAmount(world: World, item: ChecklistItem, clock: Clock): Long {
+    fun itemAmount(world: World, item: ChecklistItem, clock: Clock): Long = itemAmountOn(world, item, itemDay(world, item, clock), clock)
+
+    /** I23, I55: how much of its habit a habit item has on habit day [day]. */
+    fun itemAmountOn(world: World, item: ChecklistItem, day: Long, clock: Clock): Long {
         val habit = item.habitId?.let(world::habit) ?: return 0
-        val day = itemDay(world, item, clock)
         if (habit.numerical) return habitAmount(world, habit.id, day, clock)
         val value = if (item.countsGoal) checkValue(world, habit, day) else world.entry(habit.id, day)?.value
         return when (value) {
@@ -767,10 +773,15 @@ class BlockEngine {
         val items = world.items(blockId)
         val spent = items.map { spendHabit(world, it, clock) }
         val checklist = if (spent == items) world.checklist else world.checklist + (blockId to spent)
+        // I55: what it spent goes with it, so the phone can check it against its own entries.
+        val paid = (items zip spent).filter { (was, now) -> was != now }
+            .associate { (_, now) -> now.id to PaidUnit(now.spentEpochDay!!, now.spentAmount) }
         return world.copy(
             blocks = world.blocks.replace(blockId) { it.copy(state = BlockState.UNLOCKED) },
             credits = world.credits - blockId,
-            sessions = world.sessions + (blockId to session),
+            sessions = world.sessions + (blockId to session.copy(paid = paid)),
+            heldCredits = world.heldCredits - blockId,
+            heldSessions = world.heldSessions - blockId,
             checklist = checklist,
             dailyUnlockUsedMs = if (sameDay) world.dailyUnlockUsedMs else 0,
             unlockLog = if (sameDay) world.unlockLog else emptyMap(),
@@ -1127,29 +1138,9 @@ class BlockEngine {
         val nowWall = clock.nowWallMs()
         fun anchor(wall: Long) = nowMono - (nowWall - wall).coerceAtLeast(0)
         val blockIds = shared.blocks.keys
-
-        val sessions = shared.sessions.filterKeys { it in blockIds }.mapValues { (id, s) ->
-            val mine = world.sessions[id]?.takeIf { it.key == s.key }
-            when {
-                mine == null -> s.copy(startedAtMonotonic = anchor(s.startedAtWall), markMonotonic = if (s.selfPaced) clock.nowMonotonicMs() else null)
-                mine.copy(startedAtMonotonic = 0, markMonotonic = null) == s -> mine
-                // I41: the same unlock with others' use merged in; this device keeps its marks.
-                else -> s.copy(startedAtMonotonic = mine.startedAtMonotonic, markMonotonic = mine.markMonotonic)
-            }
-        }
-        // An open block holds no credit: redeeming spent it (§2.1).
-        val credits = shared.credits.filterKeys { it in blockIds && it !in sessions }.mapValues { (id, c) ->
-            world.credits[id]?.takeIf { it.copy(earnedAtMonotonic = 0) == c } ?: c.copy(earnedAtMonotonic = anchor(c.earnedAtWall))
-        }
-        val lockdowns = shared.lockdowns.filterKeys { it in blockIds }.mapValues { (id, l) ->
-            world.lockdowns[id]?.takeIf { it.copy(startedAtMonotonic = 0) == l } ?: l.copy(startedAtMonotonic = anchor(l.startedAtWall))
-        }
-        val pause = shared.pause?.let { p ->
-            world.pause?.takeIf { it.copy(startedAtMonotonic = 0) == p } ?: p.copy(startedAtMonotonic = anchor(p.startedAtWall))
-        }
-        val overrides = shared.overrides.filterKeys { it in blockIds }.mapValues { (id, g) ->
-            world.overrides[id]?.takeIf { it.copy(startedAtMonotonic = 0) == g } ?: g.copy(startedAtMonotonic = anchor(g.startedAtWall))
-        }
+        // I55: the phone holds the lock's promise, so it checks what was earned elsewhere.
+        val checks = world.deviceKind == DeviceKind.PHONE
+        val habitDay = world.habitDay(clock)
 
         val mine = world.checklist.values.flatten().associateBy { it.id }
         val checklist = shared.items.values
@@ -1160,13 +1151,86 @@ class BlockEngine {
                     val local = mine[item.id]
                     when {
                         // A habit item's tick is worked out here from this device's entries (I36).
-                        item.derived -> item.copy(done = local?.done == true, doneAtMonotonic = local?.doneAtMonotonic)
+                        item.derived -> item.copy(done = local?.done == true, doneAtMonotonic = local?.doneAtMonotonic).let {
+                            // I55: a spent day still to come would make what was spent today count again.
+                            if (checks && (it.spentEpochDay ?: Long.MIN_VALUE) > habitDay) {
+                                it.copy(spentEpochDay = local?.spentEpochDay, spentAmount = local?.spentAmount ?: 0)
+                            } else {
+                                it
+                            }
+                        }
+                        // I43, I55: only a phone reads a tag, and this one ticks a tag item itself; a tick
+                        // from elsewhere can clear it, never set it.
+                        checks && item.tag != null -> {
+                            val done = item.done && local?.done == true
+                            item.copy(done = done, doneAtMonotonic = if (done) local?.doneAtMonotonic else null)
+                        }
                         local != null && local.done == item.done -> item.copy(doneAtMonotonic = local.doneAtMonotonic)
                         else -> item.copy(doneAtMonotonic = if (item.done) nowMono else null)
                     }
                 }
             }
             .toMutableMap()
+
+        // I55: what this phone's own evidence says, with the blocks and items as they now are.
+        val agreed = shared.blocks.values.toList()
+        val evidence = world.copy(blocks = agreed, checklist = checklist.filterValues { it.isNotEmpty() })
+        fun guarded(block: Block) = BlockEdits.guarded(agreed, block, nowWall) ||
+            world.block(block.id)?.let { BlockEdits.guarded(world.blocks, it, nowWall) } == true
+
+        val heldSessions = LinkedHashMap<String, HeldSession>()
+        val sessions = LinkedHashMap<String, UnlockSession>()
+        for ((id, s) in shared.sessions) {
+            if (id !in blockIds) continue
+            val own = world.sessions[id]
+            val same = own?.takeIf { it.key == s.key }
+            if (same != null) {
+                sessions[id] = when {
+                    same.copy(startedAtMonotonic = 0, markMonotonic = null) == s -> same
+                    // I55: an unlock this phone runs keeps its length, kind and what paid for it; use only adds up.
+                    checks -> same.copy(usedMs = (same.usedMs.keys + s.usedMs.keys).associateWith { maxOf(same.usedMs[it] ?: 0, s.usedMs[it] ?: 0) })
+                    // I41: the same unlock with others' use merged in; this device keeps its marks.
+                    else -> s.copy(startedAtMonotonic = same.startedAtMonotonic, markMonotonic = same.markMonotonic)
+                }
+                continue
+            }
+            val block = shared.blocks.getValue(id)
+            if (checks && guarded(block)) {
+                // A claim is fresh if it spent more than this phone had seen spent: not a unit paid already.
+                val fresh = world.heldSessions[id]?.takeIf { it.session.key == s.key }?.fresh
+                    ?: s.paid.filter { (itemId, p) -> p.upTo > (mine[itemId]?.spentOn(p.epochDay) ?: 0) }.keys
+                if (!backsSession(evidence, block, s, fresh, clock)) {
+                    // Its own unlock still running stands; else it waits here, shared on as it came.
+                    if (own != null) sessions[id] = own else heldSessions[id] = HeldSession(s, fresh)
+                    continue
+                }
+            }
+            sessions[id] = s.copy(startedAtMonotonic = anchor(s.startedAtWall), markMonotonic = if (s.selfPaced) nowMono else null)
+        }
+        // An open block holds no credit: redeeming spent it (§2.1).
+        val heldCredits = LinkedHashMap<String, EarnedCredit>()
+        val credits = LinkedHashMap<String, EarnedCredit>()
+        for ((id, c) in shared.credits) {
+            if (id !in blockIds || id in sessions) continue
+            val own = world.credits[id]
+            when {
+                own != null && own.copy(earnedAtMonotonic = 0) == c -> credits[id] = own
+                // I55: the same credit changed elsewhere (longer, later to expire): this phone's stands.
+                checks && own != null && own.earnedAtWall == c.earnedAtWall -> credits[id] = own
+                checks && guarded(shared.blocks.getValue(id)) && !backsCredit(evidence, shared.blocks.getValue(id), c, clock) ->
+                    if (own != null) credits[id] = own else heldCredits[id] = c
+                else -> credits[id] = c.copy(earnedAtMonotonic = anchor(c.earnedAtWall))
+            }
+        }
+        val lockdowns = shared.lockdowns.filterKeys { it in blockIds }.mapValues { (id, l) ->
+            world.lockdowns[id]?.takeIf { it.copy(startedAtMonotonic = 0) == l } ?: l.copy(startedAtMonotonic = anchor(l.startedAtWall))
+        }
+        val pause = shared.pause?.let { p ->
+            world.pause?.takeIf { it.copy(startedAtMonotonic = 0) == p } ?: p.copy(startedAtMonotonic = anchor(p.startedAtWall))
+        }
+        val overrides = shared.overrides.filterKeys { it in blockIds }.mapValues { (id, g) ->
+            world.overrides[id]?.takeIf { it.copy(startedAtMonotonic = 0) == g } ?: g.copy(startedAtMonotonic = anchor(g.startedAtWall))
+        }
 
         val progress = world.progress.filterKeys { it in blockIds }
             .mapValues { (id, p) -> world.block(id)?.let { p.forMode(it.mode, shared.blocks.getValue(id).mode) } ?: p } // I44
@@ -1222,6 +1286,8 @@ class BlockEngine {
             progress = progress,
             credits = credits,
             sessions = sessions,
+            heldCredits = heldCredits,
+            heldSessions = heldSessions,
             checklist = checklist.filterValues { it.isNotEmpty() },
             lockdowns = lockdowns,
             pause = pause,
@@ -1241,6 +1307,111 @@ class BlockEngine {
             // I54: this device's own zone is its to set; the server's copy only replaces one it lost.
             ownZone = listOfNotNull(world.ownZone, shared.zones[world.deviceId]).maxByOrNull { it.atWall },
             otherZones = shared.zones - world.deviceId,
+        )
+    }
+
+    // ---- earned elsewhere, checked on the phone (I55) ------------------------------------
+
+    /**
+     * I55: whether this phone's own evidence backs [s], an unlock of [block] redeemed elsewhere:
+     * no longer than the block's unlock, not self-paced unless the block is, and its trigger met
+     * with this phone's timer, its own tag reads, the shared hand ticks, and each habit item either
+     * paid for by a [fresh] claim this phone's entries cover ([claimHolds]) or with an unspent
+     * unit here to pay now (I27).
+     */
+    private fun backsSession(world: World, block: Block, s: UnlockSession, fresh: Set<String>, clock: Clock): Boolean {
+        if (block.mode != BlockMode.HABIT) return false
+        if (s.durationMs > block.reward.unlockDurationMs || (s.selfPaced && !block.selfPaced)) return false
+        val items = world.items(block.id).map { item ->
+            if (item.habitId == null) item else item.copy(done = claimHolds(world, item, s, fresh, clock) || itemReady(world, item, clock))
+        }
+        return triggerMet(world.copy(checklist = world.checklist + (block.id to items)), block)
+    }
+
+    /**
+     * I55: [s]'s claim to have spent habit item [item]'s habit holds here: fresh (more than this
+     * phone had seen spent when it first heard of [s]), on the item's habit day when [s] began, at
+     * least one unlock's worth, and no more than this phone's entries have on that day.
+     */
+    private fun claimHolds(world: World, item: ChecklistItem, s: UnlockSession, fresh: Set<String>, clock: Clock): Boolean {
+        val p = s.paid[item.id]?.takeIf { item.id in fresh } ?: return false
+        val unit = item.habitId?.let(world::habit)?.unlockUnit ?: return false
+        val startDay = clock.habitEpochDayAt(s.startedAtWall, world.habitDayStartHour)
+        val day = if (item.linkedDay == LinkedDay.YESTERDAY) startDay - 1 else startDay
+        return p.epochDay == day && p.upTo >= unit && itemAmountOn(world, item, day, clock) >= p.upTo
+    }
+
+    /** I55: whether this phone's own evidence earns [block] now, and [c] gives no more than that would. */
+    private fun backsCredit(world: World, block: Block, c: EarnedCredit, clock: Clock): Boolean {
+        if (block.mode != BlockMode.HABIT) return false
+        if (c.amountMs > block.reward.unlockDurationMs || c.expiresAtWall - c.earnedAtWall > block.reward.creditTtlMs) return false
+        if (c.earnedAtWall > clock.nowWallMs() + Defaults.FUTURE_STAMP_MS) return false
+        val items = world.items(block.id).map { item -> if (item.habitId == null) item else item.copy(done = itemReady(world, item, clock)) }
+        return triggerMet(world.copy(checklist = world.checklist + (block.id to items)), block)
+    }
+
+    /**
+     * I55: what this phone holds from elsewhere, after every event: gone once the block is gone or
+     * has an unlock or credit of this phone's own; a held unlock whose time is up ends as it would
+     * have here (in the day's unlock log, I28); a held credit runs out at its time (I1); either
+     * opens the block once this phone backs it or the block is no longer guarded.
+     */
+    private fun recheckHeld(world: World, clock: Clock): World {
+        if (world.heldSessions.isEmpty() && world.heldCredits.isEmpty()) return world
+        val nowWall = clock.nowWallMs()
+        var w = world
+        for ((id, h) in world.heldSessions) {
+            val block = w.block(id)
+            val s = h.session
+            val dayOver = s.startedAtWall < clock.startOfLocalDayMs()
+            val over = if (s.selfPaced) s.totalUsedMs >= s.durationMs || dayOver else nowWall >= s.startedAtWall + s.durationMs + Defaults.HELD_GRACE_MS
+            w = when {
+                block == null || id in w.sessions -> w.copy(heldSessions = w.heldSessions - id)
+                over -> {
+                    val consumed = if (s.selfPaced) s.totalUsedMs.coerceIn(0, s.durationMs) else s.durationMs
+                    val left = w.copy(heldSessions = w.heldSessions - id)
+                    if (s.selfPaced && dayOver) left else left.copy(unlockLog = left.unlockLog + (s.key to consumed), dailyUsageEpochDay = clock.epochDay())
+                }
+                !BlockEdits.guarded(w.blocks, block, nowWall) || backsSession(w, block, s, h.fresh, clock) -> admit(w, block, h, clock)
+                else -> w
+            }
+        }
+        for ((id, c) in world.heldCredits) {
+            val block = w.block(id)
+            w = when {
+                block == null || id in w.credits || id in w.sessions || nowWall >= c.expiresAtWall -> w.copy(heldCredits = w.heldCredits - id)
+                block.state == BlockState.ARMED && (!BlockEdits.guarded(w.blocks, block, nowWall) || backsCredit(w, block, c, clock)) ->
+                    w.copy(
+                        blocks = w.blocks.replace(id) { it.copy(state = BlockState.EARNED) },
+                        credits = w.credits + (id to c.copy(earnedAtMonotonic = clock.nowMonotonicMs() - (nowWall - c.earnedAtWall).coerceAtLeast(0))),
+                        heldCredits = w.heldCredits - id,
+                    )
+                else -> w
+            }
+        }
+        return w
+    }
+
+    /**
+     * I55: a held unlock now backed opens its block here, as adopting it would have (I27): a habit
+     * item its claim paid for stays as the redeemer spent it; any other pays here.
+     */
+    private fun admit(world: World, block: Block, held: HeldSession, clock: Clock): World {
+        val s = held.session
+        val nowMono = clock.nowMonotonicMs()
+        val session = s.copy(
+            startedAtMonotonic = nowMono - (clock.nowWallMs() - s.startedAtWall).coerceAtLeast(0),
+            markMonotonic = if (s.selfPaced) nowMono else null,
+        )
+        val items = world.items(block.id).map { item ->
+            if (item.habitId != null && !claimHolds(world, item, s, held.fresh, clock)) spendHabit(world, item, clock) else item
+        }
+        return world.copy(
+            blocks = world.blocks.replace(block.id) { it.copy(state = BlockState.UNLOCKED) },
+            sessions = world.sessions + (block.id to session),
+            credits = world.credits - block.id,
+            checklist = if (items.isEmpty()) world.checklist else world.checklist + (block.id to items),
+            heldSessions = world.heldSessions - block.id,
         )
     }
 
