@@ -130,7 +130,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
     // The fingerprint step in front of the app (data/AppLock.kt). BiometricPrompt needs a
-    // FragmentActivity; biometric's own fragment dependency is from 2020, so name a current one.
+    // FragmentActivity; biometric's own fragment dependency is years older, so name a current one.
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.fragment)
     implementation(libs.kotlinx.coroutines.android)
