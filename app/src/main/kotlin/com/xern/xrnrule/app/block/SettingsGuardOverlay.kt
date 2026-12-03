@@ -16,6 +16,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.xern.xrnrule.app.hardcore.HardcoreGuard
 import com.xern.xrnrule.app.hardcore.PasswordTries
 import com.xern.xrnrule.app.ui.PasswordGateContent
+import com.xern.xrnrule.app.ui.SettingsWaitContent
+import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.World
 
 /**
@@ -23,6 +25,8 @@ import com.xern.xrnrule.domain.World
  * system Settings app itself (and OEM security apps such as MIUI's, which can force-stop apps
  * and revoke permissions) with a password prompt, so the user can't navigate to
  * Settings > Apps > xrnrule > Device admin apps and deactivate protection mid-urge.
+ * While a block is locked (I39), the same apps open only after a 60 s wait ([SettingsGate]): a
+ * force-stop or Usage access off would stop the locked block too.
  *
  * Coarser than per-screen targeting — this only sees "Settings is in the
  * foreground", not which screen inside it, because the baseline detector is UsageStats-only
@@ -38,6 +42,10 @@ class SettingsGuardOverlay(
 ) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val showError = mutableStateOf<String?>(null)
+
+    /** The locked blocks the wait is for (I39), or null while the password is asked for instead. */
+    private val waitFor = mutableStateOf<List<Block>?>(null)
+    private val wait = SettingsWait()
 
     private class Gate(val view: ComposeView, val owner: OverlayWindowOwner)
 
@@ -60,13 +68,16 @@ class SettingsGuardOverlay(
      * can't block anything until then either, which the service's alert says. Sending Settings
      * home instead would leave it out of reach for as long as a hardcore block is armed.
      */
-    fun render(foregroundPkg: String?, world: World) {
-        val shouldGuard = guard.shouldIntercept(foregroundPkg, world) &&
-            SystemClock.elapsedRealtime() >= unlockedUntilMono
-        if (!shouldGuard || !Settings.canDrawOverlays(context)) {
+    fun render(foregroundPkg: String?, world: World, nowWall: Long) {
+        val now = SystemClock.elapsedRealtime()
+        val password = guard.shouldIntercept(foregroundPkg, world) && now >= unlockedUntilMono
+        val locked = SettingsGate.lockedBy(foregroundPkg, world, nowWall)
+        val waiting = wait.shows(!password && locked.isNotEmpty(), now)
+        if (!(password || waiting) || !Settings.canDrawOverlays(context)) {
             hide()
             return
         }
+        waitFor.value = locked.takeIf { waiting }
         gate.show()
     }
 
@@ -88,22 +99,33 @@ class SettingsGuardOverlay(
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
-                PasswordGateContent(
-                    error = showError.value,
-                    onSubmit = { input ->
-                        val wait = guard.waitMs()
-                        if (wait > 0) {
-                            showError.value = PasswordTries.waitText(wait)
-                        } else if (guard.verifyPassword(input)) {
-                            unlockedUntilMono = SystemClock.elapsedRealtime() + unlockGraceMs
-                            showError.value = null
-                            hide()
-                        } else {
-                            showError.value = "Wrong password." + guard.waitMs().takeIf { it > 0 }?.let { " " + PasswordTries.waitText(it) }.orEmpty()
-                        }
-                    },
-                    onCancel = { goHome() },
-                )
+                val blocks = waitFor.value
+                if (blocks != null) {
+                    SettingsWaitContent(
+                        blocks = blocks,
+                        leftMs = { wait.leftMs(SystemClock.elapsedRealtime()) },
+                        onGoAhead = { if (wait.goAhead(SystemClock.elapsedRealtime())) hide() },
+                        onCancel = { goHome() },
+                    )
+                } else {
+                    PasswordGateContent(
+                        error = showError.value,
+                        onSubmit = { input ->
+                            val tooSoon = guard.waitMs()
+                            if (tooSoon > 0) {
+                                showError.value = PasswordTries.waitText(tooSoon)
+                            } else if (guard.verifyPassword(input)) {
+                                unlockedUntilMono = SystemClock.elapsedRealtime() + unlockGraceMs
+                                wait.open(SystemClock.elapsedRealtime()) // the password is more than the wait
+                                showError.value = null
+                                hide()
+                            } else {
+                                showError.value = "Wrong password." + guard.waitMs().takeIf { it > 0 }?.let { " " + PasswordTries.waitText(it) }.orEmpty()
+                            }
+                        },
+                        onCancel = { goHome() },
+                    )
+                }
             }
         }
         return Gate(composeView, owner)

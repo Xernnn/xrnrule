@@ -35,7 +35,7 @@ class BlockEngine {
             is BlockEvent.StartPause -> onStartPause(world, event, clock, effects)
             is BlockEvent.EndPause -> world.copy(pause = null)
             is BlockEvent.SharedStateMerged ->
-                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs()), clock) // I26
+                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind), clock) // I26
             is BlockEvent.BeginOverride -> onBeginOverride(world, event, clock)
             is BlockEvent.CancelOverride -> world.copy(pendingOverride = null)
             is BlockEvent.ClaimOverride -> onClaimOverride(world, event, clock, effects)
@@ -88,13 +88,13 @@ class BlockEngine {
         )
     }
 
-    /** Blocked apps: phone packages and laptop apps alike (I29). */
+    /** Blocked apps: this device's own, phone packages or laptop apps (I29). */
     fun blockedPackages(world: World, clock: Clock): Set<String> {
-        val allTargets = world.blocks.flatMapTo(mutableSetOf()) { it.targetApps }
+        val allTargets = world.blocks.flatMapTo(mutableSetOf()) { world.appTargets(it) }
         // I53: a laptop app's windows get closed, so a wait on the block's site must not reach it.
         val apps = if (world.deviceKind == DeviceKind.LAPTOP) world.withoutWaits() else world
         return allTargets.filterTo(mutableSetOf()) { pkg ->
-            blockers(apps, apps.blocks.filter { pkg in it.targetApps }, clock).isNotEmpty()
+            blockers(apps, apps.blocks.filter { pkg in apps.appTargets(it) }, clock).isNotEmpty()
         }
     }
 
@@ -117,10 +117,10 @@ class BlockEngine {
 
     /** The blocks keeping this app or site blocked right now (I22, I31); empty when it is open. */
     fun blockersOf(world: World, pkg: String?, site: String?, clock: Clock): List<Block> =
-        blockers(world, world.blocks.filter { covers(it, pkg, site) }, clock)
+        blockers(world, world.blocks.filter { covers(world, it, pkg, site) }, clock)
 
     fun isAppUnlocked(world: World, pkg: String): Boolean =
-        world.blocks.any { pkg in it.targetApps && it.state == BlockState.UNLOCKED }
+        world.blocks.any { pkg in world.appTargets(it) && it.state == BlockState.UNLOCKED }
 
     /** I5: the shield is on for a block in every state except UNLOCKED. */
     fun shieldOn(world: World, blockId: String, clock: Clock): Boolean {
@@ -295,7 +295,7 @@ class BlockEngine {
      * blocked hours (a SCHEDULE block's schedule) begin. Null when nothing meters it.
      */
     fun timeLeft(world: World, pkg: String?, site: String?, clock: Clock): TimeLeft? {
-        val covering = world.blocks.filter { it.enabled && world.appliesHere(it) && covers(it, pkg, site) }
+        val covering = world.blocks.filter { it.enabled && world.appliesHere(it) && covers(world, it, pkg, site) }
         if (covering.isEmpty()) return null
         val left = mutableListOf<TimeLeft>()
         for (b in covering) {
@@ -384,8 +384,8 @@ class BlockEngine {
     }
 
     /** I18: in a target app, or on a target site (or a subdomain of one) the block doesn't except (I31). */
-    fun covers(block: Block, pkg: String?, site: String?): Boolean =
-        (pkg != null && pkg in block.targetApps) || // I29: a laptop app is a target like a package
+    fun covers(world: World, block: Block, pkg: String?, site: String?): Boolean =
+        (pkg != null && pkg in world.appTargets(block)) || // I29: a laptop app is a target like a package, on the laptop
             (site != null && block.coversSite(site))
 
     // ---- habits (I23, I24, I35-I37) ---------------------------------------------------
@@ -561,7 +561,7 @@ class BlockEngine {
         }
         for (block in tracked.sortedBy { if (waitsHere(world, it, fgSite)) 0 else 1 }) {
             val run = runs[block.id]
-            if (!world.appliesHere(block) || !block.enabled || !covers(block, fgPkg, fgSite)) {
+            if (!world.appliesHere(block) || !block.enabled || !covers(world, block, fgPkg, fgSite)) {
                 // Left during the wait: nothing spent, and the next time waits again.
                 if (run != null && (run.waitUntilMonotonic != null || !live(run, clock))) runs.remove(block.id)
                 continue
@@ -629,7 +629,7 @@ class BlockEngine {
             val block = world.block(blockId) ?: return@mapValues p
             val delta = (nowMono - p.lastUpdated).coerceAtLeast(0)
             var next = p.copy(lastUpdated = nowMono)
-            val inUse = (!fgShielded && covers(block, fgPkg, fgSite)) || playing.any(block::coversSite) // I47
+            val inUse = (!fgShielded && covers(world, block, fgPkg, fgSite)) || playing.any(block::coversSite) // I47
             if (block.hasLimit && world.appliesHere(block) && inUse) { // I42
                 if (block.hasRowRule) runs[blockId] = advanceRun(world, block, runs[blockId], delta, nowWall)
                 val used = p.limitUsed(block) + delta
@@ -641,7 +641,7 @@ class BlockEngine {
                     fgPkg != null && fgPkg in block.trigger.habitPackages // I16, on any device (I42)
                 } else {
                     // I44: using the free minutes of a limit isn't waiting on the block screen (I4).
-                    world.appliesHere(block) && covers(block, fgPkg, fgSite) && (!block.hasLimit || fgShielded)
+                    world.appliesHere(block) && covers(world, block, fgPkg, fgSite) && (!block.hasLimit || fgShielded)
                 }
                 if (hasTimer && p.timerRunning && block.state == BlockState.ARMED && counted) {
                     next = next.copy(accumulatedMs = next.accumulatedMs + delta)
@@ -667,7 +667,7 @@ class BlockEngine {
             val block = world.block(blockId)
             if (!s.selfPaced || block?.state != BlockState.UNLOCKED) return@mapValues s
             val delta = s.markMonotonic?.let { (nowMono - it).coerceAtLeast(0) } ?: 0
-            val inFront = covers(block, fgPkg, fgSite) && !plan.covers(fgPkg, fgSite)
+            val inFront = covers(world, block, fgPkg, fgSite) && !plan.covers(fgPkg, fgSite)
             val playing = world.backgroundSites.any { block.coversSite(it) && !plan.siteBlocked(it) } // I47
             val inUse = delta > 0 && world.appliesHere(block) && (inFront || playing) // I42
             val used = if (inUse) s.usedMs + (world.deviceId to (s.usedMs[world.deviceId] ?: 0) + delta) else s.usedMs

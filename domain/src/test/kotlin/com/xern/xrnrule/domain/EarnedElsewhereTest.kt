@@ -181,13 +181,15 @@ class EarnedElsewhereTest {
 
     @Test
     fun i55_aTimerUnlockFromTheLaptopOpensTheUnguardedBlockAndWaitsOnTheLockedOne() {
-        val soft = timerBlock("t1", target = "com.a", requiredMs = 10 * minute)
-        val firm = timerBlock("t2", target = "com.b", requiredMs = 10 * minute).copy(lock = BlockLock(BASE_WALL + 7 * day, BASE_WALL))
+        // Each on a phone app and a laptop app: the laptop counts in its own (I29).
+        val soft = timerBlock("t1", target = "com.a", requiredMs = 10 * minute).copy(targetDesktopApps = setOf("steam"))
+        val firm = timerBlock("t2", target = "com.b", requiredMs = 10 * minute)
+            .copy(targetDesktopApps = setOf("discord"), lock = BlockLock(BASE_WALL + 7 * day, BASE_WALL))
         val d = devices(listOf(soft, firm), locked = false)
         for (id in listOf("t1", "t2")) d.laptop.on(BlockEvent.TimerControl(id, true))
-        d.laptop.on(BlockEvent.ForegroundChanged("com.a"))
+        d.laptop.on(BlockEvent.ForegroundChanged("steam"))
         advanceAll(10 * minute, d.phone, d.laptop)
-        d.laptop.on(BlockEvent.ForegroundChanged("com.b"))
+        d.laptop.on(BlockEvent.ForegroundChanged("discord"))
         advanceAll(10 * minute, d.phone, d.laptop)
         d.laptop.on(BlockEvent.ForegroundChanged(null))
         d.laptop.on(BlockEvent.Redeem("t1"))

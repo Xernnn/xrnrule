@@ -157,8 +157,12 @@ a day, [docs/laptop-screen-time.md](../docs/laptop-screen-time.md)), `site-icons
 (each blocked website's own icon, asked of that site, served to the page at `/api/site-icon`), and
 `server-icons/` (the sync server's copies of the other devices' logos, the phone's apps above all),
 `telemetry.log` (this laptop's own event log for Insights), `events-sent` (how far the server has it),
-`browsers.txt` (the browsers the extension has spoken from, I49), and a `*.unreadable-*.json` copy
-of a file that couldn't be read at a start.
+`browsers.txt` (the browsers the extension has spoken from, I49; `world.json` keeps them too), and a
+`*.unreadable-*.json` copy of a file that couldn't be read at a start. With `world.json` deleted or
+unreadable, the daemon starts from `shared-base.json`: every block comes back before anything is
+blocked, network or not. Shared settings made easier in `world.json` while the daemon was stopped
+are as agreed again at start. A phone app id is never a laptop one: blocking Firefox on the phone
+(`org.mozilla.firefox`) leaves Flatpak Firefox (the same id) open on the laptop.
 The page asks `/api/icon?key=site:<host>|desk:<app id>|app:<package>` for any of them: the
 laptop's own first, else the server's copy.
 

@@ -16,7 +16,9 @@ object Sites {
         s = s.removePrefix("www.")
         if (s.length > 253) return null
         val labels = s.split('.')
-        if (labels.size < 2) return null
+        // One word is a search, not a site, except the laptop's own name: a page served on
+        // localhost (any port) is a site like 127.0.0.1's.
+        if (labels.size < 2) return s.takeIf { it == "localhost" }
         if (labels.any { !validLabel(it) }) return null
         val tld = labels.last()
         // toIntOrNull: a label of digits can be too long for an Int ("1.1.1.99999999999").

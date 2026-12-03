@@ -67,6 +67,18 @@ object Tags {
 fun World.appliesHere(block: Block): Boolean = block.devices.include(deviceKind)
 
 /**
+ * I29: the apps [block] blocks on this device: its phone packages on the phone, its laptop apps
+ * on the laptop, both where the device isn't known (old data). Kept apart, as an id can be both:
+ * `org.mozilla.firefox` is Firefox for Android's package and Flatpak Firefox's desktop id, and
+ * blocking one closed the other.
+ */
+fun World.appTargets(block: Block): Set<String> = when (deviceKind) {
+    DeviceKind.PHONE -> block.targetPackages
+    DeviceKind.LAPTOP -> block.targetDesktopApps
+    null -> block.targetApps
+}
+
+/**
  * Which habit day a habit item counts (I23). [YESTERDAY] is for habits ticked at the end of the
  * day: last night's tick pays for today's unlock.
  */
@@ -620,6 +632,12 @@ data class World(
     val deviceId: String = "",
     /** I42: whether this install is the phone or the laptop; null (old data) means every block holds here. Never shared. */
     val deviceKind: DeviceKind? = null,
+    /**
+     * I49, on the laptop: the browsers the extension has spoken from, so one that goes silent is
+     * known to have had it. Also in browsers.txt beside the world: deleting one of the two
+     * forgets nothing. Never shared.
+     */
+    val extensionBrowsers: Set<String> = emptySet(),
     /** Other devices' ALLOWANCE use, block id -> device id -> use (I19, §2.4). */
     val otherAllowance: Map<String, Map<String, AllowanceUse>> = emptyMap(),
     /** I54: the time zone this device set itself, shared under [deviceId]; only the phone has one. */
