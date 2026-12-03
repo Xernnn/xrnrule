@@ -268,9 +268,20 @@ class SharedSyncClient(
      * I39 at a start, before anything is reported: the world as read from disk, merged with the
      * base as a round in which the server changed nothing. A block locked there and loosened or
      * deleted in `world.json` while the daemon was stopped is as it was again, network or not.
+     *
+     * A world that was gone or unreadable ([lostWorld], [FilePersist.lostWorld]) takes the base
+     * in as a first sync (§2.4): every block the devices last agreed on is back, the locked ones
+     * too, before anything is blocked, and nothing reads as deleted anywhere. Against the base as
+     * a round, every block missing here would; dropping the base instead left the laptop with no
+     * blocks at all until the server answered.
      */
-    suspend fun holdLocks() {
+    suspend fun holdLocks(lostWorld: Boolean = false) {
         val base = loadBase() ?: return
+        if (lostWorld) {
+            System.err.println("Starting without the world: the blocks come back from ${baseFile.name}")
+            store.dispatchAndGet(BlockEvent.SharedStateMerged(null, base.state))
+            return
+        }
         store.dispatchAndGet(BlockEvent.SharedStateMerged(base.state, base.state))
     }
 
