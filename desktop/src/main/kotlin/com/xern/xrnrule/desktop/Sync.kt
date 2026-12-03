@@ -34,6 +34,7 @@ import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 
 /** How the last attempt went, for the local page. */
@@ -228,10 +229,28 @@ class SharedSyncClient(
                 if (loadBase()?.state != SharedState.of(store.world.value)) request()
             }
         }
-        // Remote changes: a long-poll that answers as soon as another device writes.
+        longPoll()
+    }
+
+    /** Which [longPoll] is the one: an older one ends once its question comes back. */
+    private val polls = AtomicInteger()
+
+    /**
+     * The laptop woke up (F14). The long-poll's connection may have died in the sleep and would
+     * wait out its 65 s for nothing: a round now, for what the phone did meanwhile, and a long-poll
+     * on a new connection for what it does next.
+     */
+    fun woke() {
+        if (!config.syncConfigured) return
+        longPoll()
+    }
+
+    /** Remote changes: a long-poll that answers as soon as another device writes. */
+    private fun longPoll() {
+        val mine = polls.incrementAndGet()
         scope.launch(Dispatchers.IO) {
             request()
-            while (true) {
+            while (polls.get() == mine) {
                 try {
                     val etag = loadBase()?.etag
                     // While the login is refused the rounds alone try it, at their pace (LoginPace).
@@ -437,10 +456,24 @@ class HabitClient(
                     }
                 }
         }
-        // Remote changes: a long-poll that answers as soon as anything is written.
+        longPoll()
+    }
+
+    /** Which [longPoll] is the one: an older one ends once its question comes back. */
+    private val polls = AtomicInteger()
+
+    /** The laptop woke up: a round now, and a long-poll on a new connection ([SharedSyncClient.woke]). */
+    fun woke() {
+        if (!config.syncConfigured) return
+        longPoll()
+    }
+
+    /** Remote changes: a long-poll that answers as soon as anything is written. */
+    private fun longPoll() {
+        val mine = polls.incrementAndGet()
         scope.launch(Dispatchers.IO) {
             request()
-            while (true) {
+            while (polls.get() == mine) {
                 try {
                     if (logins.refused) { // the rounds alone try the login while it's refused (LoginPace)
                         delay(2_000)
