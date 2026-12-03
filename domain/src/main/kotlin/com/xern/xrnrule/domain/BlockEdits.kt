@@ -212,6 +212,19 @@ object BlockEdits {
             (old.blockOtherBrowsers && !new.blockOtherBrowsers) // I49
 
     /**
+     * [new] with every change [settingsLoosen] counts as a loosening against [old] taken back:
+     * what a copy written by hand may hold but not skip the wait with (§2.3).
+     */
+    fun settingsNoLooserThan(old: Settings, new: Settings): Settings = new.copy(
+        overridePhrase = if (settingsLoosen(old, old.copy(overridePhrase = new.overridePhrase))) old.overridePhrase else new.overridePhrase,
+        overrideWaitMs = maxOf(old.overrideWaitMs, new.overrideWaitMs),
+        overrideGrantMs = minOf(old.overrideGrantMs, new.overrideGrantMs),
+        overridesPerDay = minOf(old.overridesPerDay, new.overridesPerDay),
+        dailyCapMs = minOf(old.dailyCapMs, new.dailyCapMs),
+        blockOtherBrowsers = old.blockOtherBrowsers || new.blockOtherBrowsers,
+    )
+
+    /**
      * Whether loosening a block's own settings needs the guard right now. Only a lockdown that
      * isn't running is inert; everything else is either blocking or about to. A locked block
      * (I39) always does: the guard then refuses until the lock ends.
