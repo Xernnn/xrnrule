@@ -37,7 +37,7 @@
     $("state").hidden = true; // the access line above says it
     return;
   }
-  $("engine").textContent = v?.reachable ? "Connected" : "Offline";
+  $("engine").textContent = v?.reachable ? "Connected" : v?.unpaired ? "Not paired" : "Offline";
   $("engine").classList.toggle("bad", !v?.reachable);
   if (!host) return;
   if (v?.blocked) $("state").textContent = "Blocked";

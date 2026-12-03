@@ -168,4 +168,36 @@ class SyncPaceTest {
         waitFor("a round on waking") { rounds.get() > before }
         waitFor("a long-poll on a new connection") { polls.get() >= 2 }
     }
+
+    @Test
+    fun aBaseThatCantBeWrittenFailsTheRoundInsteadOfPassingAsWritten() {
+        // shared-base.json went to disk by a rename whose answer nobody read: a base that couldn't
+        // be put in place passed as written, sync said all was well, and the next start held the
+        // locks against an older base. (The write is now synced to disk before the rename, too.)
+        val state = json.encodeToString(SharedState.serializer(), SharedState.of(World(deviceId = "phone-1")))
+        server.createContext("/xrnrule/") { ex ->
+            when {
+                ex.requestURI.path.endsWith("/state") && "wait=" in ex.requestURI.query.orEmpty() -> Thread.sleep(5_000).also { ex.answer(304) }
+                ex.requestURI.path.endsWith("/state") && ex.requestMethod == "GET" -> ex.answer(200, state, mapOf("ETag" to "\"1\""))
+                ex.requestURI.path.endsWith("/state") -> ex.answer(200, "", mapOf("ETag" to "\"2\""))
+                else -> ex.answer(200, "{}")
+            }
+        }
+        server.start()
+        // Something in the way of the rename: a folder of that name, not empty.
+        File(dir, SharedSyncClient.BASE_FILE).apply { mkdirs(); File(this, "x").writeText("x") }
+        val config = Config("http://127.0.0.1:${server.address.port}", "alex", "secret", 0, dir)
+        val store = Store(BlockEngine(), FilePersist(File(dir, "world.json"), TestClock), TestClock, scope)
+        val client = SharedSyncClient(config, store, FileTelemetry(File(dir, "telemetry.log")), scope)
+        client.start()
+        val until = System.currentTimeMillis() + 5_000
+        while (client.status.value == null && System.currentTimeMillis() < until) Thread.sleep(20)
+        val status = client.status.value
+        assertFalse("said: $status", status?.ok ?: true)
+        assertTrue(status!!.message, BASE_FILE_NAME in status.message)
+    }
+
+    private companion object {
+        const val BASE_FILE_NAME = SharedSyncClient.BASE_FILE
+    }
 }

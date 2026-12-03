@@ -173,4 +173,24 @@ class PersistTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun aDataFileThatCantBeReplacedKeepsTheOldOneAndSaysSo() {
+        val dir = Files.createTempDirectory("xrnrule-write").toFile()
+        val file = File(dir, "clock.json")
+        writeAtomically(file, "old")
+        writeAtomically(file, "new")
+        assertEquals("new", file.readText())
+        // The folder can't take the copy: the old file stays whole, nothing is left beside it, and the caller hears of it.
+        dir.setWritable(false)
+        try {
+            val failed = runCatching { writeAtomically(file, "newer") }.exceptionOrNull()
+            assertTrue("$failed", failed is WriteFailed)
+            assertEquals("new", file.readText())
+            assertEquals(listOf("clock.json"), dir.list()!!.toList())
+        } finally {
+            dir.setWritable(true)
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import android.os.SystemClock
 import com.xern.xrnrule.app.data.WorldStore
 import com.xern.xrnrule.domain.ExtensionApi
+import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Sites
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -36,10 +37,12 @@ import kotlin.concurrent.thread
  *
  * Loopback only. A write needs an `X-Xrnrule` header, which a web page can't add without a CORS
  * preflight this never approves, and the Host must be this address (DNS rebinding). Other apps
- * on the phone can still call it: they can read which sites are blocked and report a site in
- * front. Nothing they send may crash the app (see [handle]), and the extension only follows a
- * block page on this address, so an app that took the port while xrnrule was down couldn't send
- * blocked sites anywhere else.
+ * on the phone can still call it, so the extension's door (`/ext/…`) takes only calls signed with
+ * the key this app handed to the extension's browser ([PhonePairing], I56): another app is told
+ * nothing and counts for nothing there. The served block page reports on a door of its own
+ * (`/block/beat`), standing in for its site and never for the extension. Nothing anyone sends may
+ * crash the app (see [handle]), and the extension only follows a block page on this address, so
+ * an app that took the port while xrnrule was down couldn't send blocked sites anywhere else.
  */
 class ExtensionServer(
     private val store: WorldStore,
@@ -170,7 +173,9 @@ class ExtensionServer(
         val query = target.substringAfter('?', "").split('&').filter { '=' in it }.associate {
             decode(it.substringBefore('=')) to decode(it.substringAfter('='))
         }
-        if (speaksForTheExtension(headers)) {
+        val caller = caller(method, target, headers, body, websites.pairing)
+        if (caller == ExtensionPairing.Caller.NotPaired) return Reply(401, NOT_PAIRED)
+        if (caller != null) {
             SiteSightings.heard()
             websites.onHeard()
         }
@@ -189,6 +194,18 @@ class ExtensionServer(
                 beat.incognito?.let { websites.incognitoAllowed = it }
                 Reply(200, encode(verdict(beat.host).copy(leave = leave)))
             }
+            // The served block page, standing in for its site: never the extension (no key; I56).
+            method == "POST" && path == "/block/beat" -> {
+                val beat = runCatching { json.decodeFromString(Heartbeat.serializer(), body) }.getOrNull()
+                    ?: return Reply(400, "bad heartbeat")
+                val leave = SiteSightings.report(beat.host?.let(Sites::normalizeTarget), standIn = true, fromExtension = false)
+                Reply(200, encode(verdict(beat.host).copy(leave = leave)))
+            }
+            // The extension trying the key it found in the pairing link: only one this app handed out will do.
+            method == "GET" && path == "/ext/pair" ->
+                if ((caller as? ExtensionPairing.Caller.Extension)?.keyId == null) Reply(401, NOT_PAIRED) else Reply(200, """{"paired":true}""")
+            // Where the pairing link lands; the extension takes the key from the address and moves on.
+            method == "GET" && path == "/pair" -> Reply(200, "xrnrule")
             method == "GET" && path == "/ext/check" -> Reply(200, encode(verdict(query["host"])))
             method == "GET" && path == "/ext/rules" ->
                 Reply(200, json.encodeToString(ExtensionApi.SiteRules.serializer(), ExtensionApi.rules(store.world.value, BLOCK_PAGE)))
@@ -233,25 +250,33 @@ class ExtensionServer(
         /**
          * Why a request is refused before it is routed, or null. A site that points its own name
          * at 127.0.0.1 (DNS rebinding) sends that name as Host. Every write needs X-Xrnrule, which a
-         * page can't send without a preflight we never approve, and so does the rule list, as on
-         * the laptop: asking for it is the extension's minute call.
+         * page can't send without a preflight we never approve, and so does every call to the
+         * extension's door, as on the laptop.
          */
         internal fun refusal(method: String, path: String, headers: Map<String, String>): String? {
             val host = headers["host"]
             return when {
                 host != "127.0.0.1:$PORT" && host != "localhost:$PORT" -> "wrong host"
                 method == "OPTIONS" -> "no" // never approve a cross-origin preflight
-                (method == "POST" || path == "/ext/rules") && headers["x-xrnrule"] == null -> "missing X-Xrnrule"
+                (method == "POST" || path.startsWith("/ext/")) && headers["x-xrnrule"] == null -> "missing X-Xrnrule"
                 else -> null
             }
         }
 
         /**
-         * Whether a request says the extension is there ([SiteSightings.heard]): only one with
-         * X-Xrnrule. Any page could fetch this address every minute, and the "sites aren't blocked"
-         * alert would never come with the extension turned off.
+         * Who called the extension's door (I56; null for any other path): the extension, signing
+         * with the key this app handed it ([ExtensionPairing.HEADER]), or, in the grace, any caller
+         * that got past [refusal]; else [ExtensionPairing.Caller.NotPaired], which counts for
+         * nothing ([SiteSightings.heard] and the "sites aren't blocked" alert above all: another
+         * app calling every minute kept it away with the extension turned off) and is told nothing.
          */
-        internal fun speaksForTheExtension(headers: Map<String, String>): Boolean = headers["x-xrnrule"] != null
+        internal fun caller(method: String, target: String, headers: Map<String, String>, body: String, pairing: PhonePairing): ExtensionPairing.Caller? =
+            if (!target.startsWith("/ext/")) null else pairing.check(headers[ExtensionPairing.HEADER.lowercase()], method, target, body)
+
+        private const val NOT_PAIRED = """{"error":"not paired"}"""
+
+        /** Where the pairing link goes (`#<key>` after it): the extension takes the key there. */
+        const val PAIR_PAGE = "http://127.0.0.1:$PORT/pair"
 
         /** Where a blocked tab goes (`?site=…`, and the page it left as the hash). */
         const val BLOCK_PAGE = "http://127.0.0.1:$PORT/block"

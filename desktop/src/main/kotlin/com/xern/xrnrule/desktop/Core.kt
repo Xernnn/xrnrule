@@ -74,6 +74,8 @@ data class Config(
     val openBlockPage: Boolean = true,
     /** Where the password came from, when `passwordFile` named it. */
     val passwordFile: File? = null,
+    /** A `passwordFile` named, with no `password`, that wasn't there to read: why sync is off. */
+    val missingPasswordFile: File? = null,
 ) {
     val syncConfigured: Boolean get() = syncRefusal == null && ruleUrl.startsWith("http") && user.isNotEmpty() && password.isNotEmpty()
     val localUrl: String get() = "http://127.0.0.1:$port"
@@ -81,10 +83,13 @@ data class Config(
     /**
      * Why the daemon won't sync with the server it was given, or null. The password goes with every
      * request (Basic auth), so over plain HTTP anyone on the way reads it; only this machine is
-     * spared that.
+     * spared that. And a password file that isn't there: at login the daemon can start before the
+     * keyring has written its copy, and "not syncing" with no reason sent you to a properties file
+     * that was filled in.
      */
     val syncRefusal: String?
         get() = listOf(ruleUrl, loopUrl).firstOrNull { it.startsWith("http") && !private(it) }?.let { "$it isn't https" }
+            ?: missingPasswordFile?.let { "${it.path} isn't there" }
 
     /**
      * The password as its file says now, or the one given in the properties; null when the file
@@ -121,7 +126,8 @@ data class Config(
             val props = Properties()
             from.takeIf { it.isFile }?.reader()?.use(props::load)
             fun path(p: String) = File(p.replaceFirst(Regex("^~(?=/|$)"), home))
-            val passwordFile = props.getProperty("passwordFile")?.let(::path)?.takeIf { it.isFile }
+            val named = props.getProperty("passwordFile")?.trim()?.takeIf { it.isNotEmpty() }?.let(::path)
+            val passwordFile = named?.takeIf { it.isFile }
             val password = props.getProperty("password") ?: passwordFile?.readText()?.trim() ?: ""
             val dataHome = System.getenv("XDG_DATA_HOME") ?: "$home/.local/share"
             val server = props.getProperty("server", "").trim().trimEnd('/')
@@ -135,6 +141,7 @@ data class Config(
                 loopUrl = props.getProperty("loopUrl")?.trim()?.trimEnd('/') ?: "$server/xrnloop",
                 openBlockPage = props.getProperty("openBlockPage")?.trim() != "false",
                 passwordFile = passwordFile.takeIf { props.getProperty("password") == null },
+                missingPasswordFile = named?.takeIf { passwordFile == null && props.getProperty("password") == null },
             )
         }
     }
@@ -260,18 +267,34 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
         pending = null
     }
 
-    private fun writeAtomically(target: File, text: String) {
-        val tmp = File(target.path + ".tmp")
+}
+
+/** A data file that couldn't be written; what was there before is still there. */
+class WriteFailed(val file: File, cause: Throwable) : IOException("can't write ${file.name}: ${cause.message ?: cause}", cause)
+
+/**
+ * Every data file the daemon keeps is replaced this way: written to a copy beside it, synced to
+ * the disk, moved over it in one step, and the folder synced, so a power cut leaves the old file
+ * or the new one, never a torn one. A torn shared-base.json read as no base at all (the next
+ * round merged as a first sync, and the start held no locks); a torn clock.json forgot a clock
+ * set by hand. Throws [WriteFailed] when it can't, and the old file stays.
+ */
+fun writeAtomically(target: File, text: String) {
+    val tmp = File(target.path + ".tmp")
+    try {
+        target.absoluteFile.parentFile?.mkdirs()
         FileChannel.open(tmp.toPath(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE).use { ch ->
-            ch.write(java.nio.ByteBuffer.wrap(text.encodeToByteArray()))
+            val bytes = java.nio.ByteBuffer.wrap(text.encodeToByteArray())
+            while (bytes.hasRemaining()) ch.write(bytes)
             ch.force(true)
         }
-        try {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: IOException) {
-            throw IOException("can't replace $target", e)
-        }
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } catch (e: IOException) {
+        tmp.delete()
+        throw WriteFailed(target, e)
     }
+    // The move is a change to the folder: synced too, or it may not outlast a power cut.
+    runCatching { FileChannel.open(target.absoluteFile.parentFile.toPath(), StandardOpenOption.READ).use { it.force(true) } }
 }
 
 object NoTelemetry : Telemetry {
@@ -391,9 +414,7 @@ class FileTelemetry(private val file: File) : Telemetry {
         val lines = lines()
         val kept = lines.filter { line -> eventTime(line)?.let { it >= cutoff } != false }
         if (kept.size == lines.size) return
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(kept.joinToString("") { it + "\n" })
-        tmp.renameTo(file)
+        runCatching { writeAtomically(file, kept.joinToString("") { it + "\n" }) }
     }
 
     private fun lines(): List<String> = runCatching { file.readLines() }.getOrDefault(emptyList())

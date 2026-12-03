@@ -369,6 +369,25 @@ class DesktopTest {
     }
 
     @Test
+    fun aMissingPasswordFileIsNamedAsWhySyncIsOff() {
+        // At login the daemon can start before the keyring has written the password's copy. The
+        // file named wasn't there, the password was "" and the page said only "Fill in
+        // desktop.properties", which was filled in: nothing said what was missing.
+        val dir = Files.createTempDirectory("xrnrule").toFile()
+        val pw = File(dir, "sync.password")
+        val props = File(dir, "desktop.properties").apply { writeText("server=https://example.org/\nuser=you\npasswordFile=${pw.path}\n") }
+        val config = Config.load(props)
+        assertFalse(config.syncConfigured)
+        assertEquals("${pw.path} isn't there", config.syncRefusal)
+        // There, it syncs; and a password given in the file itself needs none.
+        pw.writeText("secret\n")
+        assertEquals(null, Config.load(props).syncRefusal)
+        assertTrue(Config.load(props).syncConfigured)
+        props.writeText("server=https://example.org/\nuser=you\npassword=secret\npasswordFile=${File(dir, "gone").path}\n")
+        assertEquals(null, Config.load(props).syncRefusal)
+    }
+
+    @Test
     fun filesHoldingThePasswordThatOthersCanReadAreNamed() {
         val dir = Files.createTempDirectory("xrnrule").toFile()
         val pw = File(dir, "pw").apply { writeText("secret\n") }

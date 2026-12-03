@@ -384,3 +384,115 @@ test("only xrnrule's own address is left out; any other page on this computer is
   await settle();
   assert.deepEqual(moved, [3, 4]);
 });
+
+// ---- pairing (I56) ---------------------------------------------------------------------------
+
+import { createHmac } from "node:crypto";
+
+const ENGINE = "http://127.0.0.1:47321";
+const KEY = `00112233aabbccdd.${"0123456789abcdef".repeat(4)}`;
+
+/**
+ * background.js with xrnrule answering through [answer] (url, init) → { status, body }, the
+ * extension holding [stored] in storage; listeners on tabs.onUpdated and calls of tabs.update
+ * and action.setTitle are kept.
+ */
+function withEngine(answer, stored = {}, overrides = {}) {
+  const calls = [];
+  const onUpdated = [];
+  const updated = [];
+  const titles = [];
+  const sandbox = {
+    URL, console, AbortController, setTimeout, clearTimeout, TextEncoder, crypto: globalThis.crypto,
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init });
+      const { status = 200, body = { v: "1", blocked: [], watched: [] } } = answer(String(url), init) ?? {};
+      return { ok: status >= 200 && status < 300, status, json: async () => body };
+    },
+  };
+  sandbox.self = sandbox;
+  sandbox.chrome = fakeChrome({
+    "chrome.runtime.getURL": (p) => `chrome-extension://test/${p}`,
+    "chrome.runtime.getManifest": () => ({ version: "0" }),
+    "chrome.management.getSelf": async () => ({ installType: "normal" }),
+    "chrome.storage.local.get": async (keys) => pick(stored, keys),
+    "chrome.storage.local.set": async (values) => { Object.assign(stored, values); },
+    "chrome.storage.local.remove": async (key) => { delete stored[key]; },
+    "chrome.tabs.onUpdated.addListener": (fn) => { onUpdated.push(fn); },
+    "chrome.tabs.update": async (id, props) => { updated.push([id, props.url]); },
+    "chrome.action.setTitle": ({ title }) => { titles.push(title); },
+    ...overrides,
+  });
+  vm.runInNewContext(read("shared.js"), sandbox);
+  vm.runInNewContext(read("background.js"), sandbox);
+  return { sandbox, calls, onUpdated, updated, titles, stored };
+}
+
+/** Until [ok] holds, or 2 s: signing is real work off the main thread, not a microtask. */
+async function until(ok) {
+  for (const end = Date.now() + 2000; !ok() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+/** Whether [header] signs [call] with [key], as xrnrule checks it. */
+function signedWith(key, call) {
+  const [id, secret] = key.split(".");
+  const [hid, ts, mac] = call.init.headers["X-Xrnrule-Key"].split(".");
+  const target = call.url.slice(ENGINE.length);
+  const want = createHmac("sha256", secret).update(`${id}\n${ts}\n${call.init.method}\n${target}\n${call.init.body ?? ""}`).digest("hex");
+  return hid === id && mac === want;
+}
+
+test("I56: paired, every call is signed with the key, and the secret itself never goes with one", async () => {
+  const bg = withEngine(() => ({}), { pairKey: KEY });
+  await bg.sandbox.refreshRules();
+  const secret = KEY.split(".")[1];
+  assert.ok(bg.calls.length >= 1);
+  for (const call of bg.calls) {
+    assert.ok(signedWith(KEY, call), call.url);
+    assert.ok(!JSON.stringify([call.url, call.init.headers, call.init.body]).includes(secret), "the secret stays here");
+  }
+  // Not yet paired: no key, nothing to sign with (an xrnrule still in its grace period takes it).
+  const unpaired = withEngine(() => ({}));
+  await unpaired.sandbox.refreshRules();
+  assert.ok(unpaired.calls.every((c) => !("X-Xrnrule-Key" in c.init.headers)));
+});
+
+test("I56: xrnrule's pairing page hands the key over; one xrnrule doesn't take is never kept", async () => {
+  const handedOut = KEY;
+  const made = `ffeeddccbbaa9988.${"f".repeat(64)}`; // a page sent a tab there with a key of its making
+  const bg = withEngine((url, init) => {
+    if (!url.endsWith("/ext/pair")) return {};
+    return signedWith(handedOut, { url, init }) ? { body: { paired: true, next: "/" } } : { status: 401, body: { error: "not paired" } };
+  });
+  const [onUpdated] = bg.onUpdated;
+  onUpdated(7, { url: `${ENGINE}/pair#${made}` });
+  await until(() => bg.calls.length > 0);
+  await bg.sandbox.pair(made, null);
+  assert.equal(bg.stored.pairKey, undefined, "a key xrnrule never handed out isn't taken");
+  const before = bg.calls.length;
+  onUpdated(8, { url: `https://phish.example/pair#${handedOut}` });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(bg.calls.length, before, "a key in another site's page isn't tried");
+  onUpdated(9, { url: `${ENGINE}/pair#${handedOut}` });
+  await until(() => bg.updated.length > 0);
+  assert.equal(bg.stored.pairKey, handedOut);
+  assert.deepEqual(bg.updated, [[9, `${ENGINE}/`]], "the tab goes on to xrnrule's own page");
+});
+
+test("I56: 'not paired' is no answer: the badge says so, and a minute on everything with a rule is blocked", async () => {
+  let now = 1_800_000_000_000;
+  const stored = { rules: { v: "1", blocked: [], watched: [{ domain: "reddit.com", except: [] }] } };
+  const written = [];
+  const bg = withEngine(() => ({ status: 401, body: { error: "not paired" } }), stored, {
+    "chrome.declarativeNetRequest.getSessionRules": async () => [],
+    "chrome.declarativeNetRequest.updateSessionRules": async ({ addRules }) => { written.push(addRules); },
+  });
+  bg.sandbox.Date = class extends Date { static now() { return now; } };
+  await bg.sandbox.refreshRules();
+  assert.equal(bg.titles.at(-1), "xrnrule: not paired");
+  assert.equal(stored.offlineSince != null, true, "silent from the first refusal");
+  now += bg.sandbox.Xrn.FAIL_CLOSED_MS;
+  await bg.sandbox.refreshRules();
+  await settle();
+  assert.ok(written.at(-1)?.some((r) => r.condition.requestDomains.includes("reddit.com")), "a minute on, everything with a rule");
+});

@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.9.3 (build 31), browser extension 2.3.15.
+Phone app 0.9.4 (build 32), browser extension 2.3.16.
 
 ## Screenshots
 
@@ -206,7 +206,8 @@ on KDE Plasma 6. `desktop/install.sh` builds it, installs it to `~/.local/share/
 and starts the service; `~/.config/xrnrule/desktop.properties` names the server and the login.
 A `passwordFile` there is read again after a refused login, so a new password needs no restart,
 and a wrong one is tried less and less often (a minute, then up to 15) rather than getting the
-laptop's address locked out of the server.
+laptop's address locked out of the server. One that isn't there at the start (the keyring not
+open yet) is named on the page and in the log as why it isn't syncing.
 Everything else (popups, the phone going quiet, troubleshooting, looking at the page on made-up
 data) is in [desktop/README.md](desktop/README.md).
 
@@ -253,6 +254,17 @@ blocked, and while xrnrule doesn't answer it keeps blocking what it last heard w
 a minute without xrnrule it blocks every site that has a rule, so stopping the app or the laptop
 daemon isn't a way past a limit; opening it again brings everything back.
 
+The extension is **paired** with xrnrule on each device (I56): any program can call that
+address, so xrnrule takes a call as the extension's only when it is signed with a key xrnrule
+handed to the browser. **Pair** (the laptop page's Settings → Pairing; on the phone, Settings →
+Browser extension) opens `127.0.0.1:47321/pair#<key>` in the browser itself (the laptop's
+default browser; on the phone, the extension's), the extension takes the key from that tab, and
+from then on sends with each call only an HMAC made with it. A call that isn't signed is
+refused and counts for nothing, and an extension that isn't paired blocks as when xrnrule
+doesn't answer. Until 1 January 2027 a device never paired still takes an unsigned call, so
+extensions up to 2.3.15 keep working while the parts are updated; the first pairing ends that
+on that device.
+
 A rule can cover one part of a site: `youtube.com/shorts` blocks Shorts and leaves the rest of
 YouTube alone, and a page moving there without loading anew is caught too. A page playing sound
 behind another one, or with the screen off, counts against its limit, and so does a limited
@@ -289,9 +301,9 @@ it has nothing to go back to, so the rest of the browser stays yours.
   each one gets a new extension ID, so remove it before installing the `.crx`.
 
 The toolbar popup shows the site in front and what xrnrule says about it (blocked, what's left
-today and of which block, or no rule), whether xrnrule is answering, and a way into it. The
-extension's settings page has its one setting, the port xrnrule listens on, and shows its version
-and where it updates from, with **Check now**.
+today and of which block, or no rule), whether xrnrule is answering (or that it isn't paired),
+and a way into it. The extension's settings page has its one setting, the port xrnrule listens
+on, and shows whether it is paired, its version and where it updates from, with **Check now**.
 The phone app warns when the browser the extension lives in goes quiet (the extension turned
 off, or a private tab it may not run in), and once it has been quiet there for two minutes in
 all, counted across returns, that browser too gets only ten seconds in front each time, enough
@@ -345,8 +357,15 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   most 64 KB, its type told by its bytes, under a key that can't name a path, served with
   `nosniff`, a sandboxing policy and to its own origin only. Being an `<img>`, the status page's
   logo asks with its login cookie alone; nothing else does.
-- **Other apps on the phone** can reach `127.0.0.1:47321` as well. They can read which sites are
-  blocked and report a site in front, nothing more, and nothing they send can crash the app.
+- **Other programs** can reach `127.0.0.1:47321` as well, on the laptop and on the phone. The
+  extension's calls (`/ext/…`) are signed with the key paired with it (I56), so another program's
+  are refused and count for nothing: it can't keep a browser counted as having the extension,
+  report a site in front or read the rules. The key is handed to the browser only, never in an
+  answer. On the phone it sits in the app's and the browser's own data, which no other app can
+  read; on the laptop a program running as you can read the daemon's and the browser's files, as
+  it can `world.json`, so there the key stops a program that only knows the calls. The block page
+  the phone app serves reports on a door of its own (`/block/beat`), only for the site it stands
+  in for. Nothing anyone sends can crash the app.
   If xrnrule were down and another app took the port, the extension would still send a blocked
   site only to its own block page or a page on `127.0.0.1:47321`, and the block page served there
   leads on only to one on that same address: that app could show a page of its own in the blocked
