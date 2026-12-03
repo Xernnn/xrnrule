@@ -185,15 +185,19 @@ object SiteSightings {
     /**
      * The extension's report: [host] in front, or null for a page that isn't a website.
      * [standIn]: from its block page, standing in for [host]. [inPrivate]: a page in a private tab
-     * (extension 2.3.12 on). Returns whether that page should leave (see [leave]).
+     * (extension 2.3.12 on). [fromExtension] false: the block page this app serves, which any app
+     * can stand in for (it has no key, I56): it keeps its site in front, but never says the
+     * extension is there; that only the extension's own signed calls say ([heard]). Returns
+     * whether that page should leave (see [leave]).
      */
-    fun report(host: String?, standIn: Boolean, inPrivate: Boolean = false): Boolean {
-        heard()
-        reportedAtElapsed = lastHeardElapsed
+    fun report(host: String?, standIn: Boolean, inPrivate: Boolean = false, fromExtension: Boolean = true): Boolean {
+        if (fromExtension) heard()
+        val now = SystemClock.elapsedRealtime()
+        reportedAtElapsed = now
         lastReportWasSite = host != null
-        voice.report(site = host != null, standIn = standIn, atElapsed = lastHeardElapsed)
+        if (fromExtension) voice.report(site = host != null, standIn = standIn, atElapsed = now)
         val left = leaving?.takeIf { (site, at) ->
-            host != null && Sites.hostOf(site) == Sites.hostOf(host) && lastHeardElapsed - at < LEAVE_MS
+            host != null && Sites.hostOf(site) == Sites.hostOf(host) && now - at < LEAVE_MS
         }
         if (left == null) {
             _current.value = host?.let { Sighting(it, timed = !standIn && !inPrivate) }
@@ -202,7 +206,7 @@ object SiteSightings {
         // The site doesn't come back in front while its tab steps off it. Each stand-in told to
         // leave starts the wait again, so a step back onto another one for the site leaves too.
         _current.value = null
-        if (standIn) leaving = left.first to lastHeardElapsed
+        if (standIn) leaving = left.first to now
         return standIn
     }
 
@@ -270,8 +274,22 @@ fun WebsiteMonitor.tracking(context: Context): WebsiteTracking = when {
     else -> WebsiteTracking.ON
 }
 
-class ExtensionWebsiteMonitor(private val context: Context) : WebsiteMonitor {
+class ExtensionWebsiteMonitor(private val context: Context, wall: () -> Long) : WebsiteMonitor {
     private val prefs = context.getSharedPreferences("extension", Context.MODE_PRIVATE)
+
+    /** I56: the keys handed to the extension's browser, in this app's own preferences. */
+    val pairing = PhonePairing(context.getSharedPreferences("pairing", Context.MODE_PRIVATE), wall, mono = SystemClock::elapsedRealtime)
+
+    /**
+     * Pairs the extension (I56): a new key, sent in a link to the extension's browser only (Quetta
+     * until it has spoken from another), where the extension takes it.
+     */
+    fun pairIntent(): Intent {
+        val key = pairing.issue()
+        return Intent(Intent.ACTION_VIEW, Uri.parse("${ExtensionServer.PAIR_PAGE}#${key.text}"))
+            .setPackage(extensionBrowser ?: QUETTA)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 
     /** Set by the blocker service: a browser has been in front a while and the extension is silent. */
     @Volatile

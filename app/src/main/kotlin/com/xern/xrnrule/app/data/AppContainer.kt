@@ -43,7 +43,7 @@ class AppContainer(context: Context) {
     val hardcoreGuard: HardcoreGuard = createHardcoreGuard(context)
 
     /** Websites come from the xrnrule extension in the phone's browser, through [extensionServer]. */
-    val websites = ExtensionWebsiteMonitor(context)
+    val websites = ExtensionWebsiteMonitor(context, wall = { clock.nowWallMs() })
     val extensionServer = ExtensionServer(store, websites, context.assets, appScope)
 
     val siteUsage = SiteUsageLog(File(context.filesDir, "site_usage.json"), clock)

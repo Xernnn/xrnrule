@@ -253,6 +253,7 @@ fun SettingsScreen(world: World, deps: SettingsDeps, onOpen: (SettingsPage) -> U
             else -> RowValue("Connected")
         },
         extension = if (!deps.websites.isSupported()) null else when {
+            (deps.websites as? ExtensionWebsiteMonitor)?.pairing?.refusedLately() == true -> RowValue("Not paired", warn = true)
             websiteTracking == WebsiteTracking.OFF -> RowValue("Not set up", warn = true)
             websiteTracking == WebsiteTracking.NOT_RUNNING -> RowValue("Not answering", warn = true)
             deps.websites.outOfDate -> RowValue("Out of date", warn = true)
@@ -1006,8 +1007,34 @@ private fun WebsitesPage(world: World, deps: SettingsDeps) {
     WebsiteTrackingWarning(deps.websites)
     Gap(8)
     PillButton("Open the browser", onClick = { runCatching { context.startActivity(deps.websites.settingsIntent()) } })
+    (deps.websites as? ExtensionWebsiteMonitor)?.let { monitor ->
+        Gap(16)
+        PairingCard(monitor)
+    }
     Gap(16)
     OtherBrowsersSwitch(world, deps)
+}
+
+/**
+ * I56: the app takes the extension's calls only once paired. Pair sends a new key to the
+ * extension's browser in a link, which the extension takes; no other app can press it or read it.
+ */
+@Composable
+private fun PairingCard(monitor: ExtensionWebsiteMonitor) {
+    val context = LocalContext.current
+    rememberResumeSignal()
+    rememberTicker(5_000)
+    val paired = monitor.pairing.paired
+    val refused = monitor.pairing.refusedLately()
+    GroupCard {
+        SettingRow(
+            "Pairing", Icons.Outlined.Lock, LocalKinds.current.blue.color,
+            value = RowValue(if (paired > 0 && !refused) "Paired" else "Not paired", warn = paired == 0 || refused),
+            first = true,
+        )
+    }
+    Gap(8)
+    PillButton("Pair", onClick = { runCatching { context.startActivity(monitor.pairIntent()) } })
 }
 
 /** I49. Turning it off makes blocks easier to get past, so that way goes through the guard. */
