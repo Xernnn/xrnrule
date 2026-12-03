@@ -9,6 +9,7 @@ import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.UnlockSession
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.EnforcementTier
+import com.xern.xrnrule.domain.Settings
 import com.xern.xrnrule.domain.SharedState
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
@@ -126,6 +127,23 @@ class PersistTest {
         assertEquals(locked.lock, b1.lock)
         assertEquals(setOf("reddit.com"), b1.targetSites)
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun settingsMadeEasierWhileStoppedAreAsInTheBaseAgain() {
+        // The page waits 60 s before buying minutes gets easier or other browsers are let in;
+        // written into world.json while the daemon was stopped, that went through without one.
+        val (worldFile, base, _) = synced()
+        val agreed = Settings()
+        val handWritten = agreed.copy(overridePhrase = "ok", overridesPerDay = 9, overrideGrantMs = 60 * 60_000L, blockOtherBrowsers = false, overrideWaitMs = 90_000)
+        FilePersist(worldFile, TestClock).let { it.save(it.loadWorld().copy(settings = handWritten)) }
+        val settings = started(worldFile, base).settings
+        assertEquals(agreed.overridePhrase, settings.overridePhrase)
+        assertEquals(agreed.overridesPerDay, settings.overridesPerDay)
+        assertEquals(agreed.overrideGrantMs, settings.overrideGrantMs)
+        assertTrue(settings.blockOtherBrowsers)
+        assertEquals("stricter stands", 90_000L, settings.overrideWaitMs)
+        worldFile.parentFile.deleteRecursively()
     }
 
     @Test

@@ -293,7 +293,10 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
 
 Laptop còn xét điều này lúc khởi động, trước khi chặn gì: world đọc từ đĩa được trộn với
 `shared-base.json` như một vòng mà server không đổi gì (`SharedStateMerged(base, base)`), nên sửa
-`world.json` lúc daemon dừng không qua được khóa, kể cả khi không có mạng. Test:
+`world.json` lúc daemon dừng không qua được khóa, kể cả khi không có mạng. Settings chung cũng vậy:
+sửa nới lỏng (`BlockEdits.settingsLoosen`) trong `world.json` lúc daemon dừng đã bỏ qua 60 s chờ của
+trang, nên về như `base` (`BlockEdits.settingsNoLooserThan`); sửa trên trang lúc không mạng mà chưa
+gửi thì mất theo. Test:
 `SharedStateTest.locks_*`, `SharedStateTest.hardcore_onlyThePhoneLoosensAHardcoreBlockOrRaisesTheDailyLimit`,
 `i39_aOneSidedLooseningByTheLaptopOrTheServerIsRefused`.
 

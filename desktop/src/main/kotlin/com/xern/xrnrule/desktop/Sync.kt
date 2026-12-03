@@ -1,5 +1,6 @@
 package com.xern.xrnrule.desktop
 
+import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.HabitChanges
 import com.xern.xrnrule.domain.HabitRecords
@@ -274,6 +275,10 @@ class SharedSyncClient(
      * too, before anything is blocked, and nothing reads as deleted anywhere. Against the base as
      * a round, every block missing here would; dropping the base instead left the laptop with no
      * blocks at all until the server answered.
+     *
+     * The shared settings too (§2.3): one made easier in `world.json` (a shorter phrase, more
+     * bought minutes, Block other browsers off) skipped the page's 60 s wait, so it is as in the
+     * base again. One made on the page offline, not yet sent, goes with it.
      */
     suspend fun holdLocks(lostWorld: Boolean = false) {
         val base = loadBase() ?: return
@@ -281,6 +286,10 @@ class SharedSyncClient(
             System.err.println("Starting without the world: the blocks come back from ${baseFile.name}")
             store.dispatchAndGet(BlockEvent.SharedStateMerged(null, base.state))
             return
+        }
+        val settings = store.world.value.settings
+        if (BlockEdits.settingsNoLooserThan(base.state.settings, settings) != settings) {
+            store.edit { w -> w.copy(settings = BlockEdits.settingsNoLooserThan(base.state.settings, w.settings)) }
         }
         store.dispatchAndGet(BlockEvent.SharedStateMerged(base.state, base.state))
     }
