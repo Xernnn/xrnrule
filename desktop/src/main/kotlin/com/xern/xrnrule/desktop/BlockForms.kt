@@ -1,6 +1,7 @@
 package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.ChecklistItem
@@ -20,9 +21,6 @@ import com.xern.xrnrule.domain.TriggerUnit
 import com.xern.xrnrule.domain.World
 import java.util.UUID
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 
 /**
  * The local page's block form: the same rules as the phone's create screen (`CreateBlockScreen`),
@@ -181,33 +179,12 @@ object BlockForms {
         return Result.Ok(world.copy(blocks = world.blocks.map { if (it.id == old.id) block else it }), block)
     }
 
-    private val blockJson = Json { encodeDefaults = true }
-
     /**
      * [edited], the form saved over [old], applied to [current], the block as it is by the time it
-     * goes through (after the 60 s wait, contract §2.3): only what the form changed. A site or an
-     * app is taken off or added as the form did; any other setting is the form's where the form
-     * changed it, and stays as it is now where it didn't. So what the phone added or tightened
-     * during the wait stays: its site doesn't go without a wait of its own, its lower limit isn't
-     * put back up.
+     * goes through (after the 60 s wait, contract §2.3): only what the form changed
+     * ([BlockEdits.rebased]), so what the phone added or tightened during the wait stays.
      */
-    fun onto(old: Block, edited: Block, current: Block): Block {
-        fun tree(b: Block) = blockJson.encodeToJsonElement(Block.serializer(), b)
-        fun merge(was: JsonElement?, made: JsonElement?, now: JsonElement?): JsonElement? = when {
-            made == was -> now
-            was is JsonObject && made is JsonObject && now is JsonObject ->
-                JsonObject((was.keys + made.keys + now.keys).associateWith { k -> merge(was[k], made[k], now[k]) }.filterValues { it != null }.mapValues { it.value!! })
-            else -> made
-        }
-        val merged = blockJson.decodeFromJsonElement(Block.serializer(), merge(tree(old), tree(edited), tree(current))!!)
-        fun Set<String>.moved(was: Set<String>, made: Set<String>) = this - (was - made) + (made - was)
-        return merged.copy(
-            targetPackages = current.targetPackages.moved(old.targetPackages, edited.targetPackages),
-            targetSites = current.targetSites.moved(old.targetSites, edited.targetSites),
-            targetDesktopApps = current.targetDesktopApps.moved(old.targetDesktopApps, edited.targetDesktopApps),
-            exceptSites = current.exceptSites.moved(old.exceptSites, edited.exceptSites),
-        )
-    }
+    fun onto(old: Block, edited: Block, current: Block): Block = BlockEdits.rebased(old, edited, current)
 
     fun addItem(world: World, blockId: String, text: String): World {
         val existing = world.items(blockId)

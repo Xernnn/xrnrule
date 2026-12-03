@@ -261,12 +261,19 @@ fun EditBlockScreen(
         val stored = now.block(existing.id) ?: existing
         val draft = form.draft().onto(stored)
         val updated = draft.toBlock(stored.id, stored.name)
+        val storedItems = now.items(stored.id)
+        val madeItems = draft.toItems(stored.id, storedItems)
         val apply = {
-            // Items are rebuilt against the checklist as it is now, so ticks made meanwhile stay.
-            store.edit { w -> w.withBlock(updated, draft.toItems(stored.id, w.items(stored.id))) }
+            // After the wait, what this form changed goes onto the block and its checklist as they
+            // are by then (§2.3, as on the laptop): a site or a task the laptop added meanwhile,
+            // or a limit it lowered, stays; ticks made meanwhile stay too.
+            store.edit { w ->
+                val current = w.block(stored.id) ?: return@edit w // deleted meanwhile
+                w.withBlock(BlockEdits.rebased(stored, updated, current), BlockEdits.rebasedItems(storedItems, madeItems, w.items(stored.id)))
+            }
             onDone()
         }
-        val loosens = draft.saveLoosens(now.items(stored.id))
+        val loosens = draft.saveLoosens(storedItems)
         // I6: and its unlock may open more of what other habit blocks block than it did.
         val opening = openingRequest(store, BlockEdits.opens(now, stored, updated, loosens), "Save these changes?") { apply() }
         val request = if (loosens && BlockEdits.guardNeeded(store.engine, now, stored, store.clock)) {
@@ -319,8 +326,8 @@ fun EditBlockScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    store.edit { it.deleteBlock(existing.id) }
-                    onDone()
+                    // A lockdown started (or a lock set) while this asked needs its guard after all.
+                    loosen = deleteNowOrGuard(store, existing.id, hardcore()) { onDone() }
                 }) { Text("Delete block", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },

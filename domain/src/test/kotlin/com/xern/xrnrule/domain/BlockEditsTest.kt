@@ -227,4 +227,30 @@ class BlockEditsTest {
         assertTrue("Loop fills in more days by itself", BlockEdits.habitLoosens(gym, gym.copy(freqNum = 3, freqDen = 7)))
         assertFalse(BlockEdits.habitLoosens(gym.copy(freqNum = 3, freqDen = 7), gym))
     }
+
+    @Test
+    fun aSaveAfterItsWaitKeepsWhatTheOtherDeviceChangedMeanwhile() {
+        // The phone saved its form's values as they were when Save was tapped, 60 s before: a site
+        // the laptop added meanwhile was gone again, and a limit it lowered was back up.
+        val minutes = 60_000L
+        val old = modeBlock("a", BlockMode.ALLOWANCE, targetSites = setOf("reddit.com"), dailyAllowanceMs = 30 * minutes)
+        val edited = old.copy(name = "Feeds", targetSites = setOf("reddit.com", "x.com"))
+        val current = old.copy(targetSites = setOf("reddit.com", "youtube.com"), dailyAllowanceMs = 20 * minutes)
+        val saved = BlockEdits.rebased(old, edited, current)
+        assertEquals("Feeds", saved.name)
+        assertEquals(setOf("reddit.com", "x.com", "youtube.com"), saved.targetSites)
+        assertEquals(20 * minutes, saved.dailyAllowanceMs)
+        // What the form itself changed is the form's, whatever it was meanwhile.
+        assertEquals(10 * minutes, BlockEdits.rebased(old, old.copy(dailyAllowanceMs = 10 * minutes), current).dailyAllowanceMs)
+
+        val was = items("a", 2)
+        val made = listOf(was[0].copy(text = "run"), ChecklistItem(id = "a-new", blockId = "a", text = "read", order = 1)) // "todo 1" taken off
+        val now = listOf(was[0].copy(done = true), was[1], ChecklistItem(id = "a-laptop", blockId = "a", text = "stretch", order = 2))
+        val list = BlockEdits.rebasedItems(was, made, now)
+        assertEquals(listOf("a-i0", "a-new", "a-laptop"), list.map { it.id })
+        assertEquals("run", list[0].text)
+        assertTrue("ticked meanwhile, still ticked", list[0].done)
+        assertEquals(listOf(0, 1, 2), list.map { it.order })
+        assertTrue("taken off elsewhere meanwhile stays gone", BlockEdits.rebasedItems(was, was, was.take(1)).map { it.id } == listOf("a-i0"))
+    }
 }
