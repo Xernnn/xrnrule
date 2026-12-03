@@ -24,6 +24,19 @@
   });
 })();
 
+// Pairing (I56): xrnrule takes this extension's calls only once paired. Paired from xrnrule's
+// side (Pair on the laptop's page, or in the phone app), which hands the key to this browser.
+(() => {
+  const shown = document.getElementById("pairing");
+  const look = () => chrome.runtime.sendMessage({ type: "pairing" }, (r) => {
+    void chrome.runtime.lastError;
+    shown.textContent = r?.paired ? "Paired" : "Not paired";
+    shown.classList.toggle("bad", !r?.paired);
+  });
+  look();
+  setInterval(look, 5000);
+})();
+
 // Where new versions come from (background.js, "updating itself"), and a button that looks now.
 // An installType of "development" is an unpacked load.
 const UPDATE_RESULT = {
