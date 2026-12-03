@@ -21,6 +21,7 @@ import org.freedesktop.dbus.interfaces.DBusInterface
 import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -291,12 +292,21 @@ class Enforcer(
     private val config: Config,
     /** How long a closed window has to go before its process is stopped. */
     private val trayGraceMs: Long = 4_000,
+    /** When process [pid] started, or null if there's none: a process id comes round again. */
+    private val startOf: (pid: Long) -> Instant? = { pid -> ProcessHandle.of(pid).flatMap { it.info().startInstant() }.orElse(null) },
 ) : ShieldPort, DesktopBus {
     /**
      * The apps each process has windows of. One process can show several: Chromium and the web
      * apps it opens (Omarchy's YouTube), each with an id of its own.
      */
     private val windows = ConcurrentHashMap<Long, Set<String>>()
+
+    /**
+     * When each process in [windows] started. A process whose windows went unseen (the window
+     * system away when it closed) leaves its id here, and a process started since may have it:
+     * only the one that showed the windows is stopped.
+     */
+    private val started = ConcurrentHashMap<Long, Instant>()
     lateinit var foreground: Foreground
 
     /** Who reports windows and closes them: KWin's script, or Hyprland's sockets. */
@@ -322,6 +332,7 @@ class Enforcer(
         // Unlocks ending, lockdowns and schedules starting: close what just became blocked.
         val doomed = windows.filterValues { apps -> apps.any { it in plan.blockedPackages } }
         if (doomed.isEmpty()) return
+        val starts = doomed.keys.associateWith { started[it] } // its windows closing forgets them
         worker.execute {
             val ids = doomed.values.flatten().filterTo(mutableSetOf()) { it in plan.blockedPackages }
             windowSystem.closeWindowsOf(ids)
@@ -329,7 +340,10 @@ class Enforcer(
             Thread.sleep(trayGraceMs)
             // Closing a window may only hide it to the tray (Steam, Discord): then stop the process.
             val shown = doomed.mapValues { (pid, apps) -> apps + windows[pid].orEmpty() }
-            for (pid in toStop(shown, plan().blockedPackages)) ProcessHandle.of(pid).ifPresent { if (it.isAlive) it.destroy() }
+            for (pid in toStop(shown, plan().blockedPackages)) {
+                if (startOf(pid).let { it == null || it != starts[pid] }) continue // another process by now
+                ProcessHandle.of(pid).ifPresent { if (it.isAlive) it.destroy() }
+            }
         }
     }
 
@@ -339,7 +353,12 @@ class Enforcer(
         reported()
         val id = DesktopApps.resolve(appId, resourceClass) ?: return null
         val w = AppWindow(id, resourceClass, pid.toLongOrNull() ?: 0)
-        if (w.pid > 0) windows.merge(w.pid, setOf(id)) { apps, new -> apps + new }
+        if (w.pid > 0) {
+            val start = startOf(w.pid)
+            // The id of a process that went unseen, now another one's: what it showed was the other's.
+            if (start != null && started.put(w.pid, start).let { it != null && it != start }) windows.remove(w.pid)
+            windows.merge(w.pid, setOf(id)) { apps, new -> apps + new }
+        }
         return w
     }
 
@@ -353,7 +372,10 @@ class Enforcer(
     override fun Added(appId: String, resourceClass: String, pid: String): String = verdict(seen(appId, resourceClass, pid))
 
     override fun Removed(pid: String) {
-        pid.toLongOrNull()?.let { windows.remove(it) }
+        pid.toLongOrNull()?.let {
+            windows.remove(it)
+            started.remove(it)
+        }
     }
 
     override fun Titled(title: String) {
