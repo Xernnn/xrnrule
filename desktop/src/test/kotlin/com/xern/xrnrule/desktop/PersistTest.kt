@@ -9,6 +9,7 @@ import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.UnlockSession
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.EnforcementTier
+import com.xern.xrnrule.domain.Settings
 import com.xern.xrnrule.domain.SharedState
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
@@ -54,28 +55,51 @@ class PersistTest {
         return Triple(worldFile, base, server)
     }
 
-    /** The first round after starting with [world]: the server's copy, merged against the base if one is left. */
-    private fun firstRound(world: World, base: File, server: SharedState): SharedState =
-        SharedState.merge(if (base.isFile) server else null, SharedState.of(world), server, TestClock.nowWallMs())
-
-    @Test
-    fun aWorldThatCantBeReadDropsTheBase_soTheServersBlocksComeBack() {
-        val (worldFile, base, server) = synced()
-        worldFile.writeText("{ not json")
-        val world = FilePersist(worldFile, TestClock, base).loadWorld()
-        assertEquals(emptyList<Block>(), world.blocks)
-        assertFalse("the base belonged to the world that's gone", base.exists())
-        // Merged without a base, nothing here reads as deleted: the locked block stays everywhere.
-        assertEquals(setOf("b1"), firstRound(world, base, server).blocks.keys)
+    /** The daemon starting on [worldFile] beside [base], with no network: the world as it is before anything is reported. */
+    private fun started(worldFile: File, base: File): World {
+        val dir = worldFile.parentFile
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val persist = FilePersist(worldFile, TestClock, base)
+        val store = Store(BlockEngine(), persist, TestClock, scope)
+        val shared = SharedSyncClient(Config("", "", "", 0, dir), store, FileTelemetry(File(dir, "telemetry.log")), scope)
+        runBlocking { store.coldStart(locks = { shared.holdLocks(persist.lostWorld) }) {} }
+        return store.world.value
     }
 
     @Test
-    fun aWorldThatsGoneDropsTheBase() {
+    fun aWorldDeletedWhileStoppedComesBackFromTheBase() {
+        // The daemon stopped and world.json deleted: the base went with it, and the laptop ran
+        // with no blocks at all until the server answered (offline, for as long as it was).
         val (worldFile, base, server) = synced()
         assertTrue(worldFile.delete())
-        val world = FilePersist(worldFile, TestClock, base).loadWorld()
-        assertFalse(base.exists())
-        assertEquals(setOf("b1"), firstRound(world, base, server).blocks.keys)
+        val world = started(worldFile, base)
+        assertEquals(locked, world.block("b1")!!.copy(state = locked.state))
+        assertTrue("the base stays beside the world that took it in", base.exists())
+        // The first round merges against it as ever: nothing reads as deleted, here or there.
+        val merged = SharedState.merge(server, SharedState.of(world), server, TestClock.nowWallMs())
+        assertEquals(setOf("b1"), merged.blocks.keys)
+        worldFile.parentFile.deleteRecursively()
+    }
+
+    @Test
+    fun aWorldThatCantBeReadComesBackFromTheBaseToo() {
+        val (worldFile, base, _) = synced()
+        worldFile.writeText("{ not json")
+        val world = started(worldFile, base)
+        assertEquals(listOf("b1"), world.blocks.map { it.id })
+        assertEquals(locked.lock, world.block("b1")!!.lock)
+        assertTrue(worldFile.parentFile.listFiles()!!.any { it.name.startsWith("world.unreadable-") })
+        worldFile.parentFile.deleteRecursively()
+    }
+
+    @Test
+    fun bothFilesGoneIsAFreshStart() {
+        val (worldFile, base, _) = synced()
+        assertTrue(worldFile.delete() && base.delete())
+        val persist = FilePersist(worldFile, TestClock, base)
+        assertEquals(emptyList<Block>(), persist.loadWorld().blocks)
+        assertFalse(persist.lostWorld)
+        worldFile.parentFile.deleteRecursively()
     }
 
     @Test
@@ -103,6 +127,23 @@ class PersistTest {
         assertEquals(locked.lock, b1.lock)
         assertEquals(setOf("reddit.com"), b1.targetSites)
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun settingsMadeEasierWhileStoppedAreAsInTheBaseAgain() {
+        // The page waits 60 s before buying minutes gets easier or other browsers are let in;
+        // written into world.json while the daemon was stopped, that went through without one.
+        val (worldFile, base, _) = synced()
+        val agreed = Settings()
+        val handWritten = agreed.copy(overridePhrase = "ok", overridesPerDay = 9, overrideGrantMs = 60 * 60_000L, blockOtherBrowsers = false, overrideWaitMs = 90_000)
+        FilePersist(worldFile, TestClock).let { it.save(it.loadWorld().copy(settings = handWritten)) }
+        val settings = started(worldFile, base).settings
+        assertEquals(agreed.overridePhrase, settings.overridePhrase)
+        assertEquals(agreed.overridesPerDay, settings.overridesPerDay)
+        assertEquals(agreed.overrideGrantMs, settings.overrideGrantMs)
+        assertTrue(settings.blockOtherBrowsers)
+        assertEquals("stricter stands", 90_000L, settings.overrideWaitMs)
+        worldFile.parentFile.deleteRecursively()
     }
 
     @Test

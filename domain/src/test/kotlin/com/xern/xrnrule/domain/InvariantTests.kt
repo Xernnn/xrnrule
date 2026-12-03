@@ -1206,6 +1206,27 @@ class InvariantTests {
         assertEquals(3L * 60_000, engine.allowanceUsedMs(w, allowance, clock))
     }
 
+    @Test
+    fun i29_aPhonePackageAndALaptopAppOfTheSameIdAreApart() {
+        // Firefox for Android is org.mozilla.firefox, and so is Flatpak Firefox's desktop id:
+        // blocking Firefox on the phone closed Firefox on the laptop.
+        val clock = FakeClock()
+        val phoneFirefox = checklistBlock("p", target = "org.mozilla.firefox")
+        val laptop = buildWorld(listOf(phoneFirefox), mapOf("p" to items("p", 1)), clock).copy(deviceKind = DeviceKind.LAPTOP)
+        assertFalse(engine.blockedPackages(laptop, clock).contains("org.mozilla.firefox"))
+        assertTrue(engine.reduce(laptop, BlockEvent.ForegroundChanged("org.mozilla.firefox"), clock).effects.none { it is Effect.BlockedImpression })
+        assertTrue(engine.blockedPackages(laptop.copy(deviceKind = DeviceKind.PHONE), clock).contains("org.mozilla.firefox"))
+
+        val laptopFirefox = checklistBlock("d").copy(targetPackages = emptySet(), targetDesktopApps = setOf("org.mozilla.firefox"))
+        val phone = buildWorld(listOf(laptopFirefox), mapOf("d" to items("d", 1)), clock).copy(deviceKind = DeviceKind.PHONE)
+        assertFalse(engine.blockedPackages(phone, clock).contains("org.mozilla.firefox"))
+        assertTrue(engine.blockedPackages(phone.copy(deviceKind = DeviceKind.LAPTOP), clock).contains("org.mozilla.firefox"))
+
+        // Nor do they share a target (I6): one's unlock opens nothing of the other's.
+        assertTrue(BlockEdits.opens(World(blocks = listOf(phoneFirefox)), null, laptopFirefox).isEmpty())
+        assertEquals(listOf("p"), BlockEdits.opens(World(blocks = listOf(phoneFirefox)), null, checklistBlock("q", target = "org.mozilla.firefox")).map { it.id })
+    }
+
     // ---- schedules with several windows, site exceptions (I30, I31) --------------------------
 
     @Test
@@ -2914,14 +2935,28 @@ class InvariantTests {
     fun i49_otherBrowsersMatterOnlyWithAWebsiteRuleHere() {
         val clock = FakeClock()
         val site = siteLimit("a", "youtube.com")
-        assertTrue(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock)))
+        assertTrue(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock), clock))
         val appsOnly = modeBlock("b", BlockMode.ALLOWANCE)
-        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(appsOnly), clock = clock)))
-        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site.copy(enabled = false)), clock = clock)))
+        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(appsOnly), clock = clock), clock))
+        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site.copy(enabled = false)), clock = clock), clock))
         val off = Settings(blockOtherBrowsers = false)
-        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock, settings = off)))
+        assertFalse(ExtensionApi.otherBrowsersMatter(buildWorld(listOf(site), clock = clock, settings = off), clock))
         val laptopOnly = buildWorld(listOf(site.copy(devices = Devices.LAPTOP)), clock = clock).copy(deviceKind = DeviceKind.PHONE)
-        assertFalse(ExtensionApi.otherBrowsersMatter(laptopOnly))
+        assertFalse(ExtensionApi.otherBrowsersMatter(laptopOnly, clock))
+    }
+
+    @Test
+    fun i50_aLockedBlocksSitesKeepOtherBrowsersOutWithTheSettingOff() {
+        // Turning the setting off only waits 60 s, and in a hand-written copy (the laptop's
+        // world.json, the server's) not even that: a browser without the extension got past a
+        // locked block's sites.
+        val clock = FakeClock()
+        val off = Settings(blockOtherBrowsers = false)
+        val world = locking(buildWorld(listOf(siteLimit("a", "youtube.com")), clock = clock, settings = off), "a", clock, ms = 60_000)
+        assertTrue(ExtensionApi.otherBrowsersMatter(world, clock))
+        assertFalse("a lock on a block without sites keeps nothing out", ExtensionApi.otherBrowsersMatter(locking(buildWorld(listOf(modeBlock("b", BlockMode.ALLOWANCE)), clock = clock, settings = off), "b", clock), clock))
+        clock.advance(60_000)
+        assertFalse("once the lock has run out, the setting stands", ExtensionApi.otherBrowsersMatter(world, clock))
     }
 
     @Test

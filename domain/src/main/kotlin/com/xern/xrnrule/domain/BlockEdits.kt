@@ -1,5 +1,9 @@
 package com.xern.xrnrule.domain
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
 /**
  * Which edits make a block easier to get past (contract §2.3). The app asks for the guard —
  * a wait, or the hardcore password — before applying one; edits that only make a block
@@ -79,16 +83,30 @@ object BlockEdits {
         }
     }
 
-    /** I6: what of [other]'s targets [block]'s unlock opens: the apps both block, and its sites one of [block]'s is on or under. */
+    /**
+     * I6: what of [other]'s targets [block]'s unlock opens: the phone packages and the laptop apps
+     * both block (each device's apart, I29), and its sites one of [block]'s is on or under.
+     */
     private fun reach(block: Block, other: Block): Set<String> {
         val anywhere = block.devices == Devices.BOTH || other.devices == Devices.BOTH || block.devices == other.devices // I42
         if (!anywhere) return emptySet()
         val sites = other.targetSites.filter { site -> block.targetSites.any { Sites.matches(it, site) || Sites.matches(site, it) } }
-        return (block.targetApps intersect other.targetApps).mapTo(mutableSetOf()) { "app:$it" } + sites.map { "site:$it" }
+        return (block.targetPackages intersect other.targetPackages).mapTo(mutableSetOf()) { "app:$it" } +
+            (block.targetDesktopApps intersect other.targetDesktopApps).map { "desk:$it" } + sites.map { "site:$it" }
     }
 
     /** I39: whether [block]'s settings are locked at [nowWall]. */
     fun locked(block: Block, nowWall: Long): Boolean = block.lock.let { it != null && nowWall < it.untilWall }
+
+    /**
+     * I55: whether an unlock of [block] from another device has to be backed on the phone: the block
+     * is HARDCORE or locked, or its unlock opens one that is (I6) among [blocks]. Anywhere else a
+     * forged unlock is no easier than the plain way past the block, turning it off after the wait.
+     */
+    fun guarded(blocks: List<Block>, block: Block, nowWall: Long): Boolean {
+        fun firm(b: Block) = b.enforcementTier == EnforcementTier.HARDCORE || locked(b, nowWall)
+        return firm(block) || opens(World(blocks = blocks), null, block).any(::firm)
+    }
 
     /** I39: the longest lock still running among [blockIds] in [world], or null if none is. */
     fun lockedBy(world: World, blockIds: Collection<String>, nowWall: Long): Block? =
@@ -111,6 +129,54 @@ object BlockEdits {
                 checklistEditedAtWall = if (checklist) nowWall else b.checklistEditedAtWall,
             )
         })
+    }
+
+    private val blockJson = Json { encodeDefaults = true }
+
+    /**
+     * [edited], a form saved over [old], applied to [current], the block as it is by the time it
+     * goes through (after the 60 s wait, §2.3): only what the form changed. A site or an app is
+     * taken off or added as the form did; any other setting is the form's where the form changed
+     * it, and stays as it is now where it didn't. So what the other device added or tightened
+     * during the wait stays: its site doesn't go without a wait of its own, its lower limit isn't
+     * put back up.
+     */
+    fun rebased(old: Block, edited: Block, current: Block): Block {
+        fun tree(b: Block) = blockJson.encodeToJsonElement(Block.serializer(), b)
+        fun merge(was: JsonElement?, made: JsonElement?, now: JsonElement?): JsonElement? = when {
+            made == was -> now
+            was is JsonObject && made is JsonObject && now is JsonObject ->
+                JsonObject((was.keys + made.keys + now.keys).associateWith { k -> merge(was[k], made[k], now[k]) }.filterValues { it != null }.mapValues { it.value!! })
+            else -> made
+        }
+        val merged = blockJson.decodeFromJsonElement(Block.serializer(), merge(tree(old), tree(edited), tree(current))!!)
+        fun Set<String>.moved(was: Set<String>, made: Set<String>) = this - (was - made) + (made - was)
+        return merged.copy(
+            targetPackages = current.targetPackages.moved(old.targetPackages, edited.targetPackages),
+            targetSites = current.targetSites.moved(old.targetSites, edited.targetSites),
+            targetDesktopApps = current.targetDesktopApps.moved(old.targetDesktopApps, edited.targetDesktopApps),
+            exceptSites = current.exceptSites.moved(old.exceptSites, edited.exceptSites),
+        )
+    }
+
+    /**
+     * The checklist [made] by a form opened on [was], applied to [now], the checklist as it is by
+     * the time it goes through (§2.3), as [rebased] does for the block: an item the form added is
+     * added, one it took off goes, one it changed is the form's (ticks and spending as they are
+     * now); an item added elsewhere meanwhile stays, and one taken off elsewhere stays gone.
+     */
+    fun rebasedItems(was: List<ChecklistItem>, made: List<ChecklistItem>, now: List<ChecklistItem>): List<ChecklistItem> {
+        val before = was.associateBy { it.id }
+        val current = now.associateBy { it.id }
+        val madeIds = made.mapTo(mutableSetOf()) { it.id }
+        val kept = made.mapNotNull { item ->
+            val old = before[item.id] ?: return@mapNotNull item // added by the form
+            val there = current[item.id] ?: return@mapNotNull null // taken off elsewhere
+            if (checklistConfig(listOf(old)) == checklistConfig(listOf(item))) there
+            else item.copy(done = there.done, doneAtMonotonic = there.doneAtMonotonic, spentEpochDay = there.spentEpochDay, spentAmount = there.spentAmount)
+        }
+        val elsewhere = now.filter { it.id !in before && it.id !in madeIds }
+        return (kept + elsewhere).mapIndexed { i, item -> if (item.order == i) item else item.copy(order = i) }
     }
 
     /** [items] as set up, by id: without the ticks and spending that change with use. */
@@ -200,6 +266,19 @@ object BlockEdits {
             new.overridesPerDay > old.overridesPerDay ||
             new.dailyCapMs > old.dailyCapMs ||
             (old.blockOtherBrowsers && !new.blockOtherBrowsers) // I49
+
+    /**
+     * [new] with every change [settingsLoosen] counts as a loosening against [old] taken back:
+     * what a copy written by hand may hold but not skip the wait with (§2.3).
+     */
+    fun settingsNoLooserThan(old: Settings, new: Settings): Settings = new.copy(
+        overridePhrase = if (settingsLoosen(old, old.copy(overridePhrase = new.overridePhrase))) old.overridePhrase else new.overridePhrase,
+        overrideWaitMs = maxOf(old.overrideWaitMs, new.overrideWaitMs),
+        overrideGrantMs = minOf(old.overrideGrantMs, new.overrideGrantMs),
+        overridesPerDay = minOf(old.overridesPerDay, new.overridesPerDay),
+        dailyCapMs = minOf(old.dailyCapMs, new.dailyCapMs),
+        blockOtherBrowsers = old.blockOtherBrowsers || new.blockOtherBrowsers,
+    )
 
     /**
      * Whether loosening a block's own settings needs the guard right now. Only a lockdown that

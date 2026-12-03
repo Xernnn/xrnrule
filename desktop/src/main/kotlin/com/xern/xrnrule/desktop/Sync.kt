@@ -1,5 +1,6 @@
 package com.xern.xrnrule.desktop
 
+import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.HabitChanges
 import com.xern.xrnrule.domain.HabitRecords
@@ -33,6 +34,7 @@ import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 
 /** How the last attempt went, for the local page. */
@@ -166,8 +168,12 @@ class SharedSyncClient(
     @Volatile
     private var phoneSeen: Pair<Long?, Long>? = null
 
-    /** How long the phone has been quiet, or null while it's fine or nobody can tell. */
-    fun phoneQuietMs(nowWall: Long): Long? = phoneSeen?.let { (seen, asked) -> PhoneWatch.quietMs(seen, asked, nowWall) }
+    /**
+     * How long the phone has been quiet, or null while it's fine or nobody can tell. By the
+     * store's clock, which leaves out a time set by hand (ClockGuard, I54): the raw one set a day
+     * ahead had the phone quiet for a day.
+     */
+    fun phoneQuietMs(): Long? = phoneSeen?.let { (seen, asked) -> PhoneWatch.quietMs(seen, asked, store.clock.nowWallMs()) }
 
     /** The phone's last check-in as the server last said (it's asked every [PhoneWatch.CHECK_MS]), or null. */
     val phoneSeenWall: Long? get() = phoneSeen?.first
@@ -181,7 +187,7 @@ class SharedSyncClient(
             while (true) {
                 if (!logins.refused) runCatching {
                     val r = http.send("${config.ruleUrl}/devices")
-                    if (r.statusCode() == 200) phoneSeen = PhoneWatch.seen(r.body()) to System.currentTimeMillis()
+                    if (r.statusCode() == 200) phoneSeen = PhoneWatch.seen(r.body()) to store.clock.nowWallMs()
                 }
                 delay(PhoneWatch.CHECK_MS)
             }
@@ -223,10 +229,28 @@ class SharedSyncClient(
                 if (loadBase()?.state != SharedState.of(store.world.value)) request()
             }
         }
-        // Remote changes: a long-poll that answers as soon as another device writes.
+        longPoll()
+    }
+
+    /** Which [longPoll] is the one: an older one ends once its question comes back. */
+    private val polls = AtomicInteger()
+
+    /**
+     * The laptop woke up (F14). The long-poll's connection may have died in the sleep and would
+     * wait out its 65 s for nothing: a round now, for what the phone did meanwhile, and a long-poll
+     * on a new connection for what it does next.
+     */
+    fun woke() {
+        if (!config.syncConfigured) return
+        longPoll()
+    }
+
+    /** Remote changes: a long-poll that answers as soon as another device writes. */
+    private fun longPoll() {
+        val mine = polls.incrementAndGet()
         scope.launch(Dispatchers.IO) {
             request()
-            while (true) {
+            while (polls.get() == mine) {
                 try {
                     val etag = loadBase()?.etag
                     // While the login is refused the rounds alone try it, at their pace (LoginPace).
@@ -268,9 +292,28 @@ class SharedSyncClient(
      * I39 at a start, before anything is reported: the world as read from disk, merged with the
      * base as a round in which the server changed nothing. A block locked there and loosened or
      * deleted in `world.json` while the daemon was stopped is as it was again, network or not.
+     *
+     * A world that was gone or unreadable ([lostWorld], [FilePersist.lostWorld]) takes the base
+     * in as a first sync (§2.4): every block the devices last agreed on is back, the locked ones
+     * too, before anything is blocked, and nothing reads as deleted anywhere. Against the base as
+     * a round, every block missing here would; dropping the base instead left the laptop with no
+     * blocks at all until the server answered.
+     *
+     * The shared settings too (§2.3): one made easier in `world.json` (a shorter phrase, more
+     * bought minutes, Block other browsers off) skipped the page's 60 s wait, so it is as in the
+     * base again. One made on the page offline, not yet sent, goes with it.
      */
-    suspend fun holdLocks() {
+    suspend fun holdLocks(lostWorld: Boolean = false) {
         val base = loadBase() ?: return
+        if (lostWorld) {
+            System.err.println("Starting without the world: the blocks come back from ${baseFile.name}")
+            store.dispatchAndGet(BlockEvent.SharedStateMerged(null, base.state))
+            return
+        }
+        val settings = store.world.value.settings
+        if (BlockEdits.settingsNoLooserThan(base.state.settings, settings) != settings) {
+            store.edit { w -> w.copy(settings = BlockEdits.settingsNoLooserThan(base.state.settings, w.settings)) }
+        }
         store.dispatchAndGet(BlockEvent.SharedStateMerged(base.state, base.state))
     }
 
@@ -413,10 +456,24 @@ class HabitClient(
                     }
                 }
         }
-        // Remote changes: a long-poll that answers as soon as anything is written.
+        longPoll()
+    }
+
+    /** Which [longPoll] is the one: an older one ends once its question comes back. */
+    private val polls = AtomicInteger()
+
+    /** The laptop woke up: a round now, and a long-poll on a new connection ([SharedSyncClient.woke]). */
+    fun woke() {
+        if (!config.syncConfigured) return
+        longPoll()
+    }
+
+    /** Remote changes: a long-poll that answers as soon as anything is written. */
+    private fun longPoll() {
+        val mine = polls.incrementAndGet()
         scope.launch(Dispatchers.IO) {
             request()
-            while (true) {
+            while (polls.get() == mine) {
                 try {
                     if (logins.refused) { // the rounds alone try the login while it's refused (LoginPace)
                         delay(2_000)
