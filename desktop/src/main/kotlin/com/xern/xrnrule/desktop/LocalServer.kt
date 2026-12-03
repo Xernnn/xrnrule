@@ -643,7 +643,7 @@ class LocalServer(
             pauseRemainingMs = engine.pauseRemainingMs(world, clock),
             canPause = engine.canPause(world, clock),
             breakLifts = world.blocks.any { engine.pausable(it, clock) },
-            phoneQuiet = shared.phoneQuietMs(System.currentTimeMillis())?.let(PhoneWatch::text),
+            phoneQuiet = shared.phoneQuietMs()?.let(PhoneWatch::text),
             unlockUsedMs = engine.unlockUsedTodayMs(world, clock),
             dailyCapMs = world.settings.dailyCapMs,
             sync = shared.status.value,

@@ -53,6 +53,7 @@ import com.xern.xrnrule.app.ui.theme.DataColor
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.EnforcementTier
+import com.xern.xrnrule.domain.deleteBlock
 
 /**
  * A change that makes a block easier to get past, held until [LoosenGuardDialog] lets it through
@@ -85,6 +86,22 @@ fun openingRequest(store: WorldStore, opened: List<Block>, title: String, apply:
     )
 }
 
+/**
+ * §2.3: [blockId] deleted, confirmed now: at once while it needs no guard (a lockdown that isn't
+ * running), going by the block as it is at the confirm, not when the page asked; otherwise the
+ * guard's request (a lock refuses it), which the caller puts up.
+ */
+fun deleteNowOrGuard(store: WorldStore, blockId: String, hardcore: Boolean, onDone: () -> Unit): LoosenRequest? {
+    val block = store.world.value.block(blockId) ?: return null.also { onDone() }
+    val request = LoosenRequest("Delete ${block.name}?", "It stops blocking for good.", hardcore, listOf(blockId)) {
+        store.edit { it.deleteBlock(blockId) }
+        onDone()
+    }
+    if (BlockEdits.guardNeeded(store.engine, store.world.value, block, store.clock)) return request
+    request.apply()
+    return null
+}
+
 /** How long a SOFT block makes you wait before a loosening change goes through. */
 const val LOOSEN_WAIT_MS = 60_000L
 
@@ -97,7 +114,9 @@ const val LOOSEN_WAIT_MS = 60_000L
 fun LoosenGuardDialog(request: LoosenRequest, guard: HardcoreGuard, store: WorldStore, onDismiss: () -> Unit) {
     val world by store.world.collectAsStateWithLifecycle()
     val locked = BlockEdits.lockedBy(world, request.blockIds, store.clock.nowWallMs())
-    val usePassword = request.hardcore && guard.hasPassword()
+    // As the blocks are now: one made hardcore on the laptop during the wait asks the password.
+    val hardcore = request.hardcore || request.blockIds.any { world.block(it)?.enforcementTier == EnforcementTier.HARDCORE }
+    val usePassword = hardcore && guard.hasPassword()
     var password by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf<String?>(null) }
     // The wait starts when there is one to sit through: after an emergency unlock, from then.

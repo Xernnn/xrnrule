@@ -34,7 +34,7 @@ dưới đây phải có unit test tương ứng trong `:domain/src/test`.
 | **Shield** | Cơ chế chặn thực tế (overlay). "Shield ON" = target bị chặn. |
 | **Monotonic clock** | `SystemClock.elapsedRealtime()` — không nhảy khi user chỉnh giờ. |
 | **Wall clock** | `System.currentTimeMillis()` — giờ hệ thống, user chỉnh được. |
-| **Desktop app target** | `block.targetDesktopApps`: id app trên laptop (tên file `.desktop` mà KWin báo, vd `steam`). Laptop coi chúng như `targetPackages` (I29); điện thoại không bao giờ thấy chúng ở foreground. |
+| **Desktop app target** | `block.targetDesktopApps`: id app trên laptop (tên file `.desktop` mà KWin báo, vd `steam`). Laptop coi chúng như điện thoại coi `targetPackages`, và chỉ xét chúng, không xét `targetPackages` (I29); điện thoại không xét chúng. |
 | **Shared state** | Phần `World` mà các thiết bị (điện thoại, laptop) dùng chung qua server đồng bộ: `SharedState`, xem §2.4. |
 
 ---
@@ -191,8 +191,8 @@ nên một block `HABIT` phủ chung target với một block `HABIT` khác là 
 Vậy **nới lỏng block kia** là: tạo block đó (cả nhập từ file sao lưu), thêm cho nó một target của
 block kia hay một thiết bị (I42), hoặc nới lỏng nó (cấu hình, checklist, habit nó dùng) khi đã phủ
 chung. Sửa đó qua guard của block kia như mọi sửa nới lỏng (chờ, mật khẩu hardcore), và bị **từ
-chối** khi block kia đang khóa (I39). Phủ chung: cùng một app, hay một site nằm trên hoặc dưới một
-site của block kia. `BlockEdits.opens`. Test: `BlockEditsTest.aHabitBlockOnAnothersTargetIsAWayPastIt`.
+chối** khi block kia đang khóa (I39). Phủ chung: cùng một app (cùng loại: package điện thoại hay app laptop, I29), hay một site nằm
+trên hoặc dưới một site của block kia. `BlockEdits.opens`. Test: `BlockEditsTest.aHabitBlockOnAnothersTargetIsAWayPastIt`.
 
 **Số dưới 0.** Không form nào tạo số âm, nhưng chúng đến được qua máy khác, bản cũ hơn hay bản sửa
 tay trên server. Khi đọc world, file sao lưu và khi trộn (§2.4, trước mọi so sánh), hạn mức ngày,
@@ -207,8 +207,9 @@ block **đang khóa** (`BlockEdits.locked`): mọi sửa nới lỏng **cấu h�
 checklist của nó, tắt, xóa, sửa nới lỏng một habit mà habit item của nó dùng) bị **từ chối**,
 không chờ hay mật khẩu nào mở được. Sửa chặt hơn vẫn được. Khóa cũng chặn hai lối tắt (I50): Pause
 (I25) không nhấc block đang khóa và override (I34) không mua được, kể cả Pause đang chạy hay phút
-đã mua từ trước khi khóa. Làm habit vẫn mở block như cũ, và Settings chung (`dailyCapMs`, override)
-vẫn qua guard thường. Đặt hay kéo dài khóa là chặt hơn; `untilWall` nhỏ
+đã mua từ trước khi khóa. Làm habit vẫn mở block như cũ, và Settings chung (`dailyCapMs`, override,
+`blockOtherBrowsers`) vẫn qua guard thường (§2.4: `dailyCapMs` chỉ điện thoại tăng được; I50: tắt
+`blockOtherBrowsers` không thả site của block đang khóa). Đặt hay kéo dài khóa là chặt hơn; `untilWall` nhỏ
 đi là nới lỏng, và lúc đang khóa chỉ làm được bằng **mở khẩn cấp** (I40). `lock` không bao giờ về
 null: hết hạn thì ở lại (đã qua), không chặn gì. Đồng hồ là wall của mỗi máy, đã bỏ chỉnh tay
 (ClockGuard, ở cả điện thoại lẫn laptop, I54); laptop từ chối sửa nới lỏng block đang khóa theo đồng hồ đó.
@@ -271,6 +272,13 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
   (`BlockEdits.opens`, so với các block của `base`) bị từ chối: block mới bị bỏ cùng checklist của
   nó, block đã có về như `base` (giữ khóa của bên đó; checklist về như `base` chỉ khi nó bị nới
   lỏng). Hai form đều từ chối lần lưu đó; chỉ bản sửa tay mới có nó.
+- Chỉ **điện thoại** nới lỏng được block `HARDCORE` (nó hỏi mật khẩu; trang laptop gửi việc đó sang
+  điện thoại) và tăng `dailyCapMs` (chỉ điện thoại có chỗ đặt nó). Nên bên không phải điện thoại (ở
+  điện thoại: bản của server; ở laptop: bản của chính nó, `world.json`, cả lúc khởi động; theo
+  `World.deviceKind`) mà nới lỏng, xóa, nới lỏng checklist hay mở qua block khác (I6) một block
+  `HARDCORE` trong `base` thì bị từ chối như với khóa ở trên, và `dailyCapMs` lớn hơn của `base` về
+  như `base`. Lockdown không đang chạy thì sửa tự do, như ở cả hai form. Laptop vẫn nhận các thay đổi
+  này từ server: điện thoại đã làm, hay là bản sửa tay trên server mà vòng sau của điện thoại trả lại.
 - Trừ khi bên đó đã **mở khẩn cấp** khóa ấy (I40): khóa của nó có `untilWall == setAtWall`,
   `setAtWall` không sớm hơn khóa đang giữ, và `emergencyLog` có `"blockId@setAtWall"` trong
   `Defaults.EMERGENCY_UNLOCKS` mục đầu của nó (theo giờ, rồi theo khóa): thêm mục vào nhật ký không
@@ -285,8 +293,12 @@ thì không, nên điện thoại là nơi giữ lời hứa của khóa. Vì v�
 
 Laptop còn xét điều này lúc khởi động, trước khi chặn gì: world đọc từ đĩa được trộn với
 `shared-base.json` như một vòng mà server không đổi gì (`SharedStateMerged(base, base)`), nên sửa
-`world.json` lúc daemon dừng không qua được khóa, kể cả khi không có mạng. Test:
-`SharedStateTest.locks_*`, `i39_aOneSidedLooseningByTheLaptopOrTheServerIsRefused`.
+`world.json` lúc daemon dừng không qua được khóa, kể cả khi không có mạng. Settings chung cũng vậy:
+sửa nới lỏng (`BlockEdits.settingsLoosen`) trong `world.json` lúc daemon dừng đã bỏ qua 60 s chờ của
+trang, nên về như `base` (`BlockEdits.settingsNoLooserThan`); sửa trên trang lúc không mạng mà chưa
+gửi thì mất theo. Test:
+`SharedStateTest.locks_*`, `SharedStateTest.hardcore_onlyThePhoneLoosensAHardcoreBlockOrRaisesTheDailyLimit`,
+`i39_aOneSidedLooseningByTheLaptopOrTheServerIsRefused`.
 
 Bản ghi allowance chỉ được thêm, không bị xóa khi trộn (trừ bản ghi của một máy đã đi, xem dưới), nên máy chủ của bản ghi phải tự thay nó: mỗi
 máy **luôn** chiếu bản ghi của chính nó cho mọi block `hasLimit` có `progress`, kể cả khi chưa dùng
@@ -341,7 +353,10 @@ chỉ file thật sự chưa có mới là version 0. Server giữ 14 bản sao 
 còn hay không đọc được (hỏng, hay bản app cũ hơn không đọc nổi) thì máy không xóa gì cả: lúc nạp,
 trước mọi lần ghi, base bị bỏ theo, và lần trộn đầu chạy như thiết bị chưa từng đồng bộ, nên mọi
 block trên server quay về máy này. Không vậy thì vòng đầu coi mọi block thiếu ở đây là đã xóa, cả
-block đang khóa (I39), rồi xóa chúng ở mọi máy.
+block đang khóa (I39), rồi xóa chúng ở mọi máy. Laptop thì giữ base (`world.json` của nó xóa tay
+được): lúc khởi động, trước khi chặn gì, nó nhận base như lần đồng bộ đầu (`SharedStateMerged(null,
+base)`), nên mọi block hai bên đã đồng ý quay về ngay, cả khi không có mạng, và không gì bị coi là
+đã xóa. Xóa cả hai file thì như cài mới.
 
 **Thiết bị chạy bản cũ hơn.** Thiết bị đọc bản của server bỏ qua trường nó không biết rồi ghi lại cả
 tài liệu, nên máy chạy xrnrule cũ hơn ghi lại mà thiếu các trường mới. Một bản ghi trong bản của
@@ -413,7 +428,7 @@ mà server đã nhận lệnh xóa thì hiện lại (máy không giữ tombston
 | **I26** | `SharedStateMerged(base, remote)` trộn ba chiều (§2.4): khóa chỉ một bên đổi so với `base` lấy giá trị bên đó, kể cả khi bên đó **xóa** khóa; hai bên đổi khác nhau → theo bảng §2.4. Credit đã dùng hay hết hạn ở một máy không bao giờ sống lại vì máy kia chưa biết. | `i26_creditUsedElsewhereIsNotResurrected`: base có credit, remote đã redeem (bỏ credit, thêm session) → máy này UNLOCKED, không còn credit. `i26_offlineDoubleRedeemKeepsLaterSession`. `i26_sessionEndedElsewhereEndsHere` (vd máy kia phát hiện tamper). |
 | **I27** | Nhận trạng thái chung: mốc monotonic mới = `now_mono − (now_wall − startedAtWall)` (không báo tamper giả); `state` suy từ session/credit; rời EARNED/UNLOCKED → reset như I10; vào UNLOCKED → habit item mà máy đã redeem đã tiêu thì giữ đúng phần đó, item nó không tiêu thì tiêu ở đây như redeem (I24); `done` của habit item **không bao giờ** lấy từ máy khác. Ở điện thoại, credit và session của block được canh chỉ được nhận khi điện thoại chứng được (I55). | `i27_adoptedSessionRunsOutOnTime`, `i27_adoptedUnlockSpendsHereWhatTheRedeemerDidNot`, `i27_habitItemDoneIsNeverShared`. |
 | **I28** | Thời gian mở khóa đã dùng hôm nay là `unlockLog`: session kết thúc (hết giờ hay tamper) ghi `unlockLog["blockId@startedAtWall"] = consumed`, nên hai máy cùng kết thúc một session chung chỉ tính **một lần**. Qua ngày mới thì xóa. | `i28_sharedSessionCountsOnceTowardCap`: hai máy đều kết thúc session 5 phút → trộn → `usedToday == 5 phút`. |
-| **I29** | `block.targetDesktopApps` là target như `targetPackages`: nằm trong `blockedPackages`, foreground khớp thì bị chặn, ALLOWANCE/timer cộng giờ, và bỏ một desktop app là nới lỏng (§2.3). | `i29_desktopAppTargetsActLikePackages`. |
+| **I29** | `block.targetDesktopApps` là target như `targetPackages`, nhưng mỗi máy chỉ xét loại của nó (`World.appTargets`): điện thoại `targetPackages`, laptop `targetDesktopApps`, dữ liệu cũ (không có `deviceKind`) cả hai. Ở máy đó: nằm trong `blockedPackages`, foreground khớp thì bị chặn, ALLOWANCE/timer cộng giờ; và bỏ một desktop app là nới lỏng (§2.3). Vì một id có thể là cả hai (`org.mozilla.firefox`: Firefox Android và Firefox Flatpak), chặn một bên không bao giờ chặn bên kia; và hai block chỉ phủ chung một app (I6) khi chung app cùng loại. | `i29_desktopAppTargetsActLikePackages`, `i29_aPhonePackageAndALaptopAppOfTheSameIdAreApart`. |
 | **I30** | `Schedule.moreWindows`: thêm khung giờ, mỗi khung có ngày riêng. `scheduleActive` ⟺ khung chính (`activeDays` + `activeWindow`) **hoặc** bất kỳ khung nào trong `moreWindows` đang active, mỗi khung theo luật I20 (vắt qua nửa đêm thuộc về ngày bắt đầu). | `i30_anyScheduleWindowCounts`: 00:00–14:00 mọi ngày + 18:00–22:00 mọi ngày → chặn 10:00 và 19:00, không chặn 15:00 và 23:00. |
 | **I31** | `block.exceptSites`: host khớp (luật hậu tố §1) một phần tử của `exceptSites` thì block đó **không phủ** host đó: không chặn, không cộng giờ, kể cả khi host cũng khớp `targetSites`. `ShieldPlan.siteExceptions[domain]` = giao các `exceptSites` của mọi block đang chặn domain đó; `covers(site)` ⟺ có domain chặn khớp site mà không exception nào của domain đó khớp. | `i31_exceptedHostIsNeitherBlockedNorCounted`: ALLOWANCE `youtube.com` trừ `music.youtube.com` đã hết hạn mức → `m.youtube.com` bị chặn, `music.youtube.com` không; ở `music.youtube.com` 5 phút không cộng giờ. |
 | **I32** | Luật liên tục (`ALLOWANCE`, `sessionMs > 0`): mỗi máy giữ `RunUse(ms, lastActiveWall, breakUntilWall)` trong `runs`. Accrual (cùng điều kiện như I19): nếu `now_wall − lastActiveWall ≥ sessionBreakMs` thì `ms` về 0 trước khi cộng (nghỉ đủ lâu = đã nghỉ, kể cả nghỉ tự nguyện); cộng delta; `lastActiveWall = now_wall`. "Liên tục đã dùng" = `ms` của máy này + (nếu không `perDevice`) `ms` của máy khác có `now_wall − lastActiveWall < sessionBreakMs`. Khi ≥ `sessionMs` → `breakUntilWall = now_wall + sessionBreakMs`. Block chặn khi `now_wall < breakUntilWall` của máy này, hoặc của máy khác nếu không `perDevice`. Override (I34) **không** gỡ được lúc nghỉ bắt buộc. `dailyAllowanceMs = 0` ⟺ không có hạn mức ngày, chỉ có luật liên tục. | `i32_rowRuleForcesABreak`: 15 phút liên tục / nghỉ 15 → phút 15 bị chặn, 15 phút sau mở lại với lượt mới. `i32_restingLongEnoughStartsAFreshRow`. `i32_rowCountsAcrossDevices`. |
@@ -435,7 +450,7 @@ mà server đã nhận lệnh xóa thì hiện lại (máy không giữ tombston
 | **I47** | Một trang đang phát tiếng mà không ở trước mặt (tab nền, cửa sổ khác, màn hình tắt) báo qua `BackgroundChanged`: thời gian đó tính vào hạn mức và phiên tự chọn nhịp (I41) của block che nó, một lần dù cả trang trước mặt cũng thuộc block đó; **không** tính cho timer chờ (I4), không có khi trang đang bị chặn. `World.backgroundSites` là của thiết bị, không chia sẻ. Test: `i47_*` |
 | **I48** | `SiteRules.watched`: mọi site của block bật áp dụng ở thiết bị này, trừ lockdown chưa chạy, kể cả đang mở. Engine im lặng tổng cộng 60 s thì extension chặn hết danh sách đó, không chỉ thứ đang bị chặn: tắt xrnrule không còn là cách qua hạn mức. Các lần im lặng **cộng dồn** (extension giữ tổng trong storage): dừng xrnrule 50 s, để nó trả lời một lần rồi dừng tiếp không bắt đầu lại phút đó. Tổng về 0 ở lần im lặng đầu tiên sau một ngày kể từ lúc bắt đầu đếm, nên ân hạn là một phút mỗi ngày, không phải mỗi lần dừng. Đồng hồ chỉnh lùi trong lúc im lặng (khoảng âm) tính là đã quá 60 s khi còn im lặng, và là trọn 60 s khi xrnrule trả lời lại. Test: `i48_*`, `extension/test/background.test.mjs` |
 | **I49** | `Settings.blockOtherBrowsers` (mặc định bật; trộn: OR; tắt là nới lỏng): trình duyệt không có extension, khi đã biết một trình duyệt có, bị chặn lúc có block website áp dụng ở đây, sau 10 s ở trước mặt. Trình duyệt có extension trên điện thoại cũng bị chặn như vậy, nhưng chỉ khi extension đã im lặng ở trước mặt trong nó (tắt extension, tab ẩn danh nó không được chạy) **cộng dồn** đủ 2 phút qua các lần quay lại (`ExtensionSilence`, về 0 khi extension báo một site từ trình duyệt đó); từ đó mỗi lần nó ra trước mặt còn 10 s, đủ để vào trang extension bật lại, nên vẫn còn đường sửa. Laptop: trình duyệt extension đã từng nói từ đó mà giờ im lặng ở cửa sổ trước mặt (extension bị tắt, cửa sổ riêng tư nó không được chạy) bị đóng khi thời gian im lặng ở trước mặt **cộng dồn** đủ 120 s (`BrowserWatch.SILENT_GRACE_MS`): rời đi rồi quay lại, hay mở lại trình duyệt đã bị đóng, không bắt đầu lại 120 s đó; từ đó mỗi lần quay lại chỉ còn 10 s (`OTHER_GRACE_MS`). Tổng chỉ về 0 khi extension nói cho cửa sổ trước mặt; máy ngủ và màn hình khóa không tính vào nó, cũng không xóa nó. Cửa sổ riêng của trình duyệt mà extension không thấy (Picture-in-Picture, DevTools) ở trước mặt không tính là trình duyệt ở trước mặt, chỉ với trình duyệt extension đã từng nói từ đó, và nhận theo **cả** tiêu đề cửa sổ, không theo phần đầu: trang đặt tên "DevTools - …" vẫn có tên trình duyệt ở cuối tiêu đề. Test: `i49_*`, `BrowserWatchTest` |
-| **I50** | Block đang khóa (I39) không có lối tắt: Pause (I25) không nhấc nó (`pausable(block, clock)`), override không mua được (`overrideRejection` = `NOT_OVERRIDABLE`, xét lại lúc `ClaimOverride`, không tốn lượt), và phút đã mua trước đó không tính trong lúc khóa (`overrideRemainingMs` = 0). Làm habit vẫn mở block như cũ (I39). Xét theo từng lúc, không xóa gì: hết khóa hay mở khẩn cấp (I40) thì phút đã mua còn hạn lại tính và Pause đang chạy lại nhấc. Test: `i50_*` |
+| **I50** | Block đang khóa (I39) không có lối tắt: Pause (I25) không nhấc nó (`pausable(block, clock)`), override không mua được (`overrideRejection` = `NOT_OVERRIDABLE`, xét lại lúc `ClaimOverride`, không tốn lượt), phút đã mua trước đó không tính trong lúc khóa (`overrideRemainingMs` = 0), và tắt `blockOtherBrowsers` (I49, chỉ phải chờ, hay ghi tay vào bản của laptop hay server) không thả site của nó: trình duyệt không có extension vẫn bị chặn khi có block đang khóa có site áp dụng ở đây (`ExtensionApi.otherBrowsersMatter(world, clock)`). Làm habit vẫn mở block như cũ (I39). Xét theo từng lúc, không xóa gì: hết khóa hay mở khẩn cấp (I40) thì phút đã mua còn hạn lại tính và Pause đang chạy lại nhấc. Test: `i50_*` |
 | **I51** | Nhật ký ghi đủ những lần gặp shield và những lần đi đường tắt: `ForegroundChanged` tới app bị chặn phát `BlockedImpression`, tới site bị chặn phát `SiteBlocked` (host đã `Sites.normalize`). Cùng một target trong vòng `Defaults.BLOCKED_AGAIN_MS` (30 s) chỉ tính một lần (`World.lastBlocked`, riêng từng máy, không chung), để một lần chớp tắt không đếm hai. `OverrideGranted` và `BreakTaken` (từ `StartPause` thật sự có hiệu lực) cũng vào nhật ký. Mở khẩn cấp thì đã có `emergencyLog` (I40). `HabitCompleted` ghi một lần cho mỗi lần làm habit: block kiếm lại từ đúng những entry chưa tiêu đã ghi (credit hết hạn, qua nửa đêm, hủy, bỏ tick rồi tick lại cùng ngày) thì không ghi nữa (`World.habitsReported`, riêng từng máy: mỗi habit item xong, với ngày của nó và phần đã tiêu của ngày đó); tick mới, ngày habit mới hay một phần mở khóa nữa thì ghi. Block kiếm bằng timer hay mục tick tay thì lần nào cũng ghi: về ARMED đã đặt lại chúng (I10). Test: `i51_*` |
 | **I52** | Giới hạn số lần mở (`Block.opensPerDay`, 0 = không; thuộc nhóm giới hạn của I44: `hasLimit`, `limitComesFirst`). Một **lần mở** là: target của block ra foreground, không gì khác đang chặn nó (shield gặp phải không tính), đang trong lịch của block, không nhờ Pause hay phút mua, và đã khuất ít nhất `Defaults.OPEN_GRACE_MS` (60 s): chuyển app chốc lát không tốn lượt. `World.openRuns` (riêng từng máy) nhớ lần mở đang chạy. Đếm trong `HabitProgress.opens`, qua `AllowanceUse.opens` sang máy khác, cộng các máy như I19 trừ khi `perDevice` (I33), về 0 khi qua ngày, sống qua `returnToArmed` như phút đã dùng (I44). Hết lượt thì `limitHolds`, nhưng lần mở cuối vẫn chạy tới khi rời đi hết grace (`opensReached`). HABIT `limitComesFirst` đang UNLOCKED thì không tính. Nới lượt hay bỏ giới hạn là nới lỏng. Phút mua (I34) và Pause (I25) qua được như giới hạn phút. Test: `i52_*` |
 | **I53** | Dừng trước khi mở (`Block.openWaitS`, 0 = không; chỉ trên block có giới hạn): một lần mở mới (định nghĩa I52) giữ shield `openWaitS` giây theo đồng hồ monotonic (`OpenRun.waitUntilMonotonic`, `BlockReason.WAIT`, `holds`), rồi tự mở và **lúc đó** mới tính là một lần mở: rời đi trong lúc chờ thì không tốn lượt, và lần sau lại chờ. Thời gian chờ không tính vào phút dùng, không vào nhật ký I51 (`withoutWaits`), không mua được (`overrideRejection`). Trên laptop chỉ áp cho site: app laptop bị chặn thì cửa sổ bị đóng, không chờ được. `BootOrColdStart` bỏ các lần chờ đang dở (mốc monotonic), giữ lần mở đang chạy. Nhiều block trên một target: chờ theo block lâu nhất, block không chờ tính lượt sau khi hết chờ. Rút ngắn hay bỏ là nới lỏng. Test: `i53_*` |
@@ -565,7 +580,10 @@ sealed interface BlockEvent {
   hiện app/website — chi tiết lớp ngoài; engine chỉ nhận `SharedStateMerged` (§2.4).
 - Giao diện overlay và các màn hình — `app/.../block/OverlayShieldPort.kt`, `app/.../ui/`.
 - Cơ chế sống sót (foreground service, WorkManager, OEM autostart) — `BlockerForegroundService`, `ServiceWatchdogWorker`, `BootReceiver`, `OemAutostart` trong `app/`.
-- Device Admin / anti-bypass — module `:hardcore`, `SettingsGuardOverlay`, `HardcoreGuard`.
+- Device Admin / anti-bypass — module `:hardcore`, `SettingsGuardOverlay`, `HardcoreGuard`. Lúc một
+  block áp dụng ở điện thoại đang khóa (I39), Settings và app bảo mật của hãng (nơi có Force stop và
+  tắt Usage access, hai thứ dừng mọi block) chỉ mở sau 60 s chờ như một sửa nới lỏng, rồi mở 5 phút
+  (`SettingsGate`, `SettingsWait`): khóa không có lối tắt (I50), mà Settings không bao giờ bị khóa hẳn.
 - Health Connect / Location / Beacon — phase E.
 
 ---

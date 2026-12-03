@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.9.2 (build 30), browser extension 2.3.14.
+Phone app 0.9.3 (build 31), browser extension 2.3.14.
 
 ## Screenshots
 
@@ -127,7 +127,9 @@ parts of a site alone (music.youtube.com under youtube.com).
 ## What else it does
 
 - **Hardcore mode** (sideload build). A password gate on Android Settings (and phone-maker
-  security apps) plus Device Admin anti-uninstall while a hardcore block is active.
+  security apps) plus Device Admin anti-uninstall while a hardcore block is active. Only the
+  phone can make a hardcore block easier, or raise the daily unlock limit: the same change
+  written into the laptop's files or the server's copy is put back.
 - **Hard to talk yourself out of.** Deleting a block or making one easier (including the
   buy-minutes settings) takes a 60-second wait, or the hardcore password. Changing the clock or
   time zone by hand, on the phone or the laptop, doesn't reset limits, move schedules or end a
@@ -137,7 +139,9 @@ parts of a site alone (music.youtube.com under youtube.com).
 - **Locks.** A block can be locked for 24 hours up to a year (its edit page): until then nothing
   that makes it easier to get past can change, on the phone or the laptop, whatever you wait or
   type, nor by writing the laptop's files or the server's copy by hand: the phone keeps its own. Bought minutes and the daily break don't get past it either, not even ones already
-  running; a habit still opens it. An unlock or a tag tick written into those files doesn't: the
+  running, nor does turning **Block other browsers** off for its sites, and while it holds the
+  phone's Settings (where Force stop and Usage access are) open only after a 60-second wait. A
+  habit still opens it. An unlock or a tag tick written into those files doesn't: the
   phone opens a locked or hardcore block only for an unlock it can check against its own habit
   entries, tag reads and timer, and an unlock redeemed on the laptop carries the habit it spent
   (a timer run on the laptop opens a locked block on the laptop only). Making it stricter still works. Five emergency unlocks, shared
@@ -254,7 +258,8 @@ site's player embedded in another page (a video in an article): once the limit i
 embed turns into the block page. **Block other browsers** (on by default) keeps browsers without
 the extension closed while a block has websites. On the laptop a browser is known by its name
 (Zen, Firefox, Chromium, Brave and the like) or by its desktop entry's WebBrowser category, so
-Epiphany, Falkon or Tor Browser count too. Turning that off takes the usual wait.
+Epiphany, Falkon or Tor Browser count too. Turning that off takes the usual wait, and doesn't
+reach a locked block's sites. A site can be a local one too: `localhost` or `127.0.0.1`, any port.
 
 On the phone, a blocked tab turns into a small page the app serves itself, and the app's block
 screen covers the browser only while that tab is the one in front. **Leave this site** (or

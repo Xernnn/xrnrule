@@ -21,6 +21,19 @@ class SitesTest {
     }
 
     @Test
+    fun localhostIsASiteLike127001() {
+        // The extension counts and blocks pages on other local ports; 127.0.0.1 could be a
+        // target, but "localhost", one word, was refused like a search.
+        assertEquals("127.0.0.1", Sites.normalize("http://127.0.0.1:8000/"))
+        assertEquals("localhost", Sites.normalize("http://localhost:3000/app"))
+        assertEquals("localhost", Sites.normalize("LOCALHOST"))
+        assertEquals("localhost/admin", Sites.normalizeTarget("localhost:8080/admin/"))
+        assertEquals("dev.localhost", Sites.normalize("dev.localhost:5173"))
+        assertTrue(Sites.matches("dev.localhost", "localhost"))
+        assertNull("still one word is a search", Sites.normalize("localhosts"))
+    }
+
+    @Test
     fun rejectsSearchQueriesAndJunk() {
         assertNull(Sites.normalize(""))
         assertNull(Sites.normalize("how to cook rice"))

@@ -239,12 +239,20 @@ class HyprlandTest {
             waitFor("focus to nothing") { "Activated  0" in bus.calls }
             assertEquals(listOf("Activated xrnruletest 20", "Removed 20", "Activated  0"), bus.calls.toList())
 
-            // Hyprland restarts: nothing in front meanwhile, then everything is listed again.
+            // Hyprland restarts: nothing in front meanwhile, its processes forgotten (a window
+            // closing meanwhile would leave its process id behind), then everything is listed again.
             bus.calls.clear()
             hypr.clients = """[{"address": "0xaaa", "class": "zen", "pid": 10}]"""
             hypr.dropListeners()
-            waitFor("the second listing") { connections == 2 && bus.calls.size >= 3 }
-            assertEquals(listOf("Activated  0", "Added zen 10", "Activated zen 10"), bus.calls.toList())
+            waitFor("the second listing") { connections == 2 && bus.calls.size >= 4 }
+            assertEquals(listOf("Activated  0", "Removed 10", "Added zen 10", "Activated zen 10"), bus.calls.toList())
+
+            // A window gone from a listing without its close event (missed) is gone with its process.
+            bus.calls.clear()
+            hypr.clients = """[{"address": "0xccc", "class": "foot", "pid": 30}]"""
+            hypr.emit("openwindow>>ccc,1,foot,foot")
+            waitFor("the new window") { "Added foot 30" in bus.calls }
+            assertEquals(listOf("Removed 10", "Added foot 30"), bus.calls.toList())
         } finally {
             hypr.stop()
             runtime.deleteRecursively()

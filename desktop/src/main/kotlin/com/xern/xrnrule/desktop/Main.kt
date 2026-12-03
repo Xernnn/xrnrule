@@ -63,7 +63,7 @@ fun main() = runBlocking {
         store.world, { world -> ServerIcons.owned(world, siteIcons, laptopIcons) }, scope,
     )
 
-    store.coldStart(locks = shared::holdLocks) {
+    store.coldStart(locks = { shared.holdLocks(persist.lostWorld) }) {
         windows.start(enforcer, enforcer::reported) // lists the open windows (again), then follows them
         LocalServer(config, store, foreground, enforcer, shared, habits, siteIcons, telemetry, laptopIcons = laptopIcons, serverIcons = serverIcons, usage = usage).start()
     }
@@ -114,6 +114,9 @@ fun main() = runBlocking {
             withContext(Dispatchers.IO) { clock.check() } // the clock may have been set while it slept
             store.dispatch(BlockEvent.BootOrColdStart)
             foreground.woke(lastMono) // a sleeping laptop isn't a silent extension (I49)
+            // What the phone did meanwhile comes now, not when the dead long-polls time out.
+            shared.woke()
+            habits.woke()
         }
         lastMono = now
         usage.tick() // a sleep isn't screen time either
@@ -128,7 +131,7 @@ fun main() = runBlocking {
         if (seconds % 60 == 0) withContext(Dispatchers.IO) { usage.flush() }
         val world = store.world.value
         if (needsTicking(world)) store.dispatch(BlockEvent.Tick)
-        if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world)) {
+        if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world, clock)) {
             foreground.browsers.toClose(now)?.let { app ->
                 // I49: a browser that can't block sites, or the extension turned off in this one.
                 withContext(Dispatchers.IO) { windows.closeWindowsOf(setOf(app)) }
@@ -158,7 +161,7 @@ fun main() = runBlocking {
             syncAlerted = stuck
 
             // The phone can't report that it has stopped, but the laptop can see it go quiet.
-            val quiet = shared.phoneQuietMs(wall)
+            val quiet = shared.phoneQuietMs()
             if (quiet != null && !phoneAlerted) notifier.notify("The phone has gone quiet", PhoneWatch.text(quiet))
             phoneAlerted = quiet != null
         }

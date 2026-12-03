@@ -256,6 +256,59 @@ class SharedStateTest {
     }
 
     @Test
+    fun hardcore_onlyThePhoneLoosensAHardcoreBlockOrRaisesTheDailyLimit() {
+        // The phone asks its password for these, and the laptop's page sends them to the phone;
+        // but written into the laptop's world.json, or PUT to the server with curl, they went through.
+        val minutes = 60_000L
+        val block = modeBlock("a1", BlockMode.ALLOWANCE, dailyAllowanceMs = 30 * minutes)
+            .copy(enforcementTier = EnforcementTier.HARDCORE, editedAtWall = t - DAY_MS)
+        val todos = items("a1", 2)
+        val base = SharedState(blocks = mapOf("a1" to block), items = todos.associateBy { it.id }, settings = Settings(dailyCapMs = 60 * minutes))
+        fun state(b: Block?, items: List<ChecklistItem> = todos, cap: Long = 60 * minutes) =
+            SharedState(blocks = listOfNotNull(b).associateBy { it.id }, items = items.associateBy { it.id }, settings = Settings(dailyCapMs = cap))
+        /** As the phone takes [changed] from the server, and as the laptop starts with it in its own world.json. */
+        fun fromElsewhere(changed: SharedState): SharedState {
+            val phone = SharedState.merge(base, base, changed, t, DeviceKind.PHONE)
+            assertEquals("the laptop refuses its own the same way", phone, SharedState.merge(base, changed, base, t, DeviceKind.LAPTOP))
+            return phone
+        }
+
+        val raised = fromElsewhere(state(block.copy(dailyAllowanceMs = 120 * minutes, editedAtWall = t), cap = 180 * minutes))
+        assertEquals(30 * minutes, raised.blocks.getValue("a1").dailyAllowanceMs)
+        assertEquals(60 * minutes, raised.settings.dailyCapMs)
+        assertEquals(EnforcementTier.HARDCORE, fromElsewhere(state(block.copy(enforcementTier = EnforcementTier.SOFT, editedAtWall = t))).blocks.getValue("a1").enforcementTier)
+        assertEquals("a deleted one comes back", block, fromElsewhere(state(null, emptyList())).blocks["a1"])
+        assertEquals("a task taken off comes back", todos.map { it.id }.toSet(), fromElsewhere(state(block.copy(checklistEditedAtWall = t), todos.take(1))).items.keys)
+        val opener = checklistBlock("easy", target = "com.target").copy(mode = BlockMode.HABIT, editedAtWall = t)
+        val strictHabit = timerBlock("h1", target = "com.target").copy(enforcementTier = EnforcementTier.HARDCORE, editedAtWall = t - DAY_MS)
+        val habitBase = base.copy(blocks = base.blocks + ("h1" to strictHabit))
+        val opened = habitBase.copy(blocks = habitBase.blocks + ("easy" to opener), items = habitBase.items + items("easy", 1).associateBy { it.id })
+        assertNull("a habit block on its app (I6) is refused", SharedState.merge(habitBase, habitBase, opened, t, DeviceKind.PHONE).blocks["easy"])
+
+        // The phone's own goes through, there and when the laptop hears of it; stricter goes through from anywhere.
+        val phones = state(block.copy(dailyAllowanceMs = 120 * minutes, editedAtWall = t), cap = 180 * minutes)
+        for (merged in listOf(SharedState.merge(base, phones, base, t, DeviceKind.PHONE), SharedState.merge(base, base, phones, t, DeviceKind.LAPTOP))) {
+            assertEquals(120 * minutes, merged.blocks.getValue("a1").dailyAllowanceMs)
+            assertEquals(180 * minutes, merged.settings.dailyCapMs)
+        }
+        val stricter = state(block.copy(dailyAllowanceMs = 20 * minutes, editedAtWall = t), cap = 30 * minutes)
+        assertEquals(stricter.blocks, fromElsewhere(stricter).blocks)
+        assertEquals(30 * minutes, fromElsewhere(stricter).settings.dailyCapMs)
+
+        // A soft block, and a hardcore lockdown that isn't running, are free to change from anywhere.
+        val soft = block.copy(enforcementTier = EnforcementTier.SOFT)
+        val softBase = base.copy(blocks = mapOf("a1" to soft))
+        val looserSoft = softBase.copy(blocks = mapOf("a1" to soft.copy(dailyAllowanceMs = 120 * minutes, editedAtWall = t)))
+        assertEquals(120 * minutes, SharedState.merge(softBase, softBase, looserSoft, t, DeviceKind.PHONE).blocks.getValue("a1").dailyAllowanceMs)
+        val idle = modeBlock("d1", BlockMode.LOCKDOWN, lockdownMs = 60 * minutes).copy(enforcementTier = EnforcementTier.HARDCORE, editedAtWall = t - DAY_MS)
+        val idleBase = SharedState(blocks = mapOf("d1" to idle))
+        val shorter = SharedState(blocks = mapOf("d1" to idle.copy(lockdownMs = 10 * minutes, editedAtWall = t)))
+        assertEquals(10 * minutes, SharedState.merge(idleBase, idleBase, shorter, t, DeviceKind.PHONE).blocks.getValue("d1").lockdownMs)
+        val running = idleBase.copy(lockdowns = mapOf("d1" to lockdown("d1", t - minutes, 60 * minutes)))
+        assertEquals(60 * minutes, SharedState.merge(running, running, shorter.copy(lockdowns = running.lockdowns), t, DeviceKind.PHONE).blocks.getValue("d1").lockdownMs)
+    }
+
+    @Test
     fun locks_anEmergencyUnlockWithItsLogEntryGoesThrough() {
         with(LockedBlock()) {
             val ended = block.copy(lock = BlockLock(t, t), dailyAllowanceMs = 120 * minutes, editedAtWall = t + 1)
