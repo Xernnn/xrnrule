@@ -7,6 +7,7 @@ import com.xern.xrnrule.domain.ShieldPort
 import com.xern.xrnrule.domain.Sites
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.serializer
@@ -65,9 +66,14 @@ interface DesktopBus : DBusInterface {
  * private page (docs/laptop-screen-time.md).
  */
 class Foreground(private val store: Store, private val browsersFile: File? = null, private val usage: UsageLog? = null) {
-    /** I49. */
+    /**
+     * I49. The browsers known to have the extension are kept twice, in [browsersFile] and in the
+     * world ([World.extensionBrowsers]): with one deleted, a browser whose extension was turned off
+     * is still known, and closed once it has been silent long enough.
+     */
     val browsers = BrowserWatch(
-        known = browsersFile?.takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty(),
+        known = browsersFile?.takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty() +
+            store.world.value.extensionBrowsers,
         startedAtMs = store.clock.nowMonotonicMs(),
     )
 
@@ -159,7 +165,9 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         // to type: for a habit app (I16) it would run that app's timer with the app never opened.
         if (beat.fromBlockPage && beat.app != null && beat.app !in store.world.value.appliedShield.blockedPackages) return
         if (!beat.fromBlockPage && beat.focused && browsers.spoke(now)) {
-            runCatching { browsersFile?.writeText(browsers.known.joinToString("\n")) }
+            val known = browsers.known
+            runCatching { browsersFile?.writeText(known.joinToString("\n")) }
+            runBlocking { store.edit { it.copy(extensionBrowsers = it.extensionBrowsers + known) } }
         }
         if (!beat.fromBlockPage && beat.version != null && beat.version.length <= 20) extensionVersion = beat.version
         if (!beat.fromBlockPage && beat.incognito != null) incognitoAllowed = beat.incognito

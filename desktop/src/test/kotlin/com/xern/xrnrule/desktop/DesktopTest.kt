@@ -169,6 +169,30 @@ class DesktopTest {
     }
 
     @Test
+    fun i49_aBrowserWithTheExtensionIsRememberedInTheWorldToo() {
+        // Only browsers.txt knew which browsers have the extension: with it deleted while the
+        // daemon was stopped and the extension turned off, no browser was ever closed again.
+        val clock = TestClock()
+        val dir = Files.createTempDirectory("xrnrule").toFile()
+        val file = File(dir, "browsers.txt")
+        var saved = World()
+        val persist = object : PersistPort {
+            override fun loadWorld() = saved
+            override fun save(world: World) { saved = world }
+        }
+        val fg = Foreground(Store(BlockEngine(), persist, clock, CoroutineScope(Dispatchers.Unconfined)), file)
+        fg.active = AppWindow("zen", "zen", 10)
+        clock.mono += BrowserWatch.SETTLE_MS
+        fg.onHeartbeat(Foreground.Heartbeat(host = "example.com", focused = true))
+        assertEquals(setOf("zen"), saved.extensionBrowsers)
+
+        assertTrue(file.delete())
+        val again = Foreground(Store(BlockEngine(), persist, clock, CoroutineScope(Dispatchers.Unconfined)), file)
+        assertEquals(setOf("zen"), again.browsers.known)
+        dir.deleteRecursively()
+    }
+
+    @Test
     fun i49_aBrowserIsKnownByItsDesktopEntryToo() {
         // Epiphany, Falkon, qutebrowser, Waterfox, Mullvad or Tor Browser, installed with
         // `flatpak install --user`: none has a browser's name in its id, so none was ever a browser

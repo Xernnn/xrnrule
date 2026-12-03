@@ -620,6 +620,12 @@ data class World(
     val deviceId: String = "",
     /** I42: whether this install is the phone or the laptop; null (old data) means every block holds here. Never shared. */
     val deviceKind: DeviceKind? = null,
+    /**
+     * I49, on the laptop: the browsers the extension has spoken from, so one that goes silent is
+     * known to have had it. Also in browsers.txt beside the world: deleting one of the two
+     * forgets nothing. Never shared.
+     */
+    val extensionBrowsers: Set<String> = emptySet(),
     /** Other devices' ALLOWANCE use, block id -> device id -> use (I19, §2.4). */
     val otherAllowance: Map<String, Map<String, AllowanceUse>> = emptyMap(),
     /** I54: the time zone this device set itself, shared under [deviceId]; only the phone has one. */
