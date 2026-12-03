@@ -227,7 +227,7 @@ class BlockerForegroundService : LifecycleService() {
                     overlay.show(screen)
                     // Screen time: the app under the block screen isn't in use (ShieldSpans).
                     container.shieldSpans.shown(r.shown.pkg.takeIf { screen != null })
-                    settingsGuard.render(r.fg.pkg, r.world)
+                    settingsGuard.render(r.fg.pkg, r.world, container.clock.nowWallMs())
                     updateCornerClock()
                     notifications.updateStatus(status)
                 }
