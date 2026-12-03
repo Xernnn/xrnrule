@@ -25,7 +25,11 @@ android {
     defaultConfig {
         applicationId = "com.xern.xrnrule"
         minSdk = 26
-        targetSdk = 35
+        // Not 37 yet: an app targeting Android 17 may only take the audio focus from a foreground
+        // service started while it was in front (while-in-use). This one is started at boot and
+        // after an update, so the block screen couldn't stop a blocked app's sound, nor a blocked
+        // app's playing in picture-in-picture. Raise it once that's tried on an Android 17 phone.
+        targetSdk = 36
         // The phone and the self-update channel go by versionCode alone; the name is for people.
         // scripts/release.mjs may raise the code past what the server has, and leaves the name.
         versionCode = 32
