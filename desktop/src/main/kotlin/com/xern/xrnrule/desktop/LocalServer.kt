@@ -563,6 +563,8 @@ class LocalServer(
         val sync: SyncStatus?,
         val loop: SyncStatus?,
         val syncConfigured: Boolean,
+        /** Why it isn't syncing with the server it was given ([Config.syncRefusal]), or null. */
+        val syncOff: String? = null,
         val habitsUrl: String?,
         val kwinSeenAgoMs: Long?,
         /** What reports the windows: "kwin" or "hyprland". */
@@ -607,6 +609,7 @@ class LocalServer(
             sync = shared.status.value,
             loop = habitClient.status.value,
             syncConfigured = config.syncConfigured,
+            syncOff = config.syncRefusal,
             habitsUrl = if (config.syncConfigured) "${config.loopUrl}/" else null,
             kwinSeenAgoMs = enforcer.kwinSeenAtMs.takeIf { it > 0 }?.let { System.currentTimeMillis() - it },
             windowSystem = enforcer.windowSystem.name,
