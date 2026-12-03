@@ -350,7 +350,10 @@ chỉ file thật sự chưa có mới là version 0. Server giữ 14 bản sao 
 còn hay không đọc được (hỏng, hay bản app cũ hơn không đọc nổi) thì máy không xóa gì cả: lúc nạp,
 trước mọi lần ghi, base bị bỏ theo, và lần trộn đầu chạy như thiết bị chưa từng đồng bộ, nên mọi
 block trên server quay về máy này. Không vậy thì vòng đầu coi mọi block thiếu ở đây là đã xóa, cả
-block đang khóa (I39), rồi xóa chúng ở mọi máy.
+block đang khóa (I39), rồi xóa chúng ở mọi máy. Laptop thì giữ base (`world.json` của nó xóa tay
+được): lúc khởi động, trước khi chặn gì, nó nhận base như lần đồng bộ đầu (`SharedStateMerged(null,
+base)`), nên mọi block hai bên đã đồng ý quay về ngay, cả khi không có mạng, và không gì bị coi là
+đã xóa. Xóa cả hai file thì như cài mới.
 
 **Thiết bị chạy bản cũ hơn.** Thiết bị đọc bản của server bỏ qua trường nó không biết rồi ghi lại cả
 tài liệu, nên máy chạy xrnrule cũ hơn ghi lại mà thiếu các trường mới. Một bản ghi trong bản của
