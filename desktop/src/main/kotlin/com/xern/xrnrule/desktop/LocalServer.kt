@@ -9,7 +9,6 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.BlockTexts
-import com.xern.xrnrule.domain.startOfLocalDayMs
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.EnforcementTier
@@ -142,14 +141,9 @@ class LocalServer(
                 send(ex, 200, "{}")
             }
             ex.requestMethod == "POST" && path == "/api/event" -> send(ex, 200, event(json.parseToJsonElement(body(ex)).jsonObject))
-            ex.requestMethod == "POST" && path == "/api/laptop" -> send(ex, 200, laptopTargets(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/confirm" -> send(ex, 200, confirm(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/override" -> send(ex, 200, override(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/settings" -> send(ex, 200, settings(json.parseToJsonElement(body(ex)).jsonObject))
-            ex.requestMethod == "POST" && path == "/api/sync" -> {
-                shared.request()
-                send(ex, 200, "{}")
-            }
             ex.requestMethod == "GET" -> static(ex, path)
             else -> send(ex, 404, "not found")
         }
@@ -255,29 +249,6 @@ class LocalServer(
         }
         runBlocking { store.dispatchAndGet(event) }
         return "{}"
-    }
-
-    /**
-     * Which laptop apps and sites a block covers. Taking any away waits 60 s, and so does giving a
-     * habit block one another habit block holds (I6); a hardcore block only loosens on the phone.
-     */
-    private fun laptopTargets(body: JsonObject): String {
-        val id = body["blockId"]!!.jsonPrimitive.content
-        val apps = body["desktopApps"]!!.jsonArray.map { it.jsonPrimitive.content }.filter { it.isNotBlank() }.toSet()
-        val sites = body["sites"]!!.jsonArray.mapNotNull { Sites.normalizeTarget(it.jsonPrimitive.content) }.toSet()
-        val old = store.world.value.block(id) ?: return error("That block is gone.")
-        val new = old.copy(targetDesktopApps = apps, targetSites = sites)
-        // What this change takes away and adds, applied to the block as it is by then: an app or
-        // site the phone added during the wait stays, rather than going without a wait of its own.
-        val (appsGone, appsAdded) = (old.targetDesktopApps - apps) to (apps - old.targetDesktopApps)
-        val (sitesGone, sitesAdded) = (old.targetSites - sites) to (sites - old.targetSites)
-        return loosening(old, new) {
-            store.edit { w ->
-                w.copy(blocks = w.blocks.map { b ->
-                    if (b.id != id) b else b.copy(targetDesktopApps = b.targetDesktopApps - appsGone + appsAdded, targetSites = b.targetSites - sitesGone + sitesAdded)
-                })
-            }
-        }
     }
 
     /**
@@ -448,7 +419,6 @@ class LocalServer(
     // ---- view ----------------------------------------------------------------------------
 
     @Serializable
-    /** [used]: a linked item whose tick already opened the block (I24). */
     data class UiItem(
         val id: String,
         val text: String,
@@ -508,14 +478,9 @@ class LocalServer(
         val requiredItems: Long,
         val combineOr: Boolean,
         val unlockMs: Long,
-        val creditExpiresAtWall: Long?,
-        /** A timed unlock's end; null for a self-paced one, which has [useLeftMs] instead (I41). */
-        val openUntilWall: Long?,
-        /** I42: BOTH, PHONE or LAPTOP; [here] false for a phone-only block, whose status is the phone's. */
+        /** I42: BOTH, PHONE or LAPTOP. A phone-only block shows how it stands on the phone. */
         val devices: String,
-        val here: Boolean,
         val selfPaced: Boolean,
-        val useLeftMs: Long?,
         val lockdownRemainingMs: Long,
         val lockdownMs: Long,
         val allowanceMs: Long,
@@ -529,9 +494,6 @@ class LocalServer(
         val opensUsed: Int,
         val openWaitS: Int,
         val perDevice: Boolean,
-        /** Bought minutes left on this block (I34), and how many more can be bought today. */
-        val overrideRemainingMs: Long,
-        val overridesLeft: Int,
         val timerMs: Long,
         val timerRunning: Boolean,
         val items: List<UiItem>,
@@ -587,9 +549,6 @@ class LocalServer(
     data class UiHeadline(val text: String, val tone: String)
 
     @Serializable
-    data class UiDay(val habitsDone: Int, val timesBlocked: Int, val unlockMs: Long)
-
-    @Serializable
     data class UiState(
         val nowWall: Long,
         val blocks: List<UiBlock>,
@@ -609,9 +568,8 @@ class LocalServer(
         /** What reports the windows: "kwin" or "hyprland". */
         val windowSystem: String = "kwin",
         val extensionMissing: Boolean,
-        /** The extension's version, and the one this daemon was built with when it's older. */
+        /** What blocks are doing now, in a line (BlockTexts.summary). */
         val summary: String? = null,
-        val today: UiDay,
         /** When the home server last answered, 304s and long polls included. */
         val lastContactWall: Long? = null,
         /** When the phone last checked in with the home server, as the server last said; for the page's title. */
@@ -654,7 +612,6 @@ class LocalServer(
             windowSystem = enforcer.windowSystem.name,
             extensionMissing = foreground.extensionMissing() && world.blocks.any { it.targetSites.isNotEmpty() },
             summary = BlockTexts.summary(engine, world, clock),
-            today = today(world),
             lastContactWall = shared.lastContactWall,
             phoneSeenWall = shared.phoneSeenWall,
             extensionVersion = foreground.extensionVersion,
@@ -692,8 +649,6 @@ class LocalServer(
         val world = if (here.appliesHere(b)) here else here.copy(deviceKind = null)
         val engine = store.engine
         val clock = store.clock
-        val credit = world.credits[b.id]
-        val session = world.sessions[b.id]
         val progress = world.progress[b.id]
         val w = b.schedule.activeWindow
         val days = b.schedule.activeDays
@@ -717,12 +672,8 @@ class LocalServer(
             requiredItems = if (b.trigger.type == TriggerType.CHECKLIST) b.trigger.requiredAmount else Defaults.ALL_ITEMS,
             combineOr = b.trigger.combineMode.name == "OR",
             unlockMs = b.reward.unlockDurationMs,
-            creditExpiresAtWall = credit?.expiresAtWall,
-            openUntilWall = session?.takeUnless { it.selfPaced }?.let { it.startedAtWall + it.durationMs },
             devices = b.devices.name,
-            here = here.appliesHere(b),
             selfPaced = b.selfPaced,
-            useLeftMs = session?.takeIf { it.selfPaced }?.leftMs(clock),
             lockdownRemainingMs = engine.lockdownRemainingMs(world, b.id, clock),
             lockdownMs = b.lockdownMs,
             allowanceMs = b.dailyAllowanceMs,
@@ -735,8 +686,6 @@ class LocalServer(
             opensUsed = engine.opensUsed(world, b, clock),
             openWaitS = b.openWaitS,
             perDevice = b.perDevice,
-            overrideRemainingMs = engine.overrideRemainingMs(world, b.id, clock),
-            overridesLeft = engine.overridesLeftToday(world, b.id, clock),
             timerMs = progress?.accumulatedMs ?: 0,
             timerRunning = progress?.timerRunning == true,
             items = world.items(b.id).map { item ->
@@ -791,23 +740,6 @@ class LocalServer(
 
     /** A schedule in words; null when it's simply always. */
     private fun scheduleText(s: Schedule): String? = BlockTexts.schedule(s).takeUnless { s == Schedule.ALWAYS }
-
-    /** Today on this laptop, from its own log; read at most every 30 s, since the page asks every second. */
-    private var todayRead: Pair<Long, UiDay>? = null
-
-    private fun today(world: World): UiDay {
-        val now = store.clock.nowMonotonicMs()
-        todayRead?.takeIf { now - it.first < 30_000 }?.let { return it.second }
-        val events = telemetry.eventsAfter(store.clock.startOfLocalDayMs())
-        fun kind(t: String) = events.filter { it["t"]?.jsonPrimitive?.contentOrNull == t }
-        val day = UiDay(
-            habitsDone = kind("habit").size,
-            timesBlocked = kind("blocked").size,
-            unlockMs = kind("unlock").sumOf { it["ms"]?.jsonPrimitive?.longOrNull ?: 0 },
-        )
-        todayRead = now to day
-        return day
-    }
 
     // ---- plumbing ------------------------------------------------------------------------
 
@@ -911,12 +843,12 @@ class LocalServer(
         private const val CONTENT_POLICY = "default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; " +
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-        /** The extension's version when this daemon was built (`extension-manifest.json`, see the build). */
         /** This daemon's version: `git describe` of the checkout it was built from (desktop/build.gradle.kts). */
         val DAEMON_VERSION: String? = runCatching {
             LocalServer::class.java.getResourceAsStream("/xrnrule-desktop.version")!!.use { it.readBytes().decodeToString().trim() }
         }.getOrNull()?.takeIf { it.isNotEmpty() && it.length <= 64 }
 
+        /** The extension's version when this daemon was built (`extension-manifest.json`, see the build). */
         private val BUILT_WITH_EXTENSION: String? = runCatching {
             val text = LocalServer::class.java.getResourceAsStream("/extension-manifest.json")!!.use { it.readBytes().decodeToString() }
             Regex("\"version\"\\s*:\\s*\"([0-9.]+)\"").find(text)?.groupValues?.get(1)
