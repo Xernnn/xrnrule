@@ -1007,7 +1007,8 @@ function settingsView() {
     settingsPage.prefs.replaceChildren(buildPrefs());
     prefsKey = key;
   }
-  const sync = !state.syncConfigured ? ["idle", "cloudOff", "Not set up"]
+  const sync = state.syncOff ? ["off", "cloudOff", state.syncOff]
+    : !state.syncConfigured ? ["idle", "cloudOff", "Not set up"]
     : state.sync?.ok === false ? ["off", "cloudOff", state.sync.message]
       : ["", "cloud", state.lastContactWall ? `Synced · ${time.format(state.lastContactWall)}` : "Synced"];
   settingsPage.sync.replaceChildren(h("section", { class: `card sync-card ${sync[0]}` }, icon(sync[1]),
@@ -1088,7 +1089,8 @@ function alerts() {
   if (state.phoneQuiet) out.push(["The phone has gone quiet", state.phoneQuiet]);
   if (state.clockNote) out.push(["Blocks keep their own clock", state.clockNote]);
   // A setup step, not a fault: said calmly.
-  if (!state.syncConfigured) out.push(["Not syncing", "Fill in ~/.config/xrnrule/desktop.properties", true]);
+  if (state.syncOff) out.push(["Not syncing", state.syncOff]);
+  else if (!state.syncConfigured) out.push(["Not syncing", "Fill in ~/.config/xrnrule/desktop.properties", true]);
   return out;
 }
 
