@@ -25,17 +25,24 @@ function page(url, answer, { embedded = false } = {}) {
     isConnected: true,
   });
   const listeners = [];
+  const created = [];
+  const fonts = [];
   const document = {
     visibilityState: "visible",
     hasFocus: () => true,
     addEventListener() {},
     querySelectorAll: (sel) => (sel === "video, audio" ? media : []),
-    createElement: node,
+    createElement: (tag) => { const n = node(); n.tag = tag; created.push(n); return n; },
     documentElement: node(),
     fullscreenElement: null,
+    fonts: { add: (face) => fonts.push(face) },
   };
+  class FontFace {
+    constructor(family, source, descriptors) { Object.assign(this, { family, source, descriptors }); }
+    load() { return Promise.resolve(this); }
+  }
   const sandbox = {
-    URL, console, document,
+    URL, console, document, FontFace,
     location: { href: url, replace: (to) => { replaced.push(to); } },
     window: { addEventListener() {} },
     // In a frame, window.top is the page around it; in the tab's own page, the window itself.
@@ -59,7 +66,7 @@ function page(url, answer, { embedded = false } = {}) {
   vm.runInNewContext(read("content.js"), sandbox);
   const heartbeat = intervals.find((t) => t.ms === sandbox.Xrn.HEARTBEAT_MS);
   const fromBackground = (msg) => listeners.forEach((fn) => fn(msg, { id: "test" }, () => {}));
-  return { sandbox, document, sent, replaced, media, intervals, fromBackground, beatAgain: () => heartbeat.fn() };
+  return { sandbox, document, sent, replaced, media, intervals, created, fonts, fromBackground, beatAgain: () => heartbeat.fn() };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -142,4 +149,45 @@ test("the once-a-second clock runs only while something is left on the page's si
   p.beatAgain();
   await settle();
   assert.equal(painters(), 1, "one, however many answers");
+});
+
+test("a page on this computer is a site like any other; only xrnrule's own pages are left alone", async () => {
+  // The manifest kept the script off every port of 127.0.0.1 and localhost, so a game or a
+  // video server run there was never counted, timed or sent to the block page.
+  const manifest = JSON.parse(read("manifest.json"));
+  for (const skipped of manifest.content_scripts[0].exclude_matches ?? []) {
+    assert.doesNotMatch(skipped, /127\.0\.0\.1|localhost/, "no port of this computer is skipped wholesale");
+  }
+  const local = page("http://localhost:3000/play", () => ({ site: "localhost/play", blocked: true, page: null }));
+  await settle();
+  assert.deepEqual(local.sent.map((m) => m.host), ["localhost/play"]);
+  assert.equal(local.replaced.length, 1, "blocked there too");
+  // On xrnrule's own address the background says so, and the script stops for good.
+  const own = page("http://127.0.0.1:47321/", () => ({ engine: true }));
+  await settle();
+  own.beatAgain();
+  own.fromBackground({ type: "audible", audible: true });
+  await settle();
+  assert.equal(own.sent.length, 1, "one beat, answered as xrnrule's own page, then nothing");
+  assert.equal(own.replaced.length, 0);
+});
+
+test("the corner clock and the toast are in MiSans, loaded only on a page that draws them", async () => {
+  // They were in system-ui, the one place xrnrule showed text in another font.
+  const plain = page("https://example.com/", () => ({ site: "example.com", blocked: false }));
+  await settle();
+  assert.equal(plain.fonts.length, 0, "a page with no rule loads nothing");
+  const timed = page("https://example.com/", () => ({ site: "example.com", blocked: false, showClock: true, left: { kind: "LIMIT", ms: 600_000 } }));
+  await settle();
+  assert.equal(timed.fonts.length, 1);
+  const [face] = timed.fonts;
+  assert.equal(face.source, 'url("chrome-extension://test/fonts/MiSansLatinVF.woff2") format("woff2")');
+  const css = timed.created.find((n) => n.tag === "style")?.textContent ?? "";
+  assert.match(css, new RegExp(`font: 500 13px/1\\.4 "${face.family}", "MiSans", system-ui`), "MiSans first; the system's own if a page refuses the file");
+  assert.notEqual(face.family, "MiSans", "a name of its own, so a page's own MiSans is never replaced");
+  timed.beatAgain();
+  await settle();
+  assert.equal(timed.fonts.length, 1, "once a page");
+  const manifest = JSON.parse(read("manifest.json"));
+  assert.ok(manifest.web_accessible_resources.some((w) => w.resources.includes("fonts/MiSansLatinVF.woff2")), "a page may load it");
 });

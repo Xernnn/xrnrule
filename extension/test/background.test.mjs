@@ -339,3 +339,48 @@ test("the browser hearing a tab is told to that tab's page, which can't hear an 
   assert.deepEqual(told.map(([id, msg]) => [id, msg.type, msg.audible]), [[7, "audible", true], [8, "audible", false], [7, "audible", false]]);
   assert.equal(told[0][2]?.frameId, 0);
 });
+
+test("only xrnrule's own address is left out; any other page on this computer is a site", async () => {
+  // Every port of 127.0.0.1 and localhost was skipped: an update put no script in a game or a
+  // video server run there, and the manifest kept it out of them for good.
+  const messages = [];
+  const installed = [];
+  const injected = [];
+  const moved = [];
+  const tabs = [
+    { id: 1, url: "http://127.0.0.1:47321/" },
+    { id: 2, url: "http://localhost:47321/block?site=x" },
+    { id: 3, url: "http://localhost:3000/play" },
+    { id: 4, url: "http://127.0.0.1:8096/web" },
+  ];
+  const bg = answering({
+    "chrome.runtime.onMessage.addListener": (fn) => { messages.push(fn); },
+    "chrome.runtime.onInstalled.addListener": (fn) => { installed.push(fn); },
+    "chrome.tabs.query": async () => tabs,
+    "chrome.tabs.update": async (id) => { moved.push(id); },
+    "chrome.scripting.executeScript": async ({ target }) => { injected.push(target.tabId); },
+  });
+  const [onMessage] = messages;
+  const heartbeats = () => bg.bodies.filter((_b, i) => bg.urls[i].endsWith("/ext/heartbeat"));
+  const beatFrom = (url) => new Promise((resolve) => onMessage({ type: "beat", host: bg.sandbox.Xrn.locationOf(url), focused: true }, { tab: { id: 9 }, frameId: 0, url }, resolve));
+  assert.equal((await beatFrom("http://127.0.0.1:47321/")).engine, true);
+  assert.equal((await beatFrom("http://localhost:47321/block?site=x")).engine, true);
+  assert.equal(heartbeats().length, 0, "xrnrule's own pages are no site in front");
+  await beatFrom("http://localhost:3000/play");
+  await beatFrom("http://127.0.0.1:8096/web");
+  assert.deepEqual(heartbeats().map((b) => b.host), ["localhost/play", "127.0.0.1/web"]);
+  // Another port set in the options: that one is xrnrule's, 47321 is a site.
+  bg.stored.port = 47400;
+  assert.equal((await beatFrom("http://127.0.0.1:47400/")).engine, true);
+  await beatFrom("http://127.0.0.1:47321/");
+  assert.equal(heartbeats().at(-1).host, "127.0.0.1");
+  delete bg.stored.port;
+  // An update puts the new copy in every page but xrnrule's own.
+  for (const fn of installed) await fn({ reason: "update" });
+  await settle();
+  assert.deepEqual(injected, [3, 4]);
+  // A rule blocking 127.0.0.1 moves its open tabs, never xrnrule's own pages.
+  await bg.sandbox.applyRules({ v: "2", blocked: [{ domain: "127.0.0.1" }, { domain: "localhost" }], watched: [] });
+  await settle();
+  assert.deepEqual(moved, [3, 4]);
+});

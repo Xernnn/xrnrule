@@ -3,15 +3,45 @@
 # It tests the server, replaces the program and the web folder together, restarts the service
 # and waits for it to answer. The data is left alone.
 #
-#     server/deploy.sh [ssh-host]      (default: homeserver)
+#     server/deploy.sh [--force] [ssh-host]      (default: homeserver)
+#
+# What goes out is what server/ holds, so it goes only from main with server/ committed, as
+# scripts/release.mjs does for the app and the extension: a branch's change, or a file not even
+# added, went live ahead of its review. --force deploys the tree as it is (a security fix goes
+# live before it's pushed).
 #
 # The web folder goes with the program on purpose. Copying only xrnrule-sync.py left the page
 # of 24 Oct 2026 on the server while later changes to it sat in the repo (found 11 Nov 2026).
 set -eu
 
+FORCE=
+if [ "${1:-}" = --force ]; then
+    FORCE=1
+    shift
+fi
 HOST=${1:-homeserver}
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
+
+if [ -z "$FORCE" ]; then
+    branch=$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null) || branch="no git repo"
+    refused=""
+    if [ "$branch" != main ]; then
+        refused="on $branch, not main"
+    fi
+    if ! changed=$(git -C "$REPO" status --porcelain -- server 2>/dev/null); then
+        changed="(git can't say)"
+    fi
+    if [ -n "$changed" ]; then
+        refused="${refused:+$refused
+}not committed in server/:
+$changed"
+    fi
+    if [ -n "$refused" ]; then
+        printf 'Not deployed: %s\n(--force deploys this tree anyway)\n' "$refused" >&2
+        exit 1
+    fi
+fi
 
 echo "Testing the server code first..."
 if ! (cd "$REPO" && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest server/test_xrnrule_sync.py >/dev/null 2>&1); then

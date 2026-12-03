@@ -595,6 +595,26 @@ class SyncServerTest(unittest.TestCase):
         self.assertNotIn("", seen)  # the status page itself sends no X-Device
         self.assertTrue(os.path.isfile(srv.devices_path("alex")))
 
+    def test_check_ins_are_on_disk_before_they_count_as_written(self):
+        # devices.json was moved over the old one with no fsync, so a power cut soon after could
+        # leave an empty file in its place: every device's last check-in gone.
+        path = srv.devices_path("checkin")
+        real_fsync = os.fsync
+        synced = []
+        with unittest.mock.patch.object(srv.os, "fsync", side_effect=lambda fd: (synced.append(fd), real_fsync(fd))):
+            srv.note_device("checkin", "phone")
+        self.assertEqual(1, len(synced), "flushed to disk before the rename, as state.json is")
+        # A write that fails stays to do: the next check-in tries again, not SEEN_WRITE_S later.
+        with srv.seen_lock:
+            srv.seen_written["checkin"] -= srv.SEEN_WRITE_S
+        with unittest.mock.patch.object(srv.os, "replace", side_effect=OSError(28, "No space left on device")):
+            srv.note_device("checkin", "laptop")
+        with open(path) as f:
+            self.assertEqual(["phone"], list(json.load(f)))
+        srv.note_device("checkin", "laptop")
+        with open(path) as f:
+            self.assertEqual({"phone", "laptop"}, set(json.load(f)))
+
     def test_shortcuts_are_kept_as_events(self):
         now = int(time.time() * 1000)
         batch = {"events": [
@@ -854,6 +874,38 @@ class SyncServerTest(unittest.TestCase):
         srv.usage_since("often", srv.date.min)  # a read writes what's held back once it may
         with open(path) as f:
             self.assertEqual(2000, json.load(f)["days"]["laptop"][today]["apps"]["zen"])
+
+    def test_text_that_isnt_unicode_is_refused_and_screen_time_still_writes(self):
+        # JSON can carry half of a UTF-16 pair as an escape ("\ud83d", an emoji cut in two), and
+        # json.loads takes it, but no UTF-8 file or answer can hold it. In an app's name it made
+        # every later write of usage.json fail, so screen time stayed in memory until a restart
+        # lost it; in an event or the state, the log and the answers broke the same way.
+        today = self.day()
+        now = int(time.time() * 1000)
+        half = "\ud83d"
+        usage_file = os.path.join(srv.args.data, "users", "alex", "usage.json")
+        with unittest.mock.patch.object(srv, "USAGE_WRITE_S", 0):
+            refused = [
+                self.call("POST", "/usage", {"days": {today: {"apps": {"half.app": 1000}}},
+                                             "names": {"half.app": "Game " + half}}, {"X-Device": "laptop-9"}),
+                self.call("POST", "/usage", {"days": {today: {"apps": {"half.app": 1000}}}, half: {}},
+                          {"X-Device": "laptop-9"}),
+                self.call("POST", "/events", {"events": [{"t": "blocked", "at": now, "name": half}]},
+                          {"X-Device": "laptop-9"}),
+                self.call("PUT", "/state", {"blocks": {"b" + half: {}}}, {"If-Match": "*"}),
+            ]
+            self.assertEqual([400] * 4, [r[0] for r in refused], [r[1] for r in refused])
+            status, _, _ = self.call("POST", "/usage", {"days": {today: {"apps": {"half.app": 7000}}},
+                                                        "names": {"half.app": "Game"}}, {"X-Device": "laptop-9"})
+        self.assertEqual(200, status)
+        with open(usage_file, encoding="utf-8") as f:
+            kept = json.load(f)
+        self.assertEqual(7000, kept["days"]["laptop-9"][today]["apps"]["half.app"], "written at once, as before")
+        self.assertEqual("Game", kept["names"]["half.app"])
+        self.assertEqual(200, self.call("GET", f"/usage?since={today}")[0])
+        _, body, _ = self.call("GET", f"/events?since={now - 1000}")
+        self.assertNotIn("laptop-9", body)
+        self.assertEqual(200, self.call("GET", "/state")[0])
 
     def test_an_event_whose_type_is_no_string_is_dropped_not_a_dropped_connection(self):
         # A list or an object can't be looked up in the set of types: TypeError, no answer at all.
@@ -1588,6 +1640,47 @@ class SyncServerTest(unittest.TestCase):
         self.assertEqual([entry["id"]], list(doc), "a revoked token's time goes with it")
         with open(seen, encoding="utf-8") as f:
             self.assertNotIn(token[16:], f.read())
+
+    def test_a_device_token_speaks_only_for_the_device_it_was_made_for(self):
+        # The token's device was never read: a laptop's token could post screen time and events
+        # as X-Device: phone, and write the state "by" the phone. xrn-device names a token after
+        # its device and app, so "laptop-xrnrule" is the laptop.
+        token, entry = self.a_token()
+        entry["device"] = "laptop-xrnrule"
+        phone_token, phone_entry = self.a_token()
+        phone_entry["device"] = "phone"
+        self.write_tokens([entry, phone_entry])
+        addr = "198.18.7.13"
+        today = self.day(5)  # a day the other screen-time tests leave alone
+        now = int(time.time() * 1000)
+        usage = json.dumps({"days": {today: {"apps": {"token.app": 4000}}}}).encode()
+        event = json.dumps({"events": [{"t": "blocked", "at": now, "target": "token.target"}]}).encode()
+        _, _, res = self.device_call(f"Bearer {token}", addr)
+        etag = res.getheader("ETag")
+        as_phone = {"X-Device": "phone"}
+        refused = [
+            self.device_call(f"Bearer {token}", addr, "POST", "/usage", usage, **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "POST", "/events", event, **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "PUT", "/state", b'{"t":1}', **{"If-Match": etag}, **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "GET", "/devices", **as_phone)[0],
+            self.device_call(f"Bearer {token}", addr, "POST", "/usage", usage, **{"X-Device": "laptop-xrnrule2"})[0],
+        ]
+        self.assertEqual([403] * 5, refused)
+        got = srv.usage_since("alex", srv.date.min)["usage"]
+        self.assertNotIn("token.app", json.dumps(got.get("phone", {})))
+        self.assertNotIn("token.target", self.call("GET", f"/events?since={now - 1000}")[1])
+        # Its own device, named or not: up to the first dash when not.
+        self.assertEqual(200, self.device_call(f"Bearer {token}", addr, "POST", "/usage", usage, **{"X-Device": "laptop"})[0])
+        self.assertEqual(4000, srv.usage_since("alex", srv.date.min)["usage"]["laptop"][today]["apps"]["token.app"])
+        self.assertEqual(200, self.device_call(f"Bearer {token}", addr, "POST", "/events", event)[0])
+        found = json.loads(self.call("GET", f"/events?since={now - 1000}")[1])["events"]
+        self.assertEqual(["laptop"], [e["d"] for e in found if e.get("target") == "token.target"])
+        status, _, res = self.device_call(f"Bearer {token}", addr, "PUT", "/state", b'{"t":2}', **{"If-Match": "*"})
+        self.assertEqual(200, status)
+        self.assertEqual("laptop", self.call("GET", "/state")[2]["X-Updated-By"])
+        self.assertEqual(200, self.device_call(f"Bearer {phone_token}", addr, "POST", "/usage", usage, **as_phone)[0])
+        # A password still names its device as it always has.
+        self.assertEqual(200, self.call("POST", "/usage", {"days": {today: {"apps": {"token.app": 5000}}}}, as_phone)[0])
 
     def test_a_token_never_reaches_the_log(self):
         token, entry = self.a_token()

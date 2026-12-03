@@ -31,7 +31,7 @@ const UPDATE_RESULT = {
   update_available: (r) => `Installing ${r.version}`,
   no_update: () => "Up to date",
   throttled: () => "Try again later",
-  no_update_url: () => (GECKO ? "No update address" : "No update address · install the .crx"),
+  no_update_url: () => "No update address",
   unsupported: () => "Not supported here",
 };
 /** Firefox and its forks (Zen) have browser.runtime.getBrowserInfo; Chromium has neither. */
