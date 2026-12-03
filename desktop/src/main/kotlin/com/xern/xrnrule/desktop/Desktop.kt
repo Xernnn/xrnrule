@@ -292,7 +292,7 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
 
 /**
  * The laptop's shield: blocked apps are closed through the compositor's [WindowSystem] (and their process stopped if the
- * window doesn't go), blocked sites are the extension's job (it asks [isSiteBlocked]).
+ * window doesn't go); blocked sites are the extension's job (it asks for the rule list, `/ext/rules`).
  */
 class Enforcer(
     private val store: Store,
@@ -332,8 +332,6 @@ class Enforcer(
     private fun plan(): ShieldPlan = store.world.value.appliedShield
 
     fun isAppBlocked(appId: String): Boolean = appId in plan().blockedPackages
-
-    fun isSiteBlocked(host: String): Boolean = plan().siteBlocked(Sites.normalizeTarget(host) ?: host)
 
     /** Runs inside the store's lock (I7), so the slow part goes to [worker]. */
     override fun apply(plan: ShieldPlan) {

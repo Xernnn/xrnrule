@@ -368,33 +368,21 @@ class LocalServerTest {
         val d = Daemon(listOf(habitOn("locked", "youtube.com", lockedFor = 86_400_000), habitOn("mine", "example.com")))
         fun sites() = d.store.world.value.block("mine")!!.targetSites
         // More to block is no loosening of its own, but its unlock would open what the locked one blocks (I6).
-        val targets = d.postJson("/api/laptop", """{"blockId":"mine","desktopApps":[],"sites":["example.com","youtube.com"]}""")
-        assertTrue(targets.toString(), targets.error().orEmpty().contains("Locked"))
         val form = d.postJson("/api/block", """{"id":"mine","name":"Mine","sites":["example.com","youtube.com"],"timerMin":60}""")
         assertTrue(form.toString(), form.error().orEmpty().contains("Locked"))
         assertEquals(setOf("example.com"), sites())
         // A site no other habit block holds: at once.
-        assertEquals(JsonObject(emptyMap()), d.postJson("/api/laptop", """{"blockId":"mine","desktopApps":[],"sites":["example.com","example.org"]}"""))
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/block", """{"id":"mine","name":"Mine","sites":["example.com","example.org"],"timerMin":60}"""))
         assertEquals(setOf("example.com", "example.org"), sites())
     }
 
     @Test
     fun aWaitConfirmedGoesByTheBlockAsItIsThen() {
-        val d = Daemon(listOf(habitOn("mine", "youtube.com").copy(targetSites = setOf("youtube.com", "reddit.com"))))
+        val d = Daemon(listOf(habitOn("mine", "youtube.com").copy(targetSites = setOf("youtube.com", "x.com"))))
         fun sites() = d.store.world.value.block("mine")!!.targetSites
-        fun phone(change: (Block) -> Block) = runBlocking {
-            d.store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == "mine") change(it) else it }) }
-        }
-        // reddit.com taken off: a minute's wait. Meanwhile the phone adds x.com to the block.
-        var token = d.postJson("/api/laptop", """{"blockId":"mine","desktopApps":[],"sites":["youtube.com"]}""")["token"]!!.jsonPrimitive.content
-        phone { it.copy(targetSites = it.targetSites + "x.com") }
-        d.clock.mono += LocalServer.GUARD_MS
-        assertEquals(JsonObject(emptyMap()), d.postJson("/api/confirm", """{"token":"$token"}"""))
-        assertEquals("the phone's x.com went with no wait of its own", setOf("youtube.com", "x.com"), sites())
-
-        // x.com taken off; meanwhile the phone makes the block hardcore: only the phone loosens it now.
-        token = d.postJson("/api/laptop", """{"blockId":"mine","desktopApps":[],"sites":["youtube.com"]}""")["token"]!!.jsonPrimitive.content
-        phone { it.copy(enforcementTier = EnforcementTier.HARDCORE) }
+        // x.com taken off: a minute's wait. Meanwhile the phone makes the block hardcore: only the phone loosens it now.
+        val token = d.postJson("/api/block", """{"id":"mine","name":"Mine","sites":["youtube.com"],"timerMin":60}""")["token"]!!.jsonPrimitive.content
+        runBlocking { d.store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == "mine") it.copy(enforcementTier = EnforcementTier.HARDCORE) else it }) } }
         d.clock.mono += LocalServer.GUARD_MS
         val answer = d.postJson("/api/confirm", """{"token":"$token"}""")
         assertTrue(answer.toString(), answer.error().orEmpty().contains("hardcore"))
@@ -420,6 +408,30 @@ class LocalServerTest {
         assertEquals(JsonObject(emptyMap()), d.postJson("/api/confirm", """{"token":"$token"}"""))
         assertEquals("reddit.com off, as the form said; x.com kept", setOf("youtube.com", "x.com"), mine().targetSites)
         assertEquals("the phone's lower limit kept: the form didn't touch it", 20 * 60_000L, mine().dailyAllowanceMs)
+    }
+
+    @Test
+    fun routesNoPageCallsAreGone() {
+        // /api/laptop (a block's laptop apps and sites) and /api/sync were left from older pages:
+        // nothing called them, and the one had a guard path of its own to keep right.
+        val d = Daemon(listOf(habitOn("mine", "youtube.com")))
+        assertEquals(404, d.post("/api/laptop", """{"blockId":"mine","desktopApps":[],"sites":["example.com"]}"""))
+        assertEquals(404, d.post("/api/sync", "{}"))
+        assertEquals(setOf("youtube.com"), d.store.world.value.block("mine")!!.targetSites)
+    }
+
+    @Test
+    fun thePagesStateLeavesOutWhatThePageNeverReads() {
+        // "today" read the whole event log again every 30 s for each open page, and the page
+        // showed none of it; nor any of these block fields.
+        File(dir, "telemetry.log").writeText("habit;mine;${TestClock().nowWallMs()}\n")
+        val d = Daemon(listOf(habitOn("mine", "youtube.com")))
+        val state = d.getJson("/api/state")
+        assertFalse(state.keys.toString(), "today" in state)
+        val block = state["blocks"]!!.jsonArray.single().jsonObject
+        for (field in listOf("creditExpiresAtWall", "openUntilWall", "here", "useLeftMs", "overrideRemainingMs", "overridesLeft")) {
+            assertFalse(field, field in block)
+        }
     }
 
     @Test
