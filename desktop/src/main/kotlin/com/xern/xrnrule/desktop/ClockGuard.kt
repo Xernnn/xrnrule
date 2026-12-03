@@ -5,7 +5,6 @@ import kotlinx.serialization.Serializable
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -158,12 +157,7 @@ class ClockGuard(
 
     private fun save(s: Saved): Saved {
         saved = s
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(json.encodeToString(Saved.serializer(), s))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }
+        runCatching { writeAtomically(file, json.encodeToString(Saved.serializer(), s)) }
         return s
     }
 
