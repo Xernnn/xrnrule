@@ -2,6 +2,7 @@ package com.xern.xrnrule.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,11 +20,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.xern.xrnrule.app.ui.theme.DataColor
 import com.xern.xrnrule.app.ui.theme.XrnruleTheme
+import com.xern.xrnrule.domain.Block
 
 /**
  * Shown over the system Settings app while a HARDCORE block is armed — the
@@ -71,6 +75,35 @@ fun PasswordGateContent(error: String?, onSubmit: (String) -> Unit, onCancel: ()
                 Text("Unlock")
             }
             TextButton(onClick = onCancel) { Text("Back to Home") }
+        }
+    }
+}
+
+/**
+ * Shown over Settings while a block is locked (SettingsGate): the 60 s wait of a loosening, then
+ * Go ahead. [leftMs] is read on every tick; [blocks] are the locked ones, as their dots and names.
+ */
+@Composable
+fun SettingsWaitContent(blocks: List<Block>, leftMs: () -> Long, onGoAhead: () -> Unit, onCancel: () -> Unit) {
+    XrnruleTheme {
+        rememberTicker(250)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            LoosenWait(
+                title = "Open Settings?",
+                detail = "Locked: ${blocks.joinToString { it.name }}.",
+                chips = blocks.map { it.name to blockColor(blocks, it.id) },
+                color = DataColor,
+                leftMs = leftMs(),
+                usePassword = false,
+                onGoAhead = onGoAhead,
+                onCancel = onCancel,
+            )
         }
     }
 }

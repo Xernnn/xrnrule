@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.SystemClock
 import androidx.core.content.edit
+import com.xern.xrnrule.app.block.SettingsGate
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.World
@@ -33,7 +34,7 @@ class DeviceAdminHardcoreGuard(private val context: Context) : HardcoreGuard {
     override fun isEngaged(): Boolean = hasPassword() && isDeviceAdminActive()
 
     override fun shouldIntercept(pkg: String?, world: World): Boolean {
-        if (!isEngaged() || pkg !in GUARDED_PACKAGES) return false
+        if (!isEngaged() || pkg !in SettingsGate.GUARDED_PACKAGES) return false
         // A laptop-only block (I42) isn't held here, so it doesn't gate this phone's Settings.
         return world.blocks.any {
             it.enforcementTier == EnforcementTier.HARDCORE && it.state != BlockState.UNLOCKED && world.appliesHere(it)
@@ -87,23 +88,6 @@ class DeviceAdminHardcoreGuard(private val context: Context) : HardcoreGuard {
     companion object {
         private const val KEY_SALT = "salt"
         private const val KEY_HASH = "hash"
-
-        /**
-         * System Settings, plus the OEM "security" apps that can also force-stop xrnrule or
-         * switch off its permissions (MIUI's Security app is the one on the test phone).
-         */
-        private val GUARDED_PACKAGES = setOf(
-            "com.android.settings",
-            "com.miui.securitycenter",
-            "com.coloros.safecenter",
-            "com.oplus.safecenter",
-            "com.huawei.systemmanager",
-            "com.iqoo.secure",
-            "com.vivo.permissionmanager",
-            "com.oneplus.security",
-            "com.samsung.android.lool",
-            "com.samsung.android.sm.devicesecurity",
-        )
     }
 }
 
