@@ -13,6 +13,7 @@ import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.ExtensionApi
+import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.Icons
 import com.xern.xrnrule.domain.LinkedDay
@@ -23,6 +24,7 @@ import com.xern.xrnrule.domain.Sites
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.time.Instant
@@ -55,7 +57,10 @@ private val LOCK_END = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
  *
  * Every write needs an `X-Xrnrule` header. A web page elsewhere can't add one without a CORS
  * preflight, which this server never approves, so only our own page and the extension can
- * change anything; and a request must name this server as its Host (DNS rebinding). (It's a self-control tool, not a lock: anyone at the keyboard can stop it.)
+ * change anything; and a request must name this server as its Host (DNS rebinding). Any program
+ * on the laptop can still send both, so the extension's door (`/ext/…`) takes only calls signed
+ * with a key this daemon handed to the browser ([ExtensionGate], I56). (It's a self-control tool,
+ * not a lock: anyone at the keyboard can stop it.)
  */
 
 class LocalServer(
@@ -75,6 +80,10 @@ class LocalServer(
     private val serverIcons: ServerIcons? = null,
     /** This laptop's screen time, for Insights. */
     usage: UsageLog? = null,
+    /** Who speaks for the extension (I56). */
+    private val gate: ExtensionGate = ExtensionGate(File(config.dataDir, ExtensionGate.FILE), store.clock),
+    /** Opens an address in the default browser: where a pairing key goes, and nowhere else. */
+    private val opener: (String) -> Unit = {},
 ) {
     private val guards = ConcurrentHashMap<String, Guard>()
     private val history = History(telemetry, remote, store.clock, usageLog = usage)
@@ -110,8 +119,9 @@ class LocalServer(
         if (ex.requestMethod == "OPTIONS") return send(ex, 403, "no") // never approve a cross-origin preflight
         // Every write needs X-Xrnrule, and so does the rule list: asking for it says the extension
         // is there (I49), which a page polling it would otherwise say for a browser with it off.
-        val needsHeader = ex.requestMethod == "POST" || path == "/ext/rules"
+        val needsHeader = ex.requestMethod == "POST" || path.startsWith("/ext/")
         if (needsHeader && ex.requestHeaders.getFirst("X-Xrnrule") == null) return send(ex, 403, "missing X-Xrnrule")
+        if (path.startsWith("/ext/")) return extension(ex, path, query)
         when {
             ex.requestMethod == "GET" && path == "/api/state" -> send(ex, 200, json.encodeToString(UiState.serializer(), view(query["app"], query["site"])))
             ex.requestMethod == "GET" && path == "/api/habits" -> send(ex, 200, habits())
@@ -123,18 +133,6 @@ class LocalServer(
             ex.requestMethod == "POST" && path == "/api/block/delete" -> send(ex, 200, deleteBlock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/item" -> send(ex, 200, item(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "GET" && path == "/api/apps" -> send(ex, 200, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(DesktopApps.App.serializer()), DesktopApps.all()))
-            ex.requestMethod == "GET" && path == "/ext/check" -> send(ex, 200, siteVerdict(query["host"]))
-            ex.requestMethod == "GET" && path == "/ext/rules" -> {
-                foreground.heardExtension(query["focused"]?.let { it == "1" })
-                send(ex, 200, json.encodeToString(ExtensionApi.SiteRules.serializer(), ExtensionApi.rules(store.world.value, blockPage)))
-            }
-            ex.requestMethod == "POST" && path == "/ext/heartbeat" -> {
-                val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body(ex))
-                // A page speaks for a site, never for an app: any program here can call this, and an
-                // app named in front would run that app's timer (I16) with the app never opened.
-                foreground.onHeartbeat(beat.copy(app = null, fromBlockPage = false))
-                send(ex, 200, siteVerdict(beat.host))
-            }
             ex.requestMethod == "POST" && path == "/api/heartbeat" -> {
                 val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body(ex))
                 foreground.onHeartbeat(beat.copy(fromBlockPage = true))
@@ -144,12 +142,58 @@ class LocalServer(
             ex.requestMethod == "POST" && path == "/api/confirm" -> send(ex, 200, confirm(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/override" -> send(ex, 200, override(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/settings" -> send(ex, 200, settings(json.parseToJsonElement(body(ex)).jsonObject))
+            ex.requestMethod == "POST" && path == "/api/pair" -> send(ex, 200, pair())
+            ex.requestMethod == "POST" && path == "/api/pair/forget" -> {
+                gate.forget() // fewer voices for the extension: at once
+                send(ex, 200, "{}")
+            }
             ex.requestMethod == "GET" -> static(ex, path)
             else -> send(ex, 404, "not found")
         }
     }
 
     // ---- extension -----------------------------------------------------------------------
+
+    /**
+     * The extension's door (I56): a call it signed with the key this daemon handed its browser,
+     * or, until the grace ends on a daemon never paired, any call with X-Xrnrule. Anyone else's is
+     * refused before it counts for anything: no "the extension is here" (I49), no site in front,
+     * no rule list.
+     */
+    private fun extension(ex: HttpExchange, path: String, query: Map<String, String>) {
+        val body = if (ex.requestMethod == "POST") body(ex) else ""
+        val target = ex.requestURI.rawPath + (ex.requestURI.rawQuery?.let { "?$it" } ?: "")
+        val caller = gate.check(ex.requestHeaders.getFirst(ExtensionPairing.HEADER), ex.requestMethod, target, body)
+        if (caller !is ExtensionPairing.Caller.Extension) return send(ex, 401, NOT_PAIRED)
+        when {
+            ex.requestMethod == "GET" && path == "/ext/check" -> send(ex, 200, siteVerdict(query["host"]))
+            ex.requestMethod == "GET" && path == "/ext/rules" -> {
+                foreground.heardExtension(query["focused"]?.let { it == "1" })
+                send(ex, 200, json.encodeToString(ExtensionApi.SiteRules.serializer(), ExtensionApi.rules(store.world.value, blockPage)))
+            }
+            ex.requestMethod == "POST" && path == "/ext/heartbeat" -> {
+                val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body)
+                // A page speaks for a site, never for an app: an app named in front would run that
+                // app's timer (I16) with the app never opened.
+                foreground.onHeartbeat(beat.copy(app = null, fromBlockPage = false))
+                send(ex, 200, siteVerdict(beat.host))
+            }
+            // The extension trying a key it found in a tab: only one this daemon handed out will do.
+            ex.requestMethod == "GET" && path == "/ext/pair" ->
+                if (caller.keyId == null) send(ex, 401, NOT_PAIRED) else send(ex, 200, """{"paired":true,"next":"/"}""")
+            else -> send(ex, 404, "not found")
+        }
+    }
+
+    /**
+     * Pairs the browser: a new key goes to it alone, in `/pair#<key>` opened by the system
+     * (xdg-open, the default browser), where the extension takes it. The answer never carries it:
+     * any program here can call this, and gets nothing to speak with.
+     */
+    private fun pair(): String {
+        val key = gate.issue()
+        return runCatching { opener("${config.localUrl}/pair#${key.text}") }.fold({ "{}" }, { error("Couldn't open the browser.") })
+    }
 
     /** Where the extension sends a blocked tab: this daemon's block page. */
     private val blockPage get() = "${config.localUrl}/block"
@@ -577,6 +621,10 @@ class LocalServer(
         /** When the phone last checked in with the home server, as the server last said; for the page's title. */
         val phoneSeenWall: Long? = null,
         val extensionVersion: String?,
+        /** I56: browsers paired; whether one was refused lately for not being paired; whether an unpaired one is still taken. */
+        val extensionPaired: Int = 0,
+        val extensionRefused: Boolean = false,
+        val pairingGrace: Boolean = false,
         val extensionNoIncognito: Boolean = false,
         val extensionLatest: String?,
         val blockedApps: List<String>,
@@ -618,6 +666,9 @@ class LocalServer(
             lastContactWall = shared.lastContactWall,
             phoneSeenWall = shared.phoneSeenWall,
             extensionVersion = foreground.extensionVersion,
+            extensionPaired = gate.paired,
+            extensionRefused = gate.refusedLately(),
+            pairingGrace = gate.graceOpen,
             extensionNoIncognito = foreground.incognitoAllowed == false,
             extensionLatest = BUILT_WITH_EXTENSION?.takeIf { latest -> foreground.extensionVersion?.let { ExtensionApi.isOlder(it, latest) } == true },
             blockedApps = world.appliedShield.blockedPackages.filter { it in appIds },
@@ -748,7 +799,7 @@ class LocalServer(
 
     private fun static(ex: HttpExchange, path: String) {
         val name = when (path) {
-            "/", "/block" -> "index.html"
+            "/", "/block", "/pair" -> "index.html"
             else -> path.removePrefix("/")
         }
         if (name.contains("..") || name.contains('/')) return send(ex, 404, "not found")
@@ -840,6 +891,9 @@ class LocalServer(
 
     companion object {
         const val GUARD_MS = 60_000L
+
+        /** A call to the extension's door that isn't the extension's (I56). */
+        private const val NOT_PAIRED = """{"error":"not paired"}"""
 
         /** How long after its wait a loosening can still be confirmed. */
         private const val CONFIRM_MS = 5 * 60_000L

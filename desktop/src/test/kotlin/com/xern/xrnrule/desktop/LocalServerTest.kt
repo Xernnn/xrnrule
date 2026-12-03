@@ -10,6 +10,7 @@ import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.EnforcementTier
+import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Habit
 import com.xern.xrnrule.domain.PersistPort
 import com.xern.xrnrule.domain.SiteIcons
@@ -48,9 +49,10 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class LocalServerTest {
 
-    private class TestClock(var mono: Long = 1_000_000) : Clock {
+    /** [base]: the wall clock at mono 0, after the pairing grace's end (I56) unless a test says. */
+    private class TestClock(var mono: Long = 1_000_000, val base: Long = 1_800_000_000_000) : Clock {
         override fun nowMonotonicMs() = mono
-        override fun nowWallMs() = 1_800_000_000_000 + mono
+        override fun nowWallMs() = base + mono
         override fun zone(): ZoneId = ZoneId.of("UTC")
     }
 
@@ -63,7 +65,8 @@ class LocalServerTest {
 
     /**
      * A daemon holding [blocks], with [known] the browsers that have had the extension (I49), and
-     * [fetcher] what fetches site icons (nothing, by default).
+     * [fetcher] what fetches site icons (nothing, by default). [paired]: the extension paired with
+     * it (I56), and the calls to its door signed, unless a call says otherwise; [wallBase] its clock.
      */
     private inner class Daemon(
         blocks: List<Block> = emptyList(),
@@ -73,8 +76,10 @@ class LocalServerTest {
         fetcher: (String, Int) -> SiteIcons.Fetched? = { _, _ -> null },
         laptopIcons: LaptopAppIcons = LaptopAppIcons({ null }, emptyList(), rsvg = null, homeIcons = null),
         serverIcons: ServerIcons? = null,
+        paired: Boolean = true,
+        wallBase: Long = 1_800_000_000_000,
     ) {
-        val clock = TestClock()
+        val clock = TestClock(base = wallBase)
         val port = ServerSocket(0).use { it.localPort }
         private val config = Config(server = "", user = "", password = "", port = port, dataDir = dir)
         private val scope = CoroutineScope(Dispatchers.Unconfined)
@@ -90,6 +95,15 @@ class LocalServerTest {
         ).also { runBlocking { it.dispatchAndGet(BlockEvent.BootOrColdStart) } }
         val foreground = Foreground(store, File(dir, "browsers.txt").apply { known?.let(::writeText) })
         val icons = File(dir, "site-icons")
+        val gate = ExtensionGate(File(dir, ExtensionGate.FILE), clock)
+
+        /** What the daemon opened in the browser. */
+        val opened = mutableListOf<String>()
+
+        /** The extension's key: handed out, and its first call made. */
+        val key: ExtensionPairing.Key? = if (!paired) null else gate.issue().also {
+            gate.check(ExtensionPairing.sign(it, System.currentTimeMillis(), "GET", "/ext/pair", ""), "GET", "/ext/pair", "")
+        }
 
         init {
             val telemetry = FileTelemetry(File(dir, "telemetry.log"))
@@ -101,7 +115,7 @@ class LocalServerTest {
             val shared = SharedSyncClient(config, store, telemetry, scope)
             LocalServer(
                 config, store, foreground, enforcer, shared, HabitClient(config, store, scope), SiteIconCache(icons, scope, fetcher), telemetry,
-                laptopIcons = laptopIcons, serverIcons = serverIcons,
+                laptopIcons = laptopIcons, serverIcons = serverIcons, gate = gate, opener = { opened += it },
             ).start()
         }
 
@@ -114,17 +128,27 @@ class LocalServerTest {
             return Triple(code, body, headers)
         }
 
-        /** The answer's status code. [xrnrule]: with the header that only our pages and the extension can send. */
-        fun get(path: String, xrnrule: Boolean = true): Int = request("GET", path, null, xrnrule)
+        /**
+         * The answer's status code. [xrnrule]: with the header that only our pages and the extension
+         * can send; [signWith]: a call to the extension's door signed with that key (I56), the
+         * extension's own by default.
+         */
+        fun get(path: String, xrnrule: Boolean = true, signWith: ExtensionPairing.Key? = key): Int = request("GET", path, null, xrnrule, signWith)
 
         /** What a GET answers, as JSON. */
-        fun getJson(path: String): JsonObject {
+        fun getJson(path: String, signWith: ExtensionPairing.Key? = key): JsonObject {
             var answer = ""
-            request("GET", path, null, xrnrule = true) { answer = it }
+            request("GET", path, null, xrnrule = true, signWith = signWith) { answer = it }
             return Json.parseToJsonElement(answer).jsonObject
         }
 
-        fun post(path: String, body: String): Int = request("POST", path, body, xrnrule = true)
+        /** What a GET answers: its status and text. */
+        fun getText(path: String, signWith: ExtensionPairing.Key? = key): Pair<Int, String> {
+            var answer = ""
+            return request("GET", path, null, xrnrule = true, signWith = signWith) { answer = it } to answer
+        }
+
+        fun post(path: String, body: String, signWith: ExtensionPairing.Key? = key): Int = request("POST", path, body, xrnrule = true, signWith = signWith)
 
         /** What a POST answers, as JSON. */
         fun postJson(path: String, body: String): JsonObject {
@@ -133,10 +157,13 @@ class LocalServerTest {
             return Json.parseToJsonElement(answer).jsonObject
         }
 
-        private fun request(method: String, path: String, body: String?, xrnrule: Boolean, read: (String) -> Unit = {}): Int {
+        private fun request(method: String, path: String, body: String?, xrnrule: Boolean, signWith: ExtensionPairing.Key? = key, read: (String) -> Unit = {}): Int {
             val conn = URI("http://127.0.0.1:$port$path").toURL().openConnection() as HttpURLConnection
             conn.requestMethod = method
             if (xrnrule) conn.setRequestProperty("X-Xrnrule", "1")
+            if (xrnrule && signWith != null && path.startsWith("/ext/")) {
+                conn.setRequestProperty(ExtensionPairing.HEADER, ExtensionPairing.sign(signWith, System.currentTimeMillis(), method, path, body.orEmpty()))
+            }
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
@@ -452,5 +479,77 @@ class LocalServerTest {
         val answer = d.postJson("/api/item", """{"blockId":"mine","op":"remove","itemId":"t1"}""")
         assertTrue(answer.toString(), answer.error().orEmpty().contains("Locked"))
         assertEquals(2, d.store.world.value.items("mine").size)
+    }
+
+    // ---- I56: only the extension speaks for the extension ---------------------------------
+
+    @Test
+    fun i56_aCallWithoutTheKeyIsNotTheExtensionAndGetsNoAnswer() {
+        // With the extension turned off, any program here could send X-Xrnrule: asking for the
+        // rule list every minute kept the browser counted as having it (I49), and a heartbeat
+        // naming another site kept a limited one's minutes from counting.
+        val d = Daemon(listOf(habitOn("mine", "youtube.com")), known = "zen\n")
+        d.foreground.active = AppWindow("zen", "zen", 10)
+        val madeUp = ExtensionPairing.Key(d.key!!.id, "f".repeat(64), 0)
+        var waited = 0L
+        while (waited <= BrowserWatch.SILENT_GRACE_MS) {
+            d.clock.mono += 10_000
+            waited += 10_000
+            for (forged in listOf(null, madeUp)) {
+                val (code, text) = d.getText("/ext/rules?focused=1", signWith = forged)
+                assertEquals(401, code)
+                assertFalse("no rule list for it: $text", "youtube.com" in text)
+                assertEquals(401, d.post("/ext/heartbeat", """{"host":"example.org","focused":true}""", signWith = forged))
+                assertEquals(401, d.getText("/ext/check?host=youtube.com", signWith = forged).first)
+            }
+        }
+        assertNotEquals("no site in front from it", "example.org", d.foreground.sent?.second)
+        assertTrue(d.foreground.extensionMissing())
+        assertEquals("closed as a browser without the extension", "zen", d.foreground.browsers.toClose(d.clock.mono))
+        assertTrue(d.getJson("/api/state")["extensionRefused"]!!.jsonPrimitive.content.toBoolean())
+        // The extension itself, signing its calls: heard, and the browser stays.
+        assertEquals(200, d.get("/ext/rules?focused=1"))
+        assertEquals(200, d.post("/ext/heartbeat", """{"host":"example.org","focused":true}"""))
+        assertEquals("example.org", d.foreground.sent?.second)
+        assertNull(d.foreground.browsers.toClose(d.clock.mono))
+    }
+
+    @Test
+    fun i56_pairingHandsTheKeyToTheBrowserAlone() {
+        val d = Daemon(paired = false)
+        assertEquals(0, d.getJson("/api/state")["extensionPaired"]!!.jsonPrimitive.int)
+        // Any program here can press Pair: the answer has no key in it, only the browser gets one.
+        val answer = d.postJson("/api/pair", "{}")
+        assertEquals(JsonObject(emptyMap()), answer)
+        val opened = d.opened.single()
+        assertTrue(opened, opened.startsWith("http://127.0.0.1:${d.port}/pair#"))
+        val handed = opened.substringAfter('#').split('.').let { (id, secret) -> ExtensionPairing.Key(id, secret, 0) }
+        assertEquals(200, d.get("/pair", xrnrule = false))
+        // The extension tries the key it found in that tab: taken, and it's paired.
+        val tried = d.getJson("/ext/pair", signWith = handed)
+        assertEquals("true", tried["paired"]!!.jsonPrimitive.content)
+        assertEquals("/", tried["next"]!!.jsonPrimitive.content)
+        assertEquals(1, d.getJson("/api/state")["extensionPaired"]!!.jsonPrimitive.int)
+        // A key it didn't hand out, or none, isn't.
+        assertEquals(401, d.get("/ext/pair", signWith = ExtensionPairing.Key(handed.id, "0".repeat(64), 0)))
+        assertEquals(401, d.get("/ext/pair", signWith = null))
+        // Unpaired, every browser pairs again.
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/pair/forget", "{}"))
+        assertEquals(401, d.get("/ext/rules?focused=1", signWith = handed))
+    }
+
+    @Test
+    fun i56_untilTheGracesEndADaemonNeverPairedTakesTheExtensionAsBefore() {
+        // Daemon, phone, then extension: an extension that can't sign yet (2.3.15) keeps working meanwhile.
+        val d = Daemon(paired = false, wallBase = ExtensionPairing.GRACE_END_WALL - 86_400_000L)
+        assertEquals(200, d.get("/ext/rules?focused=1", signWith = null))
+        assertEquals(200, d.post("/ext/heartbeat", """{"host":"example.org","focused":true}""", signWith = null))
+        // Still not a page's: X-Xrnrule is needed on every call to the door.
+        assertEquals(403, d.get("/ext/check?host=example.org", xrnrule = false))
+        // Once a browser has paired, never again.
+        d.postJson("/api/pair", "{}")
+        val handed = d.opened.single().substringAfter('#').split('.').let { (id, secret) -> ExtensionPairing.Key(id, secret, 0) }
+        assertEquals(200, d.get("/ext/pair", signWith = handed))
+        assertEquals(401, d.get("/ext/rules?focused=1", signWith = null))
     }
 }

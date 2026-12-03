@@ -48,6 +48,8 @@ fun main() = runBlocking {
     // Screen time (docs/laptop-screen-time.md): statistics only, never read by the engine.
     val usage = UsageLog(File(config.dataDir, "usage.json"), clock)
     val foreground = Foreground(store, File(config.dataDir, "browsers.txt"), usage)
+    // Who speaks for the extension (I56).
+    val gate = ExtensionGate(File(config.dataDir, ExtensionGate.FILE), clock)
     enforcer.foreground = foreground
     val windows = WindowSystem.detect()
     enforcer.windowSystem = windows
@@ -65,7 +67,10 @@ fun main() = runBlocking {
 
     store.coldStart(locks = { shared.holdLocks(persist.lostWorld) }) {
         windows.start(enforcer, enforcer::reported) // lists the open windows (again), then follows them
-        LocalServer(config, store, foreground, enforcer, shared, habits, siteIcons, telemetry, laptopIcons = laptopIcons, serverIcons = serverIcons, usage = usage).start()
+        LocalServer(
+            config, store, foreground, enforcer, shared, habits, siteIcons, telemetry,
+            laptopIcons = laptopIcons, serverIcons = serverIcons, usage = usage, gate = gate, opener = notifier::openInBrowser,
+        ).start()
     }
     shared.start()
     habits.start()
@@ -142,7 +147,11 @@ fun main() = runBlocking {
             withContext(Dispatchers.IO) { clock.check() }
             val missing = foreground.extensionMissing() && world.blocks.any { it.targetSites.isNotEmpty() }
             if (missing && !extensionAlerted) {
-                notifier.notify("Website blocking is off", "The xrnrule extension isn't answering for this window. Turn it on in the extensions page, allow it in private windows, or use a profile that has it.", urgent = true)
+                if (gate.refusedLately()) {
+                    notifier.notify("Website blocking is off", "The xrnrule extension in this browser isn't paired with the laptop. Pair it in Settings on xrnrule's page.", urgent = true)
+                } else {
+                    notifier.notify("Website blocking is off", "The xrnrule extension isn't answering for this window. Turn it on in the extensions page, allow it in private windows, or use a profile that has it.", urgent = true)
+                }
             }
             extensionAlerted = missing
 
