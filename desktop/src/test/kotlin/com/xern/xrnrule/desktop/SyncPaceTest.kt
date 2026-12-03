@@ -99,4 +99,36 @@ class SyncPaceTest {
         assertFalse(pace.refused)
         assertEquals("a refusal after a good login starts at a minute again", 60_000L, pace.refusedMs())
     }
+
+    private fun waitFor(what: String, ok: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (!ok()) {
+            check(System.currentTimeMillis() < until) { "timed out waiting for: $what" }
+            Thread.sleep(20)
+        }
+    }
+
+    @Test
+    fun aClockSetAheadByHandIsNoQuietPhone() {
+        // The laptop's clock set a day ahead by hand; ClockGuard takes the day back out (I54), but
+        // the phone check went by the raw clock: "The phone has gone quiet" for a phone that wasn't.
+        val guarded = object : Clock {
+            override fun nowMonotonicMs() = System.nanoTime() / 1_000_000
+            override fun nowWallMs() = System.currentTimeMillis() - 24 * 3_600_000L // the raw clock, less the day ClockGuard took out
+            override fun zone(): ZoneId = ZoneId.of("UTC")
+        }
+        server.createContext("/xrnrule/") { ex ->
+            when {
+                ex.requestURI.path.endsWith("/devices") -> ex.answer(200, """{"phone": ${guarded.nowWallMs() - 60_000}}""")
+                else -> ex.answer(503)
+            }
+        }
+        server.start()
+        val config = Config("http://127.0.0.1:${server.address.port}", "alex", "secret", 0, dir)
+        val store = Store(BlockEngine(), FilePersist(File(dir, "world.json"), guarded), guarded, scope)
+        val shared = SharedSyncClient(config, store, FileTelemetry(File(dir, "telemetry.log")), scope)
+        shared.start()
+        waitFor("the phone's check-in") { shared.phoneSeenWall != null }
+        assertEquals(null, shared.phoneQuietMs())
+    }
 }

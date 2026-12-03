@@ -158,7 +158,7 @@ fun main() = runBlocking {
             syncAlerted = stuck
 
             // The phone can't report that it has stopped, but the laptop can see it go quiet.
-            val quiet = shared.phoneQuietMs(wall)
+            val quiet = shared.phoneQuietMs()
             if (quiet != null && !phoneAlerted) notifier.notify("The phone has gone quiet", PhoneWatch.text(quiet))
             phoneAlerted = quiet != null
         }
