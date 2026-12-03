@@ -166,7 +166,7 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         if (beat.fromBlockPage && beat.app != null && beat.app !in store.world.value.appliedShield.blockedPackages) return
         if (!beat.fromBlockPage && beat.focused && browsers.spoke(now)) {
             val known = browsers.known
-            runCatching { browsersFile?.writeText(known.joinToString("\n")) }
+            runCatching { browsersFile?.let { writeAtomically(it, known.joinToString("\n")) } }
             runBlocking { store.edit { it.copy(extensionBrowsers = it.extensionBrowsers + known) } }
         }
         if (!beat.fromBlockPage && beat.version != null && beat.version.length <= 20) extensionVersion = beat.version

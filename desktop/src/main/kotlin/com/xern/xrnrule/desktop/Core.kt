@@ -267,18 +267,34 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
         pending = null
     }
 
-    private fun writeAtomically(target: File, text: String) {
-        val tmp = File(target.path + ".tmp")
+}
+
+/** A data file that couldn't be written; what was there before is still there. */
+class WriteFailed(val file: File, cause: Throwable) : IOException("can't write ${file.name}: ${cause.message ?: cause}", cause)
+
+/**
+ * Every data file the daemon keeps is replaced this way: written to a copy beside it, synced to
+ * the disk, moved over it in one step, and the folder synced, so a power cut leaves the old file
+ * or the new one, never a torn one. A torn shared-base.json read as no base at all (the next
+ * round merged as a first sync, and the start held no locks); a torn clock.json forgot a clock
+ * set by hand. Throws [WriteFailed] when it can't, and the old file stays.
+ */
+fun writeAtomically(target: File, text: String) {
+    val tmp = File(target.path + ".tmp")
+    try {
+        target.absoluteFile.parentFile?.mkdirs()
         FileChannel.open(tmp.toPath(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE).use { ch ->
-            ch.write(java.nio.ByteBuffer.wrap(text.encodeToByteArray()))
+            val bytes = java.nio.ByteBuffer.wrap(text.encodeToByteArray())
+            while (bytes.hasRemaining()) ch.write(bytes)
             ch.force(true)
         }
-        try {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: IOException) {
-            throw IOException("can't replace $target", e)
-        }
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } catch (e: IOException) {
+        tmp.delete()
+        throw WriteFailed(target, e)
     }
+    // The move is a change to the folder: synced too, or it may not outlast a power cut.
+    runCatching { FileChannel.open(target.absoluteFile.parentFile.toPath(), StandardOpenOption.READ).use { it.force(true) } }
 }
 
 object NoTelemetry : Telemetry {
@@ -398,9 +414,7 @@ class FileTelemetry(private val file: File) : Telemetry {
         val lines = lines()
         val kept = lines.filter { line -> eventTime(line)?.let { it >= cutoff } != false }
         if (kept.size == lines.size) return
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(kept.joinToString("") { it + "\n" })
-        tmp.renameTo(file)
+        runCatching { writeAtomically(file, kept.joinToString("") { it + "\n" }) }
     }
 
     private fun lines(): List<String> = runCatching { file.readLines() }.getOrDefault(emptyList())
