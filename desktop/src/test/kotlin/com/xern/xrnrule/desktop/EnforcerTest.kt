@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -74,9 +75,9 @@ class EnforcerTest {
         }
     }
 
-    private fun enforcer(windows: Windows): Pair<Store, Enforcer> {
+    private fun enforcer(windows: Windows, startOf: ((Long) -> Instant?)? = null): Pair<Store, Enforcer> {
         val store = Store(BlockEngine(), NoPersist, TestClock, CoroutineScope(Dispatchers.Unconfined))
-        val enforcer = Enforcer(store, Quiet(), config, trayGraceMs = 0)
+        val enforcer = if (startOf == null) Enforcer(store, Quiet(), config, trayGraceMs = 0) else Enforcer(store, Quiet(), config, trayGraceMs = 0, startOf = startOf)
         enforcer.foreground = Foreground(store)
         enforcer.windowSystem = windows
         store.shield = enforcer
@@ -104,6 +105,24 @@ class EnforcerTest {
             Thread.sleep(200)
             assertTrue("the browser has windows that aren't blocked (web app last: $webAppLast)", browser.isAlive)
         }
+    }
+
+    @Test
+    fun aProcessIdThatIsAnotherProcessNowIsNotStopped() {
+        // Steam's windows closed while Hyprland's connection was down, so its process id stayed;
+        // by the time a block started, the id was another process's, and that one was stopped.
+        val windows = Windows()
+        val other = process()
+        var start = Instant.parse("2026-01-01T08:00:00Z")
+        val (store, enforcer) = enforcer(windows) { pid -> start.takeIf { pid == other.pid() } }
+        enforcer.Added("steam", "steam", other.pid().toString())
+        start = start.plusSeconds(3_600) // Steam long gone, its id taken by a process started since
+
+        block(store, setOf("steam"))
+
+        waitFor("the close") { windows.closed.isNotEmpty() }
+        Thread.sleep(300)
+        assertTrue("an unrelated process keeps running", other.isAlive)
     }
 
     @Test

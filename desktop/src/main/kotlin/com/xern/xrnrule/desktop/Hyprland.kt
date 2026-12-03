@@ -239,11 +239,15 @@ class HyprlandWindows(
             } catch (e: Exception) {
                 System.err.println("Lost Hyprland's events: $e")
             }
-            // Hyprland went away: nothing is in front until it's back.
+            // Hyprland went away: nothing is in front until it's back. Its windows are forgotten
+            // with their processes (the listing on reconnecting tells them again): one that closes
+            // meanwhile leaves no process id behind, which may be another process's by then.
             dir = null
+            val pids = clients.values.mapTo(mutableSetOf()) { it.pid }
             clients.clear()
             activeAddress = null
             bus.Activated("", "", "0")
+            for (pid in pids) if (pid > 0) bus.Removed(pid.toString())
             Thread.sleep(1_000)
         }
     }
@@ -294,12 +298,15 @@ class HyprlandWindows(
         if (answer == "block") close(c.address)
     }
 
-    /** Re-reads every window. */
+    /** Re-reads every window; a process none of them belongs to any more is gone, as on a close. */
     private fun refresh() {
         val text = request("j/clients") ?: return
         val now = Hyprland.parseClients(text).filter { it.relevant }.associateBy { it.address }
+        val before = clients.values.mapTo(mutableSetOf()) { it.pid }
         clients.keys.retainAll(now.keys)
         clients.putAll(now)
+        val after = clients.values.mapTo(mutableSetOf()) { it.pid }
+        for (pid in before - after) if (pid > 0) bus.Removed(pid.toString())
     }
 
     override fun closeWindowsOf(appIds: Set<String>) {
