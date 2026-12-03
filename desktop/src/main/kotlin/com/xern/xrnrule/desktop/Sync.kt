@@ -167,8 +167,12 @@ class SharedSyncClient(
     @Volatile
     private var phoneSeen: Pair<Long?, Long>? = null
 
-    /** How long the phone has been quiet, or null while it's fine or nobody can tell. */
-    fun phoneQuietMs(nowWall: Long): Long? = phoneSeen?.let { (seen, asked) -> PhoneWatch.quietMs(seen, asked, nowWall) }
+    /**
+     * How long the phone has been quiet, or null while it's fine or nobody can tell. By the
+     * store's clock, which leaves out a time set by hand (ClockGuard, I54): the raw one set a day
+     * ahead had the phone quiet for a day.
+     */
+    fun phoneQuietMs(): Long? = phoneSeen?.let { (seen, asked) -> PhoneWatch.quietMs(seen, asked, store.clock.nowWallMs()) }
 
     /** The phone's last check-in as the server last said (it's asked every [PhoneWatch.CHECK_MS]), or null. */
     val phoneSeenWall: Long? get() = phoneSeen?.first
@@ -182,7 +186,7 @@ class SharedSyncClient(
             while (true) {
                 if (!logins.refused) runCatching {
                     val r = http.send("${config.ruleUrl}/devices")
-                    if (r.statusCode() == 200) phoneSeen = PhoneWatch.seen(r.body()) to System.currentTimeMillis()
+                    if (r.statusCode() == 200) phoneSeen = PhoneWatch.seen(r.body()) to store.clock.nowWallMs()
                 }
                 delay(PhoneWatch.CHECK_MS)
             }
