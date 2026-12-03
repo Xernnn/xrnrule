@@ -103,7 +103,9 @@
       });
       return;
     }
-    fetch("/ext/heartbeat", {
+    // Not as the extension (/ext/heartbeat, which takes only its signed calls, I56): as xrnrule's
+    // own page, standing in for [site] and nothing more.
+    fetch("/block/beat", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Xrnrule": "1" },
       body: JSON.stringify(msg),
