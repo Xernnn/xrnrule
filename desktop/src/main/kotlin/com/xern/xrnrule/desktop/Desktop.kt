@@ -643,6 +643,11 @@ open class Notifier(private val config: Config, private val limit: PopupLimit = 
         }
     }
 
+    /** Opens [url] in the default browser: the pairing page (I56), whose key goes there and nowhere else. */
+    open fun openInBrowser(url: String) {
+        ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+    }
+
     /** A blocked app was closed: the block page says why (at most once a minute per app), else a popup does. */
     open fun blocked(appId: String) {
         val now = System.currentTimeMillis()
