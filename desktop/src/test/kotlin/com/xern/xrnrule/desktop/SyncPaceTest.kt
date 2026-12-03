@@ -131,4 +131,41 @@ class SyncPaceTest {
         waitFor("the phone's check-in") { shared.phoneSeenWall != null }
         assertEquals(null, shared.phoneQuietMs())
     }
+
+    @Test
+    fun wakingUpAsksAtOnceAndListensOnANewConnection() {
+        // A long-poll whose connection died in the sleep waits out its 65 s: a lock set on the
+        // phone meanwhile reached the laptop up to ~75 s after it woke.
+        val rounds = AtomicInteger()
+        val polls = AtomicInteger()
+        val state = json.encodeToString(SharedState.serializer(), SharedState.of(World()))
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.createContext("/xrnrule/") { ex ->
+            val query = ex.requestURI.query.orEmpty()
+            when {
+                ex.requestURI.path.endsWith("/state") && "wait=" in query -> {
+                    // The first one is the connection that died: it never answers.
+                    if (polls.incrementAndGet() == 1) Thread.sleep(30_000)
+                    ex.answer(304)
+                }
+                ex.requestURI.path.endsWith("/state") && ex.requestMethod == "GET" -> {
+                    rounds.incrementAndGet()
+                    ex.answer(200, state, mapOf("ETag" to "\"1\""))
+                }
+                else -> ex.answer(200, "{}")
+            }
+        }
+        server.start()
+        val config = Config("http://127.0.0.1:${server.address.port}", "alex", "secret", 0, dir)
+        val store = Store(BlockEngine(), FilePersist(File(dir, "world.json"), TestClock), TestClock, scope)
+        val shared = SharedSyncClient(config, store, FileTelemetry(File(dir, "telemetry.log")), scope)
+        shared.start()
+        waitFor("the first long-poll") { polls.get() == 1 && rounds.get() >= 1 }
+        val before = rounds.get()
+
+        shared.woke()
+
+        waitFor("a round on waking") { rounds.get() > before }
+        waitFor("a long-poll on a new connection") { polls.get() >= 2 }
+    }
 }

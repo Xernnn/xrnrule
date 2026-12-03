@@ -114,6 +114,9 @@ fun main() = runBlocking {
             withContext(Dispatchers.IO) { clock.check() } // the clock may have been set while it slept
             store.dispatch(BlockEvent.BootOrColdStart)
             foreground.woke(lastMono) // a sleeping laptop isn't a silent extension (I49)
+            // What the phone did meanwhile comes now, not when the dead long-polls time out.
+            shared.woke()
+            habits.woke()
         }
         lastMono = now
         usage.tick() // a sleep isn't screen time either
