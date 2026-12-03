@@ -83,6 +83,12 @@
 
   function handle(v) {
     if (!v || stopped) return;
+    if (v.engine) {
+      // One of xrnrule's own pages (its page, the block page it serves): nothing to say or draw.
+      stopped = true;
+      teardown();
+      return;
+    }
     if (v.blocked) {
       // Not stopped here: a page can refuse to go (beforeunload, "Stay on page"), and then this
       // copy must beat on and send it off again, or it would never be counted or blocked again.
@@ -137,11 +143,30 @@
   let host = null;
   let shadow = null;
 
+  /**
+   * MiSans, as on every xrnrule page, from the extension under a name of its own: a page's own
+   * "MiSans" is never replaced, and a page whose policy refuses the file gets the system's MiSans
+   * (the phone's own font; the laptop has it installed) or system-ui. Added to the page once, when
+   * the clock or a toast is first drawn: a font in a shadow root's style isn't loaded.
+   */
+  const FONT = "xrnrule MiSans";
+  let fontAdded = false;
+  function addFont() {
+    if (fontAdded) return;
+    fontAdded = true;
+    try {
+      const face = new FontFace(FONT, `url("${chrome.runtime.getURL("fonts/MiSansLatinVF.woff2")}") format("woff2")`, { weight: "150 700" });
+      document.fonts.add(face);
+      face.load().catch(() => {});
+    } catch {} // no FontFace, or orphaned: the fallbacks draw it
+  }
+
   const CSS = `
     :host { all: initial; }
     .toast, .clock {
       position: fixed; z-index: 2147483647;
-      font: 500 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font: 500 13px/1.4 "${FONT}", "MiSans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-synthesis: none;
       color: #fff; background: #1d2433; border: 1px solid #38415a;
       border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.4);
     }
@@ -161,7 +186,7 @@
       user-select: none;
     }
     .clock:hover, .clock.strong { opacity: 1; }
-    .strong .t { font-weight: 800; }
+    .strong .t { font-weight: 700; }
     .clock.on { display: inline-flex; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: #6f9bf0; flex: none; }
     .warn .dot { background: #e0a44a; }
@@ -175,6 +200,7 @@
     if (host?.isConnected) return shadow;
     const root = document.documentElement || document.body;
     if (!root) return null;
+    addFont();
     host = document.createElement("div");
     host.id = "xrnrule-host";
     shadow = host.attachShadow({ mode: "closed" });

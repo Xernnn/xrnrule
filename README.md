@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.9.3 (build 31), browser extension 2.3.14.
+Phone app 0.9.3 (build 31), browser extension 2.3.15.
 
 ## Screenshots
 
@@ -236,9 +236,11 @@ Logins come from an htpasswd file of bcrypt hashes; the same file and session ke
 xrnloop-sync, so one sign-in covers both web pages. A device can sign in with a device token
 of its own instead (`Authorization: Bearer xrndev_…`): one login per device, for the services it
 uses, kept as a SHA-256 in `device-tokens.json` beside the users file and revoked on its own,
-without a restart. A token can't be traded for the pages' cookie. `server/deploy.sh [ssh host]` tests the server,
-copies the program and its `web/` folder to a Termux + runit host together, restarts the
-service and waits for `/health`. The full list of endpoints is at the top of
+without a restart. A token can't be traded for the pages' cookie, and speaks only for the device
+it was made for (`laptop-xrnrule` is the laptop): an `X-Device` naming another is refused.
+`server/deploy.sh [--force] [ssh host]` goes only from `main` with `server/` committed (`--force`:
+this tree as it is), tests the server, copies the program and its `web/` folder to a Termux + runit
+host together, restarts the service and waits for `/health`. The full list of endpoints is at the top of
 `xrnrule-sync.py`.
 
 ## The browser extension
@@ -259,7 +261,9 @@ embed turns into the block page. **Block other browsers** (on by default) keeps 
 the extension closed while a block has websites. On the laptop a browser is known by its name
 (Zen, Firefox, Chromium, Brave and the like) or by its desktop entry's WebBrowser category, so
 Epiphany, Falkon or Tor Browser count too. Turning that off takes the usual wait, and doesn't
-reach a locked block's sites. A site can be a local one too: `localhost` or `127.0.0.1`, any port.
+reach a locked block's sites. A page served on this computer (a game on `127.0.0.1:8096`) is a
+site like any other, and `localhost` or `127.0.0.1` works as a target, any port; only xrnrule's
+own address is left alone.
 
 On the phone, a blocked tab turns into a small page the app serves itself, and the app's block
 screen covers the browser only while that tab is the one in front. **Leave this site** (or
@@ -394,7 +398,7 @@ node --test server/*.test.mjs          # the status page's reading of the shared
 node --test desktop/src/test/js/*.test.mjs   # the laptop page
 scripts/smoke.sh                       # the block screen on an emulator of its own, end to end
 desktop/install.sh                     # build and (re)start the laptop daemon
-server/deploy.sh                       # test and deploy the sync server and its page
+server/deploy.sh                       # test and deploy the sync server and its page, from main
 node scripts/release.mjs               # publish the extension and the app; see Updates
 scripts/pack-extension.sh              # the extension as a .zip, loaded by hand (never updates)
 scripts/extension-icons.sh             # the extension's PNG icons, every size, from its tile SVG (rsvg-convert)

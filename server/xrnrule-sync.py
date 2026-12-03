@@ -51,17 +51,19 @@ password signs in to each of them).
     HEAD                      any GET above, answered without its body
 
 The devices send Basic auth with every request, or a device token, `Authorization: Bearer
-xrndev_...`: a login of its own for one device and the services it names, which the server's
-owner makes and revokes in device-tokens.json beside the users file (see DeviceTokens). A token
-for other services only is answered 403. The web pages (this status page, the xrnloop
-web app on the same host) sign in once and then carry an HttpOnly cookie, `xrn_session`, so the
-password never sits where a page's script could read it: the host is shared with other apps,
-and a script bug in any of them could read the pages' storage. The cookie counts only with an
-`X-Xrn-Client` header, which another site's page can't send. It's signed with `session.key`,
-made next to the users file on first start, which xrnloop-sync shares, so either sign-in works
-for both. A new password ends every session; so does deleting session.key. Signing out ends that
-one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would have run out,
-a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write to and refuse.
+xrndev_...`: a login of its own for one device and the services it names, which the server's owner
+makes and revokes in device-tokens.json beside the users file (see DeviceTokens). A token for other
+services only is answered 403, and so is one sent with an X-Device other than the device it was
+made for (speaks_for); without X-Device, a token's request is from that device. The web pages (this
+status page, the xrnloop web app on the same host) sign in once and then carry an HttpOnly cookie,
+`xrn_session`, so the password never sits where a page's script could read it: the host is shared
+with other apps, and a script bug in any of them could read the pages' storage. The cookie counts
+only with an `X-Xrn-Client` header, which another site's page can't send. It's signed with
+`session.key`, made next to the users file on first start, which xrnloop-sync shares, so either
+sign-in works for both. A new password ends every session; so does deleting session.key. Signing
+out ends that one cookie: its SHA-256 goes on `signed-out.json` beside session.key until it would
+have run out, a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write
+to and refuse.
 
     python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/xrn-sync/users \
         --web ~/xrnrule-sync/web
@@ -502,8 +504,10 @@ class DeviceTokens:
                     if (isinstance(token_id, str) and isinstance(digest, str) and DEVICE_HASH.fullmatch(digest)
                             and isinstance(user, str) and DEVICE_USER.fullmatch(user) and user in users
                             and isinstance(services, list)):
+                        device = t.get("device")
                         tokens[token_id] = {"user": user, "sha256": digest,
-                                            "services": {s for s in services if isinstance(s, str)}}
+                                            "services": {s for s in services if isinstance(s, str)},
+                                            "device": device if isinstance(device, str) else ""}
             except (OSError, ValueError, RecursionError) as e:  # ValueError: also bad UTF-8
                 sys.stderr.write(f"{self.path} can't be read, so no device token signs in: {e}\n")
                 tokens = {}
@@ -512,24 +516,24 @@ class DeviceTokens:
         return tokens
 
     def check(self, header):
-        """(user, False) for a device token that signs in here; (None, True) for a right one that
-        is for other services only; (None, False) for anything else: no device token, or a wrong
-        or revoked one."""
+        """(user, False, device) for a device token that signs in here, [device] the name it was
+        made for ("" for none); (None, True, None) for a right one that is for other services only;
+        (None, False, None) for anything else: no device token, or a wrong or revoked one."""
         if not header or not header.startswith("Bearer "):
-            return None, False
+            return None, False, None
         m = DEVICE_TOKEN.fullmatch(header[7:].strip())
         if not m:
-            return None, False
+            return None, False, None
         token_id, secret = m.groups()
         entry = self.current().get(token_id)
         right = hmac.compare_digest(hashlib.sha256(secret.encode()).hexdigest(),
                                     entry["sha256"] if entry else DEVICE_SPARE)
         if not (entry and right):
-            return None, False
+            return None, False, None
         if self.service not in entry["services"]:
-            return None, True
+            return None, True, None
         self.note(token_id)
-        return entry["user"], False
+        return entry["user"], False, entry["device"]
 
     def note(self, token_id):
         """Writes down that [token_id] was here now, if it last was DEVICE_SEEN_S ago or more."""
@@ -680,12 +684,22 @@ def device_name(header):
     return header if header is not None and DEVICE_NAME.fullmatch(header) else None
 
 
+def speaks_for(made_for, sent):
+    """Whether a device token made for the device [made_for] may send X-Device: [sent]. xrn-device
+    names a token after its device and app ("laptop-xrnrule"), so that name or its start up to a
+    dash ("laptop"): a laptop's token never writes as the phone."""
+    return made_for == sent or made_for.startswith(sent + "-")
+
+
 def devices_path(user):
     return os.path.join(args.data, "users", user, "devices.json")
 
 
 def note_device(user, device):
-    """Remember when [device] (the phone, the laptop) last checked in."""
+    """Remember when [device] (the phone, the laptop) last checked in. devices.json is written as
+    state.json is (a new file, synced to disk, then moved over the old one), at most every
+    SEEN_WRITE_S, and counts as written only once that worked: a failed write is tried again with
+    the next check-in."""
     device = (device or "")[:64]
     if not device:
         return
@@ -705,6 +719,8 @@ def note_device(user, device):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path + ".tmp", "w", encoding="utf-8") as f:
                     json.dump(devices, f)
+                    f.flush()
+                    os.fsync(f.fileno())
                 os.replace(path + ".tmp", path)
             except OSError as e:  # a check-in kept in memory isn't worth failing the request it came with
                 print(f"devices of {user} not written ({e})", file=sys.stderr, flush=True)
@@ -1258,6 +1274,30 @@ def nested_within(value, limit):
     return True
 
 
+# Half of a UTF-16 pair: JSON can carry one as an escape ("\ud83d", an emoji cut in two), and
+# json.loads takes it, but no UTF-8 file or answer can hold it.
+HALF_PAIR = re.compile("[\ud800-\udfff]")
+
+
+def whole_text(value):
+    """Whether every string in [value], a parsed body, keys too, is text UTF-8 can write. Half a
+    pair, taken in, made every later write of the file it went to fail (usage.json: screen time
+    held in memory until a restart lost it) and every answer that held it go unanswered. Walked
+    with a list of its own, as nested_within does."""
+    todo = [value]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, str):
+            if HALF_PAIR.search(v):
+                return False
+        elif isinstance(v, dict):
+            todo.extend(v.keys())
+            todo.extend(v.values())
+        elif isinstance(v, list):
+            todo.extend(v)
+    return True
+
+
 def write_state(user, doc):
     path = state_path(user)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1278,6 +1318,9 @@ def etag_version(header):
 # control character in them could rewrite the terminal the log is read in, or (a \r) start a line
 # of its own for xrnhub's log reader. Escaped as http.server's own log_message, replaced here, does.
 LOG_ESCAPES = str.maketrans({**{c: f"\\x{c:02x}" for c in (*range(0x20), *range(0x7F, 0xA0))}, "\\": "\\\\"})
+
+
+NOT_TEXT = "body must be text: half of a UTF-16 pair (a lone \\ud800-\\udfff) can't be kept"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1409,6 +1452,8 @@ class Handler(BaseHTTPRequestHandler):
         answer same-origin only (ICON_HEADERS)."""
         # A web page: its login cookie, with the header another site's page couldn't add.
         cookie_alone = image and session_token(self.headers.get("Cookie"))
+        sent = self.headers.get("X-Device")
+        self.device = device_name(sent)  # the device the request is from, for those that keep one
         if not self.headers.get("Authorization") and (self.headers.get("X-Xrn-Client") or cookie_alone):
             user = check_session(self.headers.get("Cookie"))
             if not user:
@@ -1421,7 +1466,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(FAIL_DELAY_S)
             self.send(429, "too many wrong passwords; try again later", headers={"Retry-After": str(FAIL_WINDOW_S)})
             return None
-        right, elsewhere = None, False
+        right, elsewhere, made_for = None, False, None
         try:
             # A password already found right is a session, not a login, and settles nothing: a
             # device sending it with every sync cleared the count for its whole address, so a
@@ -1432,7 +1477,7 @@ class Handler(BaseHTTPRequestHandler):
                 user = check_login(password)
                 right = user is not None
             if not user:
-                user, elsewhere = device_tokens().check(password)
+                user, elsewhere, made_for = device_tokens().check(password)
                 right = None if user or elsewhere else False
         finally:
             if password:
@@ -1450,7 +1495,16 @@ class Handler(BaseHTTPRequestHandler):
             challenge = {} if quiet else {"WWW-Authenticate": 'Basic realm="xrnrule"'}
             self.send(401, "login required", headers={**challenge, **(ICON_HEADERS if image else {})})
             return None
-        note_device(user, device_name(self.headers.get("X-Device")))
+        if made_for is not None:
+            # A device token is one device's login: the request is from that device, whatever
+            # X-Device says, and one naming another is refused before anything is kept.
+            if sent is not None and not speaks_for(made_for, sent):
+                self.send(403, "X-Device names another device than the one this login was made for",
+                          headers=ICON_HEADERS if image else None)
+                return None
+            if sent is None:
+                self.device = device_name(made_for.split("-", 1)[0])
+        note_device(user, self.device)
         return user
 
     def do_GET(self):
@@ -1572,22 +1626,28 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, KeyError, TypeError, RecursionError):  # RecursionError: nested too deep
             return self.send(400, 'body must be {"events": [...]}')
-        device = device_name(self.headers.get("X-Device"))
-        if not device:
+        if not whole_text(raw):
+            return self.send(400, NOT_TEXT)
+        if not self.device:
             return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
-        added = add_events(user, device, raw)
+        added = add_events(user, self.device, raw)
         self.send(200, json.dumps({"ok": True, "added": added}), "application/json")
 
     def post_usage(self, user):
         raw = self.body()
         if raw is None:
             return
-        device = device_name(self.headers.get("X-Device"))
-        if not device:
+        if not self.device:
             return self.send(400, "X-Device required: letters, digits, '.', '-' and '_', at most 64")
         try:
-            grew = add_usage(user, device, json.loads(raw))
-        except (ValueError, TypeError, RecursionError):  # RecursionError: nested too deep
+            body = json.loads(raw)
+        except (ValueError, RecursionError):  # RecursionError: nested too deep
+            return self.send(400, 'body must be {"days": {...}}')
+        if not whole_text(body):
+            return self.send(400, NOT_TEXT)
+        try:
+            grew = add_usage(user, self.device, body)
+        except (ValueError, TypeError):
             return self.send(400, 'body must be {"days": {...}}')
         self.send(200, json.dumps({"ok": True, "grew": grew}), "application/json")
 
@@ -1621,11 +1681,12 @@ class Handler(BaseHTTPRequestHandler):
             # Parsed, but past what json.dump can write back: it raised RecursionError after the
             # day's copy was kept, and the device got no answer. Refused before anything is written.
             return self.send(400, f"body nested deeper than {MAX_DEPTH} levels")
+        if not whole_text(data):
+            return self.send(400, NOT_TEXT)
         want = (self.headers.get("If-Match") or "").strip()
         if not want:
             return self.send(428, "If-Match required")
-        by = self.headers.get("X-Device")
-        if by is not None and not device_name(by):
+        if self.headers.get("X-Device") is not None and not self.device:
             return self.send(400, "X-Device: letters, digits, '.', '-' and '_', at most 64")
         with lock:
             try:
@@ -1636,7 +1697,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(412, "changed since you read it", headers={"ETag": f'"{cur["version"]}"'})
             version = cur["version"] + 1
             write_state(user, {"version": version, "updated": datetime.now(timezone.utc).isoformat(),
-                               "by": by or "", "data": data})
+                               "by": self.device or "", "data": data})
             changed.notify_all()
         try:
             note_limits(user, data)
