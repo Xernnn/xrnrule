@@ -13,6 +13,9 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.annotation.RequiresApi
 import android.widget.FrameLayout
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
@@ -266,6 +269,11 @@ class OverlayShieldPort(
      * so the browser isn't stuck behind this screen. Going home instead would leave the blocked
      * tab in front, and this screen would be back the moment the browser was.
      */
+    /** Back on the block screen: a site's leaves the site ([leave]); an app's stays up. */
+    private fun back() {
+        if (uiState.value?.isSite == true) leave()
+    }
+
     private fun leave() {
         val ui = uiState.value
         if (ui?.isSite == true) {
@@ -331,11 +339,12 @@ class OverlayShieldPort(
                 )
             }
         }
-        // BACK can't dismiss an app's block screen; on a site's, it leaves the site.
+        // BACK can't dismiss an app's block screen; on a site's, it leaves the site. As a key up to
+        // Android 15; from 16 an app targeting it gets Back as a callback instead (BackCallback).
         val host = object : FrameLayout(context) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-                if (event.action == KeyEvent.ACTION_UP && uiState.value?.isSite == true) leave()
+                if (event.action == KeyEvent.ACTION_UP) back()
                 return true
             }
         }
@@ -374,7 +383,10 @@ class OverlayShieldPort(
         host.visibility = View.GONE // shown by ShieldWindow's reveal
         val screen = Screen(host, params, owner)
         host.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewAttachedToWindow(v: View) {
+                // Taken off with the window: a window made again registers again.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) BackCallback.register(v, ::back)
+            }
             override fun onViewDetachedFromWindow(v: View) {
                 screen.detached = true // some OEM task killers drop it: the next showing makes another
             }
@@ -501,5 +513,21 @@ internal class OverlayWindowOwner : LifecycleOwner, ViewModelStoreOwner, SavedSt
     fun onDestroy() {
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         viewModelStore.clear()
+    }
+}
+
+/**
+ * Back on an overlay window, as Android 13 on hands it out: a callback on the window. For an app
+ * that targets Android 16, on Android 16 and later, it's the only way: Back no longer comes to
+ * the window as KEYCODE_BACK. Below 16, or targeting less, Android ignores the registration (it
+ * logs that callbacks aren't on for the app) and Back stays a key.
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object BackCallback {
+    fun register(view: View, onBack: () -> Unit) {
+        view.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            OnBackInvokedCallback { onBack() },
+        )
     }
 }
