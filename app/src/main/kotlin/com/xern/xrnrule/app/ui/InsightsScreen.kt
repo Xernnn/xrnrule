@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -626,11 +627,12 @@ private fun Heatmap(s: InsightsSummary) {
     val empty = MaterialTheme.colorScheme.surfaceVariant
     val max = s.heat.maxOf { row -> row.maxOrNull() ?: 0 }
     val peak = if (max == 0) null else s.heat.withIndex().firstNotNullOf { (d, row) -> row.indexOfFirst { it == max }.takeIf { it >= 0 }?.let { d to it } }
+    val locale = LocalLocale.current.platformLocale
     Panel {
         PanelTitle("When") {
             if (peak != null) {
                 Muted(
-                    DayOfWeek.of(peak.first + 1).getDisplayName(NameStyle.SHORT, Locale.getDefault()) + " %02d:00 · %d".format(peak.second, max),
+                    DayOfWeek.of(peak.first + 1).getDisplayName(NameStyle.SHORT, locale) + " %02d:00 · %d".format(peak.second, max),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -645,7 +647,7 @@ private fun Heatmap(s: InsightsSummary) {
                 s.heat.forEachIndexed { d, row ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            DayOfWeek.of(d + 1).getDisplayName(NameStyle.NARROW, Locale.getDefault()),
+                            DayOfWeek.of(d + 1).getDisplayName(NameStyle.NARROW, locale),
                             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(labelW),

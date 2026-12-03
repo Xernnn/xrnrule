@@ -18,16 +18,22 @@ val xrnSigning: Properties? = rootProject.file("../xrn-signing.properties").take
 
 android {
     namespace = "com.xern.xrnrule.app"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.xern.xrnrule"
         minSdk = 26
-        targetSdk = 35
+        // Not 37 yet: an app targeting Android 17 may only take the audio focus from a foreground
+        // service started while it was in front (while-in-use). This one is started at boot and
+        // after an update, so the block screen couldn't stop a blocked app's sound, nor a blocked
+        // app's playing in picture-in-picture. Raise it once that's tried on an Android 17 phone.
+        targetSdk = 36
         // The phone and the self-update channel go by versionCode alone; the name is for people.
         // scripts/release.mjs may raise the code past what the server has, and leaves the name.
-        versionCode = 32
-        versionName = "0.9.4"
+        versionCode = 33
+        versionName = "0.9.5"
     }
 
     buildFeatures {
@@ -128,7 +134,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
     // The fingerprint step in front of the app (data/AppLock.kt). BiometricPrompt needs a
-    // FragmentActivity; biometric's own fragment dependency is from 2020, so name a current one.
+    // FragmentActivity; biometric's own fragment dependency is years older, so name a current one.
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.fragment)
     implementation(libs.kotlinx.coroutines.android)

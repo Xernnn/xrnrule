@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.9.4 (build 32), browser extension 2.3.16.
+Phone app 0.9.5 (build 33), browser extension 2.3.16.
 
 ## Screenshots
 
@@ -397,10 +397,11 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
 
 ## Build
 
-Requirements: **JDK 17 or newer** (Gradle 9.8 runs on 17 through 27; everything is built
-for Java 17 whatever the JDK) and the Android SDK (platform 35, build tools 36). Point Gradle at
+Requirements: **JDK 17 or newer** (Gradle 9.9 runs on 17 through 27; everything is built
+for Java 17 whatever the JDK) and the Android SDK (platform 37.2, build tools 36). Point Gradle at
 the SDK with `local.properties` (`sdk.dir=…`) or `ANDROID_HOME`. The server needs Python 3 with
-`bcrypt`, the extension's and the pages' tests Node 22.
+`bcrypt`, the extension's and the pages' tests Node 22. The app targets Android 16 (API 36);
+why not 17 yet is noted at `targetSdk` in `app/build.gradle.kts`.
 
 ```sh
 ./gradlew :domain:test                 # engine unit tests (pure JVM)

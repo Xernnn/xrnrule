@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -375,9 +376,10 @@ internal fun describeDays(days: Set<Int>): String = describeSchedule(Schedule(da
 @Composable
 internal fun DayCircles(days: Set<Int>, onChange: (Set<Int>) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        val locale = LocalLocale.current.platformLocale
         (1..7).forEach { day ->
             val on = day in days
-            val name = java.time.DayOfWeek.of(day).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
+            val name = java.time.DayOfWeek.of(day).getDisplayName(java.time.format.TextStyle.FULL, locale)
             Box(
                 Modifier
                     .size(42.dp)
