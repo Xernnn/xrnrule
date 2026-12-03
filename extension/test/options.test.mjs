@@ -8,12 +8,15 @@ import vm from "node:vm";
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-/** options.js in Chromium (no `browser`), with "Check now" answered by [status]. */
-async function optionsPage(status) {
+/** options.js in Chromium (no `browser`), with "Check now" answered by [status], and whether xrnrule takes its calls ([paired]). */
+async function optionsPage(status, paired = false) {
   const elements = {};
-  const element = (id) => (elements[id] ??= { id, hidden: false, textContent: "", value: "", listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
+  const element = (id) => (elements[id] ??= {
+    id, hidden: false, textContent: "", value: "", listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; },
+    bad: false, classList: { toggle: (c, on) => { if (c === "bad") elements[id].bad = !!on; } },
+  });
   const sandbox = {
-    URL, console,
+    URL, console, setInterval: () => 0,
     document: { getElementById: element },
     chrome: {
       permissions: { contains: async () => true, request: async () => true },
@@ -21,7 +24,7 @@ async function optionsPage(status) {
       management: { getSelf: async () => ({ installType: "normal" }) },
       runtime: {
         getManifest: () => ({ version: "2.3.14" }),
-        sendMessage: (msg, reply) => reply(msg.type === "checkUpdate" ? { status } : {}),
+        sendMessage: (msg, reply) => reply(msg.type === "checkUpdate" ? { status } : msg.type === "pairing" ? { paired } : {}),
         lastError: undefined,
       },
     },
@@ -40,4 +43,13 @@ test("an update check that finds no update address says so in a few words, no in
   const page = await optionsPage("no_update_url");
   assert.equal(page["update-result"].textContent, "No update address");
   assert.equal((await optionsPage("no_update"))["update-result"].textContent, "Up to date");
+});
+
+test("the settings page says whether xrnrule takes this extension's calls (I56)", async () => {
+  const unpaired = await optionsPage("no_update");
+  assert.equal(unpaired.pairing.textContent, "Not paired");
+  assert.equal(unpaired.pairing.bad, true);
+  const paired = await optionsPage("no_update", true);
+  assert.equal(paired.pairing.textContent, "Paired");
+  assert.equal(paired.pairing.bad, false);
 });

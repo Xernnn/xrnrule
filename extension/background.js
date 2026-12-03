@@ -14,7 +14,7 @@
 // page, with shared.js listed before it in the manifest's background.scripts, and has no importScripts.
 if (typeof importScripts === "function" && !self.Xrn) importScripts("shared.js");
 
-const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, blockUrl } = self.Xrn;
+const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
 const OWN_PAGE = chrome.runtime.getURL("block.html");
 /** Our redirect rules' ids. Each rewrite removes the whole range first. */
 const DNR_BASE = 1000;
@@ -48,22 +48,50 @@ async function engineUrl() {
   return `http://127.0.0.1:${port || DEFAULT_PORT}`;
 }
 
-async function call(path, body) {
+// ---- pairing (I56) -------------------------------------------------------------------------
+//
+// Any program on the device can call xrnrule's address, so xrnrule takes a call as this
+// extension's only when it is signed with the key xrnrule handed over at pairing: it opens
+// `<its address>/pair#<key>` in the browser itself, and this takes the key from that tab
+// (pairFromTab below). The key stays here; each call carries only an HMAC made with it.
+
+/** The key xrnrule handed over ("<id>.<secret>"), or null before pairing. */
+let pairKeyCache;
+async function pairKey() {
+  if (pairKeyCache === undefined) pairKeyCache = (await chrome.storage.local.get("pairKey")).pairKey ?? null;
+  return pairKeyCache;
+}
+
+/** Whether xrnrule's last answer was that this extension isn't paired with it. */
+let unpaired = false;
+function setUnpaired(value) {
+  if (value === unpaired) return;
+  unpaired = value;
+  paintBadge();
+}
+
+/**
+ * A call to xrnrule. Signed with [key] when given (a key being tried at pairing), else with the
+ * one kept. A refusal for not being paired counts as no answer: what was blocked stays blocked,
+ * and a minute on, everything with a rule (I48).
+ */
+async function call(path, body, key) {
   const engine = await engineUrl();
+  const method = body === undefined ? "GET" : "POST";
+  const text = body === undefined ? undefined : JSON.stringify(body);
+  const headers = { "Content-Type": "application/json", "X-Xrnrule": "1" };
+  const signWith = key ?? (await pairKey());
+  if (signWith) headers["X-Xrnrule-Key"] = await signature(signWith, Date.now(), method, path, text ?? "");
   // Stopped (kill -STOP) or hung, xrnrule still takes the connection and never answers: without
   // a limit the call would wait for good, and with one refresh at a time, it would never be
   // counted as gone, nor everything with a rule blocked a minute on (I48).
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), CALL_TIMEOUT_MS);
   try {
-    const res = await fetch(`${engine}${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: { "Content-Type": "application/json", "X-Xrnrule": "1" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
-      signal: abort.signal,
-    });
+    const res = await fetch(`${engine}${path}`, { method, headers, body: text, cache: "no-store", signal: abort.signal });
+    if (res.status === 401 && key === undefined) setUnpaired(true);
     if (!res.ok) throw new Error(`xrnrule answered ${res.status}`);
+    if (key === undefined) setUnpaired(false);
     const answer = await res.json();
     // Rules and verdicts name the block page: only one on xrnrule's own address is followed.
     if (answer && typeof answer === "object" && "page" in answer) answer.page = enginePage(answer.page, engine);
@@ -160,11 +188,11 @@ async function showAccess() {
 }
 
 function paintBadge() {
-  const bad = !accessShown || reachable === false;
+  const bad = !accessShown || reachable === false || unpaired;
   chrome.action.setBadgeText({ text: bad ? "!" : "" });
   if (bad) chrome.action.setBadgeBackgroundColor({ color: "#c62828" });
   chrome.action.setTitle({
-    title: !accessShown ? "xrnrule: no site access" : reachable === false ? "xrnrule: offline" : "xrnrule",
+    title: !accessShown ? "xrnrule: no site access" : unpaired ? "xrnrule: not paired" : reachable === false ? "xrnrule: offline" : "xrnrule",
   });
 }
 
@@ -269,6 +297,44 @@ async function moveBlockedTabs(rules) {
   }
 }
 
+let pairing = null;
+/**
+ * The key from xrnrule's pairing page in tab [tabId]: tried on xrnrule first, signing a call with
+ * it, and kept only if xrnrule takes it. Any page can send a tab to that address with a key of its
+ * own making, which xrnrule never handed out: that one is dropped, and the key kept stays. Once
+ * paired, the tab goes where xrnrule says (its own page on the laptop), or to this extension's
+ * settings, which say so.
+ */
+function pair(key, tabId) {
+  pairing ??= (async () => {
+    try {
+      const answer = await call("/ext/pair", undefined, key);
+      if (answer?.paired !== true) return false;
+      pairKeyCache = key;
+      await chrome.storage.local.set({ pairKey: key });
+      setUnpaired(false);
+      refreshRules();
+      if (tabId != null) {
+        const engine = await engineUrl();
+        const next = typeof answer.next === "string" ? enginePage(new URL(answer.next, engine).href, engine) : null;
+        chrome.tabs.update(tabId, { url: next || chrome.runtime.getURL("options.html") }).catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      pairing = null;
+    }
+  })();
+  return pairing;
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (!info.url) return;
+  const key = pairKeyIn(info.url, await engineUrl());
+  if (key) pair(key, tabId);
+});
+
 // ---- the site in front ---------------------------------------------------------------------
 
 /**
@@ -359,11 +425,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!access) return reply({ reachable: false, access: false, blocked: !!blockedBy(await rulesInForce(), msg.host) });
         call(`/ext/check?host=${encodeURIComponent(msg.host ?? "")}`)
           .then((v) => reply({ ...v, reachable: true }))
-          .catch(async () => reply({ reachable: false, blocked: !!blockedBy(await rulesInForce(), msg.host) }));
+          .catch(async () => reply({ reachable: false, unpaired, blocked: !!blockedBy(await rulesInForce(), msg.host) }));
       });
       return true;
     case "engine":
       engineUrl().then(reply);
+      return true;
+    case "pairing": // the options page: whether xrnrule takes this extension's calls
+      pairKey().then((key) => reply({ paired: !!key && !unpaired }));
       return true;
     case "setPort":
       chrome.storage.local.set({ port: msg.port || null }).then(() => refreshRules()).then(() => reply({ ok: reachable }));

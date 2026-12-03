@@ -198,6 +198,39 @@ self.Xrn = (() => {
     }
   }
 
+  /** A pairing key as xrnrule hands it over (I56): an id and a secret, in hex. */
+  const PAIR_KEY = /^[0-9a-f]{16}\.[0-9a-f]{64}$/;
+
+  /**
+   * The key in xrnrule's pairing page ([url]), if it is one on xrnrule's own address ([engine]):
+   * `http://127.0.0.1:47321/pair#<id>.<secret>`, opened in the browser by xrnrule itself (the
+   * laptop's xdg-open, the phone's link to the browser); else null.
+   */
+  function pairKeyIn(url, engine) {
+    if (!onEngine(url, engine)) return null;
+    try {
+      const u = new URL(url);
+      const key = u.hash.slice(1);
+      return u.pathname === "/pair" && PAIR_KEY.test(key) ? key : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * I56: what a call carries as X-Xrnrule-Key: `<id>.<ts>.<mac>`, the mac an HMAC-SHA256 under the
+   * key's secret of the id, [ts], [method], [target] (the path and its query, as sent) and
+   * [body] ("" for none), a line each. The secret itself never goes with a call: a program that
+   * took xrnrule's port while it was down learns nothing it could speak with.
+   */
+  async function signature(key, ts, method, target, body) {
+    const [id, secret] = key.split(".");
+    const text = new TextEncoder();
+    const hmac = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, text.encode(`${id}\n${ts}\n${method}\n${target}\n${body}`)));
+    return `${id}.${ts}.${Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+
   /**
    * Where a blocked page goes: the engine's block page when it has one (the laptop), else ours
    * (the phone, whose block screen is the app's overlay). The page it left rides in the hash,
@@ -237,5 +270,5 @@ self.Xrn = (() => {
     }
   }
 
-  return { DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, onEngine, enginePage, blockUrl, mmss, warning };
+  return { DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl, mmss, warning };
 })();
