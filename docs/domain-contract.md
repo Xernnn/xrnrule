@@ -580,7 +580,10 @@ sealed interface BlockEvent {
   hiện app/website — chi tiết lớp ngoài; engine chỉ nhận `SharedStateMerged` (§2.4).
 - Giao diện overlay và các màn hình — `app/.../block/OverlayShieldPort.kt`, `app/.../ui/`.
 - Cơ chế sống sót (foreground service, WorkManager, OEM autostart) — `BlockerForegroundService`, `ServiceWatchdogWorker`, `BootReceiver`, `OemAutostart` trong `app/`.
-- Device Admin / anti-bypass — module `:hardcore`, `SettingsGuardOverlay`, `HardcoreGuard`.
+- Device Admin / anti-bypass — module `:hardcore`, `SettingsGuardOverlay`, `HardcoreGuard`. Lúc một
+  block áp dụng ở điện thoại đang khóa (I39), Settings và app bảo mật của hãng (nơi có Force stop và
+  tắt Usage access, hai thứ dừng mọi block) chỉ mở sau 60 s chờ như một sửa nới lỏng, rồi mở 5 phút
+  (`SettingsGate`, `SettingsWait`): khóa không có lối tắt (I50), mà Settings không bao giờ bị khóa hẳn.
 - Health Connect / Location / Beacon — phase E.
 
 ---
