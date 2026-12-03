@@ -137,7 +137,10 @@ parts of a site alone (music.youtube.com under youtube.com).
 - **Locks.** A block can be locked for 24 hours up to a year (its edit page): until then nothing
   that makes it easier to get past can change, on the phone or the laptop, whatever you wait or
   type, nor by writing the laptop's files or the server's copy by hand: the phone keeps its own. Bought minutes and the daily break don't get past it either, not even ones already
-  running; a habit still opens it. Making it stricter still works. Five emergency unlocks, shared
+  running; a habit still opens it. An unlock or a tag tick written into those files doesn't: the
+  phone opens a locked or hardcore block only for an unlock it can check against its own habit
+  entries, tag reads and timer, and an unlock redeemed on the laptop carries the habit it spent
+  (a timer run on the laptop opens a locked block on the laptop only). Making it stricter still works. Five emergency unlocks, shared
   by both devices and never given back, can end a lock early.
 - **Status at a glance.** The notification shows what's open and for how long, warns 30 s
   before an unlock ends, and says so if blocking stops working. On limited sites the extension

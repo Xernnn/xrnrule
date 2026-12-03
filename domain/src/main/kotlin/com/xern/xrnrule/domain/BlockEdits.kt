@@ -90,6 +90,16 @@ object BlockEdits {
     /** I39: whether [block]'s settings are locked at [nowWall]. */
     fun locked(block: Block, nowWall: Long): Boolean = block.lock.let { it != null && nowWall < it.untilWall }
 
+    /**
+     * I55: whether an unlock of [block] from another device has to be backed on the phone: the block
+     * is HARDCORE or locked, or its unlock opens one that is (I6) among [blocks]. Anywhere else a
+     * forged unlock is no easier than the plain way past the block, turning it off after the wait.
+     */
+    fun guarded(blocks: List<Block>, block: Block, nowWall: Long): Boolean {
+        fun firm(b: Block) = b.enforcementTier == EnforcementTier.HARDCORE || locked(b, nowWall)
+        return firm(block) || opens(World(blocks = blocks), null, block).any(::firm)
+    }
+
     /** I39: the longest lock still running among [blockIds] in [world], or null if none is. */
     fun lockedBy(world: World, blockIds: Collection<String>, nowWall: Long): Block? =
         blockIds.mapNotNull { world.block(it) }.filter { locked(it, nowWall) }.maxByOrNull { it.lock!!.untilWall }
