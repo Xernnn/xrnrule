@@ -362,7 +362,7 @@ class SharedSyncClient(
             val body = JsonObject(mapOf("events" to JsonArray(fresh))).toString()
             val r = http.send("${config.ruleUrl}/events", "POST", body)
             check(r.statusCode() == 200) { "server answered ${r.statusCode()}" }
-            eventsSentFile.writeText(fresh.maxOf { it["at"]!!.jsonPrimitive.long }.toString())
+            writeAtomically(eventsSentFile, fresh.maxOf { it["at"]!!.jsonPrimitive.long }.toString())
         }
         telemetrySizeSent = size
     }
@@ -403,12 +403,8 @@ class SharedSyncClient(
         null
     }
 
-    private fun saveBase(base: Base) {
-        baseFile.parentFile.mkdirs()
-        val tmp = File(baseFile.path + ".tmp")
-        tmp.writeText(json.encodeToString(Base.serializer(), base))
-        tmp.renameTo(baseFile)
-    }
+    /** Fails the round when it can't be written: a base that didn't land passed as written once (WriteFailed). */
+    private fun saveBase(base: Base) = writeAtomically(baseFile, json.encodeToString(Base.serializer(), base))
 }
 
 /**
@@ -604,6 +600,7 @@ private fun serverTime(store: Store): (Long, Long) -> Unit = { date, took -> (st
 
 fun describe(e: Exception): String = when (e) {
     is AuthException -> "Wrong user name or password"
+    is WriteFailed -> "Can't write ${e.file.name} (${e.cause?.message ?: e.cause})"
     is java.net.ConnectException, is java.net.http.HttpTimeoutException -> "Can't reach the server"
     is IOException -> "Can't reach the server (${e.message ?: e.javaClass.simpleName})"
     else -> "Failed: ${e.message ?: e}"

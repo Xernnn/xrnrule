@@ -35,7 +35,11 @@ Then load the browser extension once. The browser's extensions page (`chrome://e
 in Chromium browsers, including Helium) → Developer mode → **Load unpacked** → `extension/`
 at the top of this repo (the phone's Quetta uses the same extension). On its Details page,
 allow it in incognito windows, or incognito tabs aren't blocked: a private window it can't see,
-kept in front, has the browser closed as if the extension were off.
+kept in front, has the browser closed as if the extension were off. Then pair it: the page's
+Settings → Pairing → **Pair** opens a pairing tab in the default browser, where the extension
+takes its key and goes back to the page ("Paired · 1"). Until it is paired, a daemon that has
+paired with none takes it as before, up to 1 January 2027; after that, or once any browser has
+paired, an extension not paired is refused and blocks as if the daemon were down (I56).
 
 Moving from xrnhabit: `install.sh` stops `xrnhabit-desktop`, removes its KWin script, and
 moves `~/.config/xrnhabit` and `~/.local/share/xrnhabit` over, so the blocks and this
@@ -157,8 +161,11 @@ a day, [docs/laptop-screen-time.md](../docs/laptop-screen-time.md)), `site-icons
 (each blocked website's own icon, asked of that site, served to the page at `/api/site-icon`), and
 `server-icons/` (the sync server's copies of the other devices' logos, the phone's apps above all),
 `telemetry.log` (this laptop's own event log for Insights), `events-sent` (how far the server has it),
-`browsers.txt` (the browsers the extension has spoken from, I49; `world.json` keeps them too), and a
-`*.unreadable-*.json` copy of a file that couldn't be read at a start. With `world.json` deleted or
+`browsers.txt` (the browsers the extension has spoken from, I49; `world.json` keeps them too),
+`extension-keys.json` (the keys handed to browsers at pairing, I56, owner-only), and a
+`*.unreadable-*.json` copy of a file that couldn't be read at a start. Each file is replaced whole
+(written beside it, synced to the disk, then moved over it), so a power cut leaves the old one or
+the new one, never half of one. With `world.json` deleted or
 unreadable, the daemon starts from `shared-base.json`: every block comes back before anything is
 blocked, network or not. Shared settings made easier in `world.json` while the daemon was stopped
 are as agreed again at start. A phone app id is never a laptop one: blocking Firefox on the phone

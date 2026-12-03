@@ -1007,13 +1007,15 @@ function settingsView() {
     settingsPage.prefs.replaceChildren(buildPrefs());
     prefsKey = key;
   }
-  const sync = !state.syncConfigured ? ["idle", "cloudOff", "Not set up"]
+  const sync = state.syncOff ? ["off", "cloudOff", state.syncOff]
+    : !state.syncConfigured ? ["idle", "cloudOff", "Not set up"]
     : state.sync?.ok === false ? ["off", "cloudOff", state.sync.message]
       : ["", "cloud", state.lastContactWall ? `Synced · ${time.format(state.lastContactWall)}` : "Synced"];
   settingsPage.sync.replaceChildren(h("section", { class: `card sync-card ${sync[0]}` }, icon(sync[1]),
     h("div", { class: "stitle" }, h("b", {}, "Home server"), h("small", {}, sync[2]))));
   const theme = savedTheme(THEME_KEY);
-  const ext = state.extensionMissing ? ["bad", "Off in this browser"]
+  const ext = state.extensionRefused ? ["bad", "Not paired"]
+    : state.extensionMissing ? ["bad", "Off in this browser"]
     : state.extensionLatest ? ["bad", `${state.extensionVersion} · ${state.extensionLatest} is out`]
       : state.extensionNoIncognito ? ["bad", "Not in private windows"]
         : ["", state.extensionVersion ?? "–"];
@@ -1025,6 +1027,12 @@ function settingsView() {
       h("button", { type: "button", class: theme === v ? "on" : "", "data-key": `theme:${v}`, onclick: () => { saveTheme(THEME_KEY, v); render(); } }, label)))),
     row(icon("desktop"), "Windows", windows[1], null, windows[0]),
     row(icon("extension"), "Browser extension", ext[1], null, ext[0]),
+    // I56: the laptop takes the extension's calls only once paired. Pair opens the default browser.
+    row(icon("lock"), "Pairing", state.extensionPaired ? `Paired · ${state.extensionPaired}` : "Not paired",
+      h("div", { class: "seg" },
+        h("button", { type: "button", "data-key": "pair", onclick: pairBrowser }, "Pair"),
+        state.extensionPaired > 0 && h("button", { type: "button", "data-key": "unpair", onclick: unpairBrowsers }, "Unpair")),
+      state.extensionPaired || state.pairingGrace ? "" : "bad"),
     state.habitsUrl && h("a", { class: "srow", href: state.habitsUrl, target: "_blank" }, h("span", { class: "lead" }, h("img", { src: "/xrnloop.svg", alt: "" })),
       h("div", { class: "stitle" }, h("span", {}, "xrnloop"), h("small", { class: state.loop?.ok === false ? "bad" : "" }, state.loop?.ok === false ? state.loop.message : "Synced")), icon("openNew")),
     row(icon("lockOpen"), "Unlock time a day", null, h("span", { class: "val num" }, `${min(state.dailyCapMs)} min`)),
@@ -1057,6 +1065,18 @@ function buildPrefs() {
     row("globe", "Close other browsers", sw("blockOtherBrowsers")));
 }
 
+/** I56: the key goes to the default browser, opened by the laptop; the extension there takes it. */
+async function pairBrowser() {
+  const result = await post("/api/pair", {});
+  message = result.error ?? "Opened in your browser";
+  render();
+}
+
+async function unpairBrowsers() {
+  await post("/api/pair/forget", {});
+  refresh();
+}
+
 async function saveSettings() {
   const result = await post("/api/settings", settingsForm);
   if (result.error) {
@@ -1081,14 +1101,17 @@ function alerts() {
     if (state.windowSystem === "hyprland") out.push(["Desktop apps aren't being watched", "Hyprland's sockets haven't answered. Is HYPRLAND_INSTANCE_SIGNATURE in the service's environment? systemctl --user show-environment"]);
     else out.push(["Desktop apps aren't being watched", "Run desktop/install.sh again"]);
   }
-  if (state.extensionMissing) out.push(["Website blocking is off in this browser", "Turn it on in the browser's extensions page"]);
+  if (state.extensionRefused) out.push(["The browser extension isn't paired", "Settings · Pair"]);
+  else if (state.extensionMissing) out.push(["Website blocking is off in this browser", "Turn it on in the browser's extensions page"]);
+  else if (!state.extensionPaired && state.pairingGrace) out.push(["Pair the browser extension", "Settings · Pair", true]);
   if (state.extensionNoIncognito) out.push(["Sites aren't blocked in private windows", "Allow it in incognito on the extensions page"]);
   if (!state.extensionMissing && state.extensionLatest) out.push(["The browser extension is out of date", `${state.extensionVersion}; ${state.extensionLatest} is out. Reload it on the extensions page`]);
   if (state.syncConfigured && state.sync && !state.sync.ok) out.push(["Not syncing with the phone", state.sync.message]);
   if (state.phoneQuiet) out.push(["The phone has gone quiet", state.phoneQuiet]);
   if (state.clockNote) out.push(["Blocks keep their own clock", state.clockNote]);
   // A setup step, not a fault: said calmly.
-  if (!state.syncConfigured) out.push(["Not syncing", "Fill in ~/.config/xrnrule/desktop.properties", true]);
+  if (state.syncOff) out.push(["Not syncing", state.syncOff]);
+  else if (!state.syncConfigured) out.push(["Not syncing", "Fill in ~/.config/xrnrule/desktop.properties", true]);
   return out;
 }
 

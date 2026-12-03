@@ -166,7 +166,7 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         if (beat.fromBlockPage && beat.app != null && beat.app !in store.world.value.appliedShield.blockedPackages) return
         if (!beat.fromBlockPage && beat.focused && browsers.spoke(now)) {
             val known = browsers.known
-            runCatching { browsersFile?.writeText(known.joinToString("\n")) }
+            runCatching { browsersFile?.let { writeAtomically(it, known.joinToString("\n")) } }
             runBlocking { store.edit { it.copy(extensionBrowsers = it.extensionBrowsers + known) } }
         }
         if (!beat.fromBlockPage && beat.version != null && beat.version.length <= 20) extensionVersion = beat.version
@@ -292,7 +292,7 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
 
 /**
  * The laptop's shield: blocked apps are closed through the compositor's [WindowSystem] (and their process stopped if the
- * window doesn't go), blocked sites are the extension's job (it asks [isSiteBlocked]).
+ * window doesn't go); blocked sites are the extension's job (it asks for the rule list, `/ext/rules`).
  */
 class Enforcer(
     private val store: Store,
@@ -332,8 +332,6 @@ class Enforcer(
     private fun plan(): ShieldPlan = store.world.value.appliedShield
 
     fun isAppBlocked(appId: String): Boolean = appId in plan().blockedPackages
-
-    fun isSiteBlocked(host: String): Boolean = plan().siteBlocked(Sites.normalizeTarget(host) ?: host)
 
     /** Runs inside the store's lock (I7), so the slow part goes to [worker]. */
     override fun apply(plan: ShieldPlan) {
@@ -643,6 +641,11 @@ open class Notifier(private val config: Config, private val limit: PopupLimit = 
         } catch (_: Exception) {
             // no notification daemon: the block still holds
         }
+    }
+
+    /** Opens [url] in the default browser: the pairing page (I56), whose key goes there and nowhere else. */
+    open fun openInBrowser(url: String) {
+        ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
     }
 
     /** A blocked app was closed: the block page says why (at most once a minute per app), else a popup does. */

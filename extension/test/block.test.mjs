@@ -110,3 +110,15 @@ test("on the phone, under xrnrule's own block screen, the page is only a backdro
   assert.ok(!blockPage(`${PAGE}?site=youtube.com`, blocked, { android: true }).bodyClasses.has("backdrop"), "the extension's own copy is for when xrnrule doesn't answer");
   assert.ok(!blockPage(served, blocked).bodyClasses.has("backdrop"), "the laptop has no block screen over it");
 });
+
+test("served, the page reports as xrnrule's own page, never as the extension (I56)", () => {
+  // /ext/heartbeat takes only the extension's signed calls; the served page has no key and is
+  // no extension. It says only what it stands in for, on its own door.
+  const served = "http://127.0.0.1:47321/block?site=youtube.com#https://m.youtube.com/";
+  const p = blockPage(served, null, { answer: { site: "youtube.com", blocked: true } });
+  const [url, init] = p.asked[0];
+  assert.equal(url, "/block/beat");
+  assert.equal(init.method, "POST");
+  assert.deepEqual(JSON.parse(init.body), { host: "youtube.com", focused: true, standIn: true });
+  assert.ok(!("X-Xrnrule-Key" in init.headers));
+});

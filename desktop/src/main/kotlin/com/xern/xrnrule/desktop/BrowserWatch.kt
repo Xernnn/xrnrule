@@ -38,7 +38,7 @@ class BrowserWatch(known: Set<String> = emptySet(), startedAtMs: Long = 0) {
         front = next
     }
 
-    /** Anything from the extension, or a block page in front: it's alive. */
+    /** Anything from the extension: it's alive. Not our block page, which opens in any browser, the extension on or off. */
     @Synchronized
     fun heard(nowMs: Long) {
         lastHeard = nowMs

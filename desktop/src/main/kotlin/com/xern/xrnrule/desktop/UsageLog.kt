@@ -3,8 +3,6 @@ package com.xern.xrnrule.desktop
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.Sites
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.Serializable
@@ -218,12 +216,7 @@ class UsageLog(private val file: File, private val clock: Clock, private val hol
     }
 
     private fun save() {
-        runCatching {
-            file.parentFile.mkdirs()
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(json.encodeToString(Stored.serializer(), Stored(booked)))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        }.onFailure { System.err.println("Couldn't write ${file.name}: $it") }
+        runCatching { writeAtomically(file, json.encodeToString(Stored.serializer(), Stored(booked))) }.onFailure { System.err.println("Couldn't write ${file.name}: $it") }
     }
 
     companion object {

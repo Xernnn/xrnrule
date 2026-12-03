@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const sandbox = { URL };
+const sandbox = { URL, TextEncoder, crypto: globalThis.crypto };
 sandbox.self = sandbox;
 vm.runInNewContext(readFileSync(new URL("../shared.js", import.meta.url), "utf8"), sandbox);
 const X = sandbox.Xrn;
@@ -205,4 +205,30 @@ test("redirectRules: blocking 127.0.0.1 or localhost never sends xrnrule's own p
   const usual = { blocked: [{ domain: "reddit.com" }] };
   assert.deepEqual(X.redirectRules(usual, null, "own.html", 1000, "http://127.0.0.1:47321"), X.redirectRules(usual, null, "own.html", 1000),
     "no local target, the same rules as ever");
+});
+
+test("I56: a call's signature is an HMAC of what it asks, under the key's secret, the same as xrnrule's", async () => {
+  // The same figures as the engine's own test (ExtensionPairingTest.theExtensionAndTheEngineSignAlike).
+  const key = `00112233aabbccdd.${"0123456789abcdef".repeat(4)}`;
+  assert.equal(
+    await X.signature(key, 1798761600000, "POST", "/ext/heartbeat", '{"host":"example.com","focused":true}'),
+    "00112233aabbccdd.1798761600000.c92bec30488581072b72aafb08db412a142cb38accb51d41fe59cbbc4b760375",
+  );
+  assert.equal(
+    await X.signature(key, 1798761600000, "GET", "/ext/rules?focused=1", ""),
+    "00112233aabbccdd.1798761600000.373bfa234e6c32ed1ca7a0bad01788216911fa22742da3388bc0b346e36f19c0",
+  );
+});
+
+test("I56: a key is taken only from xrnrule's own pairing page", () => {
+  const engine = "http://127.0.0.1:47321";
+  const key = `00112233aabbccdd.${"0123456789abcdef".repeat(4)}`;
+  assert.equal(X.pairKeyIn(`${engine}/pair#${key}`, engine), key);
+  assert.equal(X.pairKeyIn(`http://localhost:47321/pair#${key}`, engine), key);
+  for (const elsewhere of [
+    `https://phish.example/pair#${key}`, // a site's own page
+    `http://127.0.0.1:8080/pair#${key}`, // another program's port
+    `${engine}/block#${key}`, // another of xrnrule's pages
+    `${engine}/pair#${key}x`, `${engine}/pair#nothex.${"0".repeat(64)}`, `${engine}/pair`,
+  ]) assert.equal(X.pairKeyIn(elsewhere, engine), null, elsewhere);
 });
