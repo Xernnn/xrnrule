@@ -4,7 +4,9 @@ plugins {
 
 android {
     namespace = "com.xern.xrnrule.hardcore"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         minSdk = 26

@@ -18,7 +18,9 @@ val xrnSigning: Properties? = rootProject.file("../xrn-signing.properties").take
 
 android {
     namespace = "com.xern.xrnrule.app"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.xern.xrnrule"
