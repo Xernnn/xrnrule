@@ -79,12 +79,16 @@ object BlockEdits {
         }
     }
 
-    /** I6: what of [other]'s targets [block]'s unlock opens: the apps both block, and its sites one of [block]'s is on or under. */
+    /**
+     * I6: what of [other]'s targets [block]'s unlock opens: the phone packages and the laptop apps
+     * both block (each device's apart, I29), and its sites one of [block]'s is on or under.
+     */
     private fun reach(block: Block, other: Block): Set<String> {
         val anywhere = block.devices == Devices.BOTH || other.devices == Devices.BOTH || block.devices == other.devices // I42
         if (!anywhere) return emptySet()
         val sites = other.targetSites.filter { site -> block.targetSites.any { Sites.matches(it, site) || Sites.matches(site, it) } }
-        return (block.targetApps intersect other.targetApps).mapTo(mutableSetOf()) { "app:$it" } + sites.map { "site:$it" }
+        return (block.targetPackages intersect other.targetPackages).mapTo(mutableSetOf()) { "app:$it" } +
+            (block.targetDesktopApps intersect other.targetDesktopApps).map { "desk:$it" } + sites.map { "site:$it" }
     }
 
     /** I39: whether [block]'s settings are locked at [nowWall]. */

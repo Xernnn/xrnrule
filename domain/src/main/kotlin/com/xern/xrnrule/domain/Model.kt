@@ -67,6 +67,18 @@ object Tags {
 fun World.appliesHere(block: Block): Boolean = block.devices.include(deviceKind)
 
 /**
+ * I29: the apps [block] blocks on this device: its phone packages on the phone, its laptop apps
+ * on the laptop, both where the device isn't known (old data). Kept apart, as an id can be both:
+ * `org.mozilla.firefox` is Firefox for Android's package and Flatpak Firefox's desktop id, and
+ * blocking one closed the other.
+ */
+fun World.appTargets(block: Block): Set<String> = when (deviceKind) {
+    DeviceKind.PHONE -> block.targetPackages
+    DeviceKind.LAPTOP -> block.targetDesktopApps
+    null -> block.targetApps
+}
+
+/**
  * Which habit day a habit item counts (I23). [YESTERDAY] is for habits ticked at the end of the
  * day: last night's tick pays for today's unlock.
  */

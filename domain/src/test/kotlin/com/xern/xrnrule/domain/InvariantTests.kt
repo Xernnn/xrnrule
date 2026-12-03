@@ -1206,6 +1206,27 @@ class InvariantTests {
         assertEquals(3L * 60_000, engine.allowanceUsedMs(w, allowance, clock))
     }
 
+    @Test
+    fun i29_aPhonePackageAndALaptopAppOfTheSameIdAreApart() {
+        // Firefox for Android is org.mozilla.firefox, and so is Flatpak Firefox's desktop id:
+        // blocking Firefox on the phone closed Firefox on the laptop.
+        val clock = FakeClock()
+        val phoneFirefox = checklistBlock("p", target = "org.mozilla.firefox")
+        val laptop = buildWorld(listOf(phoneFirefox), mapOf("p" to items("p", 1)), clock).copy(deviceKind = DeviceKind.LAPTOP)
+        assertFalse(engine.blockedPackages(laptop, clock).contains("org.mozilla.firefox"))
+        assertTrue(engine.reduce(laptop, BlockEvent.ForegroundChanged("org.mozilla.firefox"), clock).effects.none { it is Effect.BlockedImpression })
+        assertTrue(engine.blockedPackages(laptop.copy(deviceKind = DeviceKind.PHONE), clock).contains("org.mozilla.firefox"))
+
+        val laptopFirefox = checklistBlock("d").copy(targetPackages = emptySet(), targetDesktopApps = setOf("org.mozilla.firefox"))
+        val phone = buildWorld(listOf(laptopFirefox), mapOf("d" to items("d", 1)), clock).copy(deviceKind = DeviceKind.PHONE)
+        assertFalse(engine.blockedPackages(phone, clock).contains("org.mozilla.firefox"))
+        assertTrue(engine.blockedPackages(phone.copy(deviceKind = DeviceKind.LAPTOP), clock).contains("org.mozilla.firefox"))
+
+        // Nor do they share a target (I6): one's unlock opens nothing of the other's.
+        assertTrue(BlockEdits.opens(World(blocks = listOf(phoneFirefox)), null, laptopFirefox).isEmpty())
+        assertEquals(listOf("p"), BlockEdits.opens(World(blocks = listOf(phoneFirefox)), null, checklistBlock("q", target = "org.mozilla.firefox")).map { it.id })
+    }
+
     // ---- schedules with several windows, site exceptions (I30, I31) --------------------------
 
     @Test
