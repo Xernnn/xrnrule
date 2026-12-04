@@ -13,6 +13,7 @@ import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Habit
 import com.xern.xrnrule.domain.PersistPort
+import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.SiteIcons
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -586,5 +588,20 @@ class LocalServerTest {
         // A page of another site can't send X-Xrnrule, so it locks nothing.
         assertEquals(403, d.postWithoutHeader("/api/lock", """{"blockId":"mine","days":30}"""))
         assertEquals(now + week, lock("mine")!!.untilWall)
+    }
+
+    @Test
+    fun i09_anEarnedUnlockSaysWhatItSpendsOfTodayBesideItsButton() {
+        val tasks = Trigger(TriggerType.CHECKLIST, -1, TriggerUnit.ITEMS)
+        val blocks = listOf("a", "b").map { Block(it, it.uppercase(), targetSites = setOf("$it.example.com"), trigger = tasks, reward = Reward(20 * 60_000L)) }
+        val d = Daemon(blocks, checklist = blocks.associate { b -> b.id to listOf(ChecklistItem("${b.id}-1", b.id, "Stretch", 0)) })
+        fun cost(id: String) = d.getJson("/api/state")["blocks"]!!.jsonArray.first { it.jsonObject["id"]!!.jsonPrimitive.content == id }
+            .jsonObject["unlockCost"]?.jsonPrimitive?.contentOrNull
+        assertNull("not earned: nothing to spend", cost("a"))
+        for (id in listOf("a", "b")) d.postJson("/api/event", """{"type":"toggle","itemId":"$id-1","done":true}""")
+        assertEquals("Today 0 → 20 / 60 min", cost("a"))
+        d.postJson("/api/event", """{"type":"redeem","blockId":"a"}""")
+        assertEquals("an open unlock counts at its full length (I9)", "Today 20 → 40 / 60 min", cost("b"))
+        assertNull("open now: nothing to take", cost("a"))
     }
 }

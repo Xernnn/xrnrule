@@ -579,6 +579,8 @@ class LocalServer(
         val hoursMore: List<UiWindow>,
         /** I39: when its lock ends, while it is locked. */
         val lockedUntilWall: Long? = null,
+        /** I9: an earned unlock that can open now, what it spends of today's unlock time ([BlockTexts.unlockCost]). */
+        val unlockCost: String? = null,
     )
 
     /** The block page's app or site: what blocks it, and whether minutes can be bought past it (I34). */
@@ -810,6 +812,7 @@ class LocalServer(
             hoursEnd = hours?.activeWindow?.endMinuteOfDay,
             hoursMore = hours?.moreWindows.orEmpty().map { UiWindow(it.days.sorted(), it.window.startMinuteOfDay, it.window.endMinuteOfDay) },
             lockedUntilWall = b.lock?.untilWall?.takeIf { BlockEdits.locked(b, clock.nowWallMs()) },
+            unlockCost = if (b.state == BlockState.EARNED) BlockTexts.unlockCost(engine, world, b.id, clock) else null,
         )
     }
 
