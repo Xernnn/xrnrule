@@ -16,7 +16,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
-import java.util.Base64
 
 /**
  * Sends the sync server this phone's screen time (`POST /usage`, docs/laptop-screen-time.md), in
@@ -101,7 +100,7 @@ class UsageUpload(
             readTimeout = TIMEOUT_MS
             doOutput = true
             setFixedLengthStreamingMode(bytes.size)
-            setRequestProperty("Authorization", "Basic " + Base64.getEncoder().encodeToString("${to.user}:${to.password}".toByteArray()))
+            setRequestProperty("Authorization", SyncLogin.authorization(to.user, to.password))
             setRequestProperty("X-Device", DEVICE)
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
