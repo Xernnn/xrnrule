@@ -149,8 +149,13 @@ private fun sampleUi(events: List<InsightEvent>, range: InsightRange, device: De
     val laptopApps = if (!laptopShown) emptyMap() else inRange.flatMap { it.apps.entries }.groupBy({ it.key }, { it.value })
         .mapValues { (id, ms) -> (mapOf("zen" to "Zen Browser", "org.example.Editor" to "Editor", "steam" to "Steam")[id] ?: id) to ms.sum() }
     val laptopSites = if (!laptopShown) emptyMap() else inRange.flatMap { it.sites.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
-    val (apps, sites) = InsightsModel.topTargets(appTime, siteTime, summary.targets, sampleBlocks, blockId, laptopApps, laptopSites)
-    val phoneDays = (0L until 30L).associate { back -> InsightsModel.today(now, zone).minusDays(back) to appTime.mapValues { it.value.second / k * (8 + back % 5) / 10 } }
+    val phoneDays = (0L until 60L).associate { back -> InsightsModel.today(now, zone).minusDays(back) to appTime.mapValues { it.value.second / k * (8 + back % 5) / 10 } }
+    // The stretch before: the same made-up days, a little more of everything.
+    val before = InsightsModel.previousTime(
+        range, device, now, zone, phoneDays.mapValues { (_, m) -> m.mapValues { it.value * 11 / 10 } },
+        emptyMap(), emptyMap(), laptopDays.mapKeys { it.key.minusDays(k.toLong()) },
+    )
+    val (apps, sites) = InsightsModel.topTargets(appTime, siteTime, summary.targets, sampleBlocks, blockId, laptopApps, laptopSites, before)
     return InsightsUi(
         summary = summary,
         blocks = sampleBlocks,

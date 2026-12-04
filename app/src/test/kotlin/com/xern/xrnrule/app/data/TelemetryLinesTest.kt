@@ -130,6 +130,8 @@ class TelemetryLinesTest {
             got.days,
         )
         assertEquals(mapOf("zen" to "Zen Browser"), got.names)
+        // This phone's own copy is kept apart, for the stretch before only: never added to the rest.
+        assertEquals(mapOf(java.time.LocalDate.of(2026, 11, 25) to UsageDay(mapOf("com.example.reader" to 99L))), got.own)
         assertEquals(665_000L, got.days.getValue(java.time.LocalDate.of(2026, 11, 25)).totalMs)
         assertTrue(usageFrom("not json", "phone").days.isEmpty())
         assertTrue(usageFrom("""{"usage": []}""", "phone").days.isEmpty())

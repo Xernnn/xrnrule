@@ -175,7 +175,8 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
     var usage by remember { mutableStateOf<List<DayUsage>>(emptyList()) }
     LaunchedEffect(hasAccess, resume, range) {
         while (hasAccess) {
-            usage = withContext(Dispatchers.IO) { ScreenTime.lastDays(context, range.days, zone, (context.applicationContext as? XrnruleApp)?.container?.shieldSpans) }
+            // The range and the stretch before it, for each app's time beside the time before.
+            usage = withContext(Dispatchers.IO) { ScreenTime.lastDays(context, range.days * 2, zone, (context.applicationContext as? XrnruleApp)?.container?.shieldSpans) }
             delay(REFRESH_MS)
         }
     }
@@ -191,12 +192,12 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
     var elsewhere by remember { mutableStateOf<List<TelemetryEvent>?>(emptyList()) }
     // Each block's limit use day by day, as the server kept it: the days before today.
     var limitRecord by remember { mutableStateOf<Map<String, Map<String, Map<Long, Long>>>>(emptyMap()) }
-    // The laptop's time per app and site, a month of it (docs/laptop-screen-time.md).
+    // The laptop's time per app and site, two months of it, and the phone's own copy there (docs/laptop-screen-time.md).
     var laptopUse by remember { mutableStateOf(UsageElsewhere()) }
     LaunchedEffect(resume) {
         elsewhere = withContext(Dispatchers.IO) { shared.eventsElsewhere(clock.nowWallMs() - (InsightRange.MONTH.days * 2 + 1) * DAY_MS) }
         withContext(Dispatchers.IO) { shared.limitsRecord() }?.let { limitRecord = it }
-        withContext(Dispatchers.IO) { shared.usageElsewhere(InsightsModel.today(clock.nowWallMs(), zone).minusDays(InsightRange.MONTH.days - 1L)) }?.let { laptopUse = it }
+        withContext(Dispatchers.IO) { shared.usageElsewhere(InsightsModel.today(clock.nowWallMs(), zone).minusDays(InsightRange.MONTH.days * 2 - 1L)) }?.let { laptopUse = it }
     }
 
     val labels = remember { HashMap<String, String>() }
@@ -211,7 +212,7 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
     // Time per app and site: the phone's own, and the laptop's from the server.
     val phoneShown = device != DeviceFilter.LAPTOP
     val laptopShown = device != DeviceFilter.PHONE
-    val (apps, sites) = remember(summary, usage, siteDays, laptopUse, phoneShown, laptopShown) {
+    val (apps, sites) = remember(summary, usage, siteDays, laptopUse, phoneShown, laptopShown, device, range) {
         val appTime = HashMap<String, Pair<String, Long>>()
         val siteTime = HashMap<String, Long>()
         val laptopApps = HashMap<String, Pair<String, Long>>()
@@ -230,7 +231,14 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
                 day.sites.forEach { (host, ms) -> laptopSites.merge(host, ms, Long::plus) }
             }
         }
-        InsightsModel.topTargets(appTime, siteTime, summary.targets, world.blocks, blockId, laptopApps, laptopSites)
+        val previous = InsightsModel.previousTime(
+            range, device, now, zone,
+            phoneApps = usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } },
+            phoneSites = siteDays.mapKeys { LocalDate.ofEpochDay(it.key) },
+            phoneOwn = laptopUse.own,
+            laptop = laptopUse.days,
+        )
+        InsightsModel.topTargets(appTime, siteTime, summary.targets, world.blocks, blockId, laptopApps, laptopSites, previous)
     }
     val screen = remember(usage, siteDays, laptopUse, device, blockId, range, world.blocks, minute) {
         InsightsModel.screenTime(
@@ -345,8 +353,8 @@ internal fun InsightsContent(
             MostTried(s, ui, device)
             ByBlock(s, ui, range, picked, onBlock)
             ui.screen?.let { ScreenCard(it, range, device, s.today) }
-            TopCard("Apps", ui.apps, ui, showSetup = device != DeviceFilter.LAPTOP && !ui.usageAccess, setupLabel = "Allow usage access", onSetup = onAllowUsage)
-            TopCard("Sites", ui.sites, ui, showSetup = device != DeviceFilter.LAPTOP && !ui.sitesOn, setupLabel = "Set up the browser extension", onSetup = onSetUpSites)
+            TopCard("Apps", ui.apps, ui, range, showSetup = device != DeviceFilter.LAPTOP && !ui.usageAccess, setupLabel = "Allow usage access", onSetup = onAllowUsage)
+            TopCard("Sites", ui.sites, ui, range, showSetup = device != DeviceFilter.LAPTOP && !ui.sitesOn, setupLabel = "Set up the browser extension", onSetup = onSetUpSites)
             HistoryCard(s, ui, onBlock = onBlock)
             Gap(8)
         }
@@ -910,7 +918,7 @@ private fun Sparkline(values: List<Int>, color: Color, modifier: Modifier) {
 
 /** The apps or the sites: time on the phone and tries, most first, a bar in the block's tone (grey for none). */
 @Composable
-private fun TopCard(title: String, rows: List<TopTarget>, ui: InsightsUi, showSetup: Boolean, setupLabel: String, onSetup: () -> Unit) {
+private fun TopCard(title: String, rows: List<TopTarget>, ui: InsightsUi, range: InsightRange, showSetup: Boolean, setupLabel: String, onSetup: () -> Unit) {
     var all by rememberSaveable(title) { mutableStateOf(false) }
     val shown = if (all) rows else rows.take(TOP_COLLAPSED)
     val maxMs = rows.maxOfOrNull { it.ms } ?: 0L
@@ -933,7 +941,7 @@ private fun TopCard(title: String, rows: List<TopTarget>, ui: InsightsUi, showSe
         }
         Gap(4)
         shown.forEach { row ->
-            TopRow(row, ui, if (maxMs > 0) row.ms.toFloat() / maxMs else row.tries.toFloat() / maxTries.coerceAtLeast(1))
+            TopRow(row, ui, range, if (maxMs > 0) row.ms.toFloat() / maxMs else row.tries.toFloat() / maxTries.coerceAtLeast(1))
         }
         if (rows.size > TOP_COLLAPSED) {
             MoreButton(if (all) "Fewer" else "All ${rows.size}") { all = !all }
@@ -942,7 +950,7 @@ private fun TopCard(title: String, rows: List<TopTarget>, ui: InsightsUi, showSe
 }
 
 @Composable
-private fun TopRow(row: TopTarget, ui: InsightsUi, fraction: Float) {
+private fun TopRow(row: TopTarget, ui: InsightsUi, range: InsightRange, fraction: Float) {
     val color = blockColor(ui.blocks, row.blockId)
     val animated by animateFloatAsState(fraction.coerceIn(0f, 1f), label = "top")
     Row(
@@ -968,9 +976,23 @@ private fun TopRow(row: TopTarget, ui: InsightsUi, fraction: Float) {
         WGap(12)
         Column(horizontalAlignment = Alignment.End) {
             if (row.ms > 0) Text(formatDuration(row.ms), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR))
+            // The stretch before in grey, as a figure (11-20: no percentages).
+            previousText(row, range)?.let { Muted(it) }
             if (row.tries > 0) Muted(if (row.tries == 1) "1 try" else "${row.tries} tries")
         }
     }
+}
+
+/** "last week 4 h 45 min": a row's time in the stretch before, or null when that isn't known or it had none and has none. */
+internal fun previousText(row: TopTarget, range: InsightRange): String? {
+    val before = row.previousMs ?: return null
+    if (before < 60_000 && row.ms < 60_000) return null
+    val stretch = when (range) {
+        InsightRange.TODAY -> "yesterday"
+        InsightRange.WEEK -> "last week"
+        InsightRange.MONTH -> "30 days before"
+    }
+    return "$stretch ${if (before < 60_000) "0 min" else formatDuration(before)}"
 }
 
 /**
