@@ -150,6 +150,9 @@ class LocalServerTest {
 
         fun post(path: String, body: String, signWith: ExtensionPairing.Key? = key): Int = request("POST", path, body, xrnrule = true, signWith = signWith)
 
+        /** A POST as another site's page can make it: without X-Xrnrule. */
+        fun postWithoutHeader(path: String, body: String): Int = request("POST", path, body, xrnrule = false)
+
         /** What a POST answers, as JSON. */
         fun postJson(path: String, body: String): JsonObject {
             var answer = ""
@@ -551,5 +554,37 @@ class LocalServerTest {
         val handed = d.opened.single().substringAfter('#').split('.').let { (id, secret) -> ExtensionPairing.Key(id, secret, 0) }
         assertEquals(200, d.get("/ext/pair", signWith = handed))
         assertEquals(401, d.get("/ext/rules?focused=1", signWith = null))
+    }
+
+    @Test
+    fun i39_aBlockLocksFromItsCardForADayAWeekOrAMonthAndOnlyLonger() {
+        val week = 7 * 86_400_000L
+        val d = Daemon(listOf(habitOn("mine", "youtube.com"), habitOn("weekly", "x.com", lockedFor = week)))
+        fun lock(id: String) = d.store.world.value.block(id)!!.lock
+        val now = d.clock.nowWallMs()
+        // No wait: locking only tightens.
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/lock", """{"blockId":"mine","days":7}"""))
+        assertEquals(now + week, lock("mine")!!.untilWall)
+        assertEquals(now, lock("mine")!!.setAtWall)
+        assertEquals(5, d.getJson("/api/state")["emergencyLeft"]!!.jsonPrimitive.int)
+        assertEquals(now + week, d.getJson("/api/state")["blocks"]!!.jsonArray.first { it.jsonObject["id"]!!.jsonPrimitive.content == "mine" }.jsonObject["lockedUntilWall"]!!.jsonPrimitive.content.toLong())
+
+        // A day on a block locked for a week would shorten it: refused, the week stays.
+        val weekly = lock("weekly")
+        assertTrue(d.postJson("/api/lock", """{"blockId":"weekly","days":1}""").error().orEmpty().contains("longer"))
+        assertEquals(weekly, lock("weekly"))
+        d.clock.mono += 60_000
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/lock", """{"blockId":"weekly","days":30}"""))
+        assertEquals(d.clock.nowWallMs() + 30 * 86_400_000L, lock("weekly")!!.untilWall)
+
+        // Only the card's lengths, and only blocks that are there.
+        for (days in listOf("0", "-7", "2", "365", "null")) {
+            assertTrue(days, d.postJson("/api/lock", """{"blockId":"mine","days":$days}""").error() != null)
+        }
+        assertTrue(d.postJson("/api/lock", """{"blockId":"gone","days":1}""").error().orEmpty().contains("gone"))
+        assertEquals(now + week, lock("mine")!!.untilWall)
+        // A page of another site can't send X-Xrnrule, so it locks nothing.
+        assertEquals(403, d.postWithoutHeader("/api/lock", """{"blockId":"mine","days":30}"""))
+        assertEquals(now + week, lock("mine")!!.untilWall)
     }
 }

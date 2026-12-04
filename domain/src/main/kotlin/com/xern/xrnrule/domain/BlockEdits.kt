@@ -183,6 +183,23 @@ object BlockEdits {
     fun checklistConfig(items: List<ChecklistItem>): Map<String, ChecklistItem> =
         items.associate { it.id to it.copy(done = false, doneAtMonotonic = null, spentEpochDay = null, spentAmount = 0) }
 
+    /** I39: what a block card's menu offers to lock a block for, in days. */
+    val LOCK_DAYS: List<Int> = listOf(1, 7, 30)
+
+    /**
+     * I39: [blockId] locked until [nowWall] + [lengthMs], set at [nowWall]. Locking only tightens:
+     * null when that would end no later than the lock the block has (a longer one set meanwhile,
+     * on this device or another, stays), when the length isn't above 0, or when there is no such
+     * block. The phone's lock dialog and both block cards lock through this.
+     */
+    fun lockFor(world: World, blockId: String, nowWall: Long, lengthMs: Long): World? {
+        if (lengthMs <= 0) return null
+        val block = world.block(blockId) ?: return null
+        val end = nowWall + lengthMs
+        if (end <= (block.lock?.untilWall ?: Long.MIN_VALUE)) return null
+        return world.copy(blocks = world.blocks.map { if (it.id == blockId) it.copy(lock = BlockLock(end, nowWall)) else it })
+    }
+
     /** I40: emergency unlocks still to use, on every device together. */
     fun emergencyLeft(world: World): Int = (Defaults.EMERGENCY_UNLOCKS - world.emergencyLog.size).coerceAtLeast(0)
 

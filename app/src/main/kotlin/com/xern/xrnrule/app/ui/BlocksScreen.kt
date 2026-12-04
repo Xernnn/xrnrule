@@ -484,8 +484,10 @@ private fun BlockCard(
     if (block.mode != BlockMode.HABIT || block.state == BlockState.UNLOCKED || block.hasLimit || block.blockedHours != null) rememberTicker() // countdowns move with time
     var menu by remember { mutableStateOf(false) }
     var locking by remember { mutableStateOf(false) }
+    var lockingFor by remember { mutableStateOf<Long?>(null) }
     val hardcore = block.enforcementTier == EnforcementTier.HARDCORE
     if (locking) LockDialog(block, store, guard, onUnhardcore = onUnhardcore, onDismiss = { locking = false })
+    lockingFor?.let { ms -> LockDialog(block, store, guard, onUnhardcore = onUnhardcore, onDismiss = { lockingFor = null }, lengthMs = ms) }
 
     Box {
         HFCard(
@@ -548,6 +550,13 @@ private fun BlockCard(
                 DropdownMenuItem(
                     text = { Text("Give up this unlock") },
                     onClick = { menu = false; store.dispatch(BlockEvent.UserResetEarned(block.id)) },
+                )
+            }
+            // I39: lock it right after a bad evening, without the edit page; only lengths that tighten.
+            cardLockChoices(block, store.clock.nowWallMs()).forEach { ms ->
+                DropdownMenuItem(
+                    text = { Text("Lock ${lockDaysLabel(ms)}") },
+                    onClick = { menu = false; lockingFor = ms },
                 )
             }
             DropdownMenuItem(

@@ -548,8 +548,75 @@ function blockCard(b) {
       editable ? h("button", { class: "open", type: "button", "data-key": `open:${b.id}`, title: "Edit", onclick: () => openForm(b) }, head) : h("div", { class: "open" }, head),
       h("div", { class: "side" },
         sideAction(b) ?? statePill(cls, b.headline.text),
-        editable && h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit")))),
+        editable && h("div", { class: "tools" },
+          lockChoices(b, Date.now() + clockOffset).length > 0 && h("button", { class: "round small edit", type: "button", "data-key": `lock:${b.id}`, title: "Lock", "aria-label": `Lock ${b.name}`, onclick: () => openLock(b) }, icon("lock")),
+          h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit"))))),
     body.length > 0 && h("div", { class: "rows" }, body));
+}
+
+// ---- locking from the card (contract I39) ---------------------------------------------------
+// 1, 7 or 30 days from now, confirmed once: only an emergency unlock on the phone ends it early
+// (I40). The daemon applies it at once, since locking only tightens, and never shortens a lock.
+
+const DAY_MS = 86_400_000;
+const LOCK_DAYS = [1, 7, 30];
+const dayCount = (d) => (d === 1 ? "1 day" : `${d} days`);
+const lockUntil = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** The card's lock lengths, in days, that end later than the lock [b] has at [now]: locking only tightens. */
+function lockChoices(b, now) {
+  return LOCK_DAYS.filter((d) => !b.lockedUntilWall || now + d * DAY_MS > b.lockedUntilWall);
+}
+
+let locking = null; // { blockId, name, days: null while picking }
+let lockView = null; // { node, key }
+
+function openLock(b) {
+  locking = { blockId: b.id, name: b.name, days: null };
+  render();
+}
+
+function closeLock() {
+  locking = null;
+  render();
+}
+
+async function lockFor(days) {
+  const { blockId } = locking;
+  locking = null;
+  const result = await post("/api/lock", { blockId, days });
+  message = result.error ?? "";
+  refresh();
+}
+
+/** Shows or takes down the lock's dialog: the lengths, then the end to confirm. */
+function showLock() {
+  const want = locking && `${locking.blockId}:${locking.days}`;
+  if (lockView?.key === want) return;
+  lockView?.node.remove();
+  lockView = null;
+  if (!want) return;
+  const b = state?.blocks.find((x) => x.id === locking.blockId);
+  const now = Date.now() + clockOffset;
+  const choices = b ? lockChoices(b, now) : [];
+  const body = locking.days == null
+    ? [
+      h("p", { class: "what" }, `Lock ${locking.name}`),
+      h("div", { class: "actions" }, choices.map((d) => h("button", { class: "btn outline", type: "button", "data-key": `lockfor:${d}`, onclick: () => { locking = { ...locking, days: d }; render(); } }, dayCount(d)))),
+      h("button", { class: "btn outline", type: "button", onclick: closeLock }, "Cancel"),
+    ]
+    : [
+      h("p", { class: "what" }, `${locking.name} · until ${lockUntil.format(now + locking.days * DAY_MS)}`),
+      h("p", { class: "phrase-line" }, `Emergency unlocks left · ${state?.emergencyLeft ?? 0}`),
+      h("div", { class: "actions" },
+        h("button", { class: "btn primary", type: "button", "data-key": "lockit", onclick: () => lockFor(locking.days) }, icon("lock"), "Lock"),
+        h("button", { class: "btn outline", type: "button", onclick: () => { locking = { ...locking, days: null }; render(); } }, "Back")),
+    ];
+  const node = h("div", { class: "scrim", role: "dialog", "aria-modal": "true", "aria-label": `Lock ${locking.name}`, onkeydown: (e) => e.key === "Escape" && closeLock() },
+    h("div", { class: "modal" }, ...body));
+  lockView = { node, key: want };
+  document.body.append(node);
+  node.querySelector(".btn")?.focus();
 }
 
 // ---- the block form ------------------------------------------------------------------------
@@ -1256,6 +1323,7 @@ function render() {
   }
   if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   showWait();
+  showLock();
 }
 
 refresh();

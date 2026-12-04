@@ -232,6 +232,7 @@ h3.section, .section { margin: 0 0 12px; font-size: 14px; font-weight: 600; colo
 /* Its one allowed action, in the same place: open it, block it again. */
 .side .act { min-height: 30px; padding: 4px 12px 4px 10px; gap: 6px; font-size: 13px; }
 .side .act .icon { width: 16px; height: 16px; }
+.side .tools { display: flex; gap: 6px; }
 .side .edit { width: 28px; height: 28px; border-radius: 50%; }
 .side .edit .icon { width: 15px; height: 15px; }
 
