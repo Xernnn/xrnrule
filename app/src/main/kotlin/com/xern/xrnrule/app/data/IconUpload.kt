@@ -17,7 +17,6 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Base64
 
 /**
  * Sends the sync server the logos of what this phone's blocks name, for the laptop's page and the
@@ -155,7 +154,7 @@ class IconUpload(
             requestMethod = method
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("Authorization", "Basic " + Base64.getEncoder().encodeToString("${to.user}:${to.password}".toByteArray()))
+            setRequestProperty("Authorization", SyncLogin.authorization(to.user, to.password))
             setRequestProperty("X-Device", "phone")
         }
 
