@@ -41,11 +41,17 @@ import java.util.zip.GZIPInputStream
 @Serializable
 data class SyncStatus(val atWallMs: Long, val ok: Boolean, val message: String)
 
-class AuthException : IOException("the server refused the user name or password")
+/**
+ * The server refused the login: a wrong password or device login (401), or ([why] set) a device
+ * login it knows that doesn't reach this service or was made for another device (403).
+ */
+class AuthException(val deviceLogin: Boolean = false, val why: String? = null) :
+    IOException(why ?: "the server refused the ${if (deviceLogin) "device login" else "user name or password"}")
 
 /**
- * Basic-auth JSON over HTTPS to the two sync services. Blocking: call on [Dispatchers.IO].
- * [onServerTime] gets each answer's [serverDate] and how long the request took (I54).
+ * JSON over HTTPS to the two sync services, with the sync password (Basic) or a device login
+ * (`Bearer xrndev_…`, [DeviceLogin]). Blocking: call on [Dispatchers.IO]. [onServerTime] gets
+ * each answer's [serverDate] and how long the request took (I54).
  */
 class Http(user: String, password: String, private val onServerTime: (dateMs: Long, tookMs: Long) -> Unit = { _, _ -> }) {
     /** The password every request sends now; [login] changes it. */
@@ -61,15 +67,20 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
         .connectTimeout(Duration.ofSeconds(15))
         .build()
     @Volatile
-    private var auth = basic(user, password)
+    private var auth = DeviceLogin.authorization(user, password)
 
     /** From now on, [user] and [password]: the password file read again after a refusal ([LoginPace]). */
     fun login(user: String, password: String) {
         this.password = password
-        auth = basic(user, password)
+        auth = DeviceLogin.authorization(user, password)
     }
 
-    private fun basic(user: String, password: String) = "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
+    /** A refused login, as [AuthException]: any 401, and a device login's 403 (with the server's reason). */
+    private fun refused(status: Int, body: () -> String) {
+        val token = DeviceLogin.isToken(password)
+        if (status == 401) throw AuthException(deviceLogin = token)
+        if (status == 403 && token) throw AuthException(deviceLogin = true, why = body().trim().take(200))
+    }
 
     fun send(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), timeoutS: Long = 20): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI(url))
@@ -83,7 +94,7 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
         val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString())
         val took = (System.nanoTime() - sent) / 1_000_000
         serverDate(response.uri(), response.headers().firstValue("Date").orElse(null))?.let { onServerTime(it, took) }
-        if (response.statusCode() == 401) throw AuthException()
+        refused(response.statusCode()) { response.body().orEmpty() }
         return response
     }
 
@@ -103,7 +114,7 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
         val response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
         val took = (System.nanoTime() - sent) / 1_000_000
         serverDate(response.uri(), response.headers().firstValue("Date").orElse(null))?.let { onServerTime(it, took) }
-        if (response.statusCode() == 401) throw AuthException()
+        refused(response.statusCode()) { response.body().decodeToString() }
         val gzipped = response.headers().firstValue("Content-Encoding").orElse("").equals("gzip", ignoreCase = true)
         val bytes = if (gzipped) GZIPInputStream(response.body().inputStream()).use { it.readBytes() } else response.body()
         return response.statusCode() to bytes.decodeToString()
@@ -118,7 +129,7 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
         val publisher = if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofByteArray(body)
         if (body != null) builder.header("Content-Type", "application/octet-stream")
         val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
-        if (response.statusCode() == 401) throw AuthException()
+        refused(response.statusCode()) { response.body().decodeToString() }
         return response.statusCode() to response.body()
     }
 
@@ -598,8 +609,32 @@ object SyncPace {
 /** The sync server's time, for the clock guard to check the laptop's clock against (I54). */
 private fun serverTime(store: Store): (Long, Long) -> Unit = { date, took -> (store.clock as? ClockGuard)?.serverTime(date, took) }
 
+/**
+ * A device login (`xrndev_<id>_<secret>`, made on the server with `xrn-device`; home-server
+ * docs/device-tokens.md): one device's login to the services it names, sent as `Bearer` instead
+ * of the sync password, which opens every service. The server takes it as this laptop only when
+ * its name is the laptop's (`laptop-…`, X-Device: laptop), and it needs both xrnrule and xrnloop.
+ */
+object DeviceLogin {
+    const val PREFIX = "xrndev_"
+
+    fun isToken(secret: String): Boolean = secret.startsWith(PREFIX)
+
+    /** The Authorization header: Bearer for a device login (the user name isn't needed), else Basic. */
+    fun authorization(user: String, secret: String): String =
+        if (isToken(secret)) "Bearer $secret" else "Basic " + Base64.getEncoder().encodeToString("$user:$secret".toByteArray())
+
+    /** A refused device login in a few words: from the server's reason when it gave one (403). */
+    fun refusal(why: String?): String = when {
+        why == null -> "Device login refused"
+        "another device" in why -> "Device login made for another device: name it laptop-…"
+        "doesn't reach" in why -> "Device login doesn't reach ${why.substringAfter("doesn't reach").trim()}"
+        else -> "Device login refused ($why)"
+    }
+}
+
 fun describe(e: Exception): String = when (e) {
-    is AuthException -> "Wrong user name or password"
+    is AuthException -> if (e.deviceLogin) DeviceLogin.refusal(e.why) else "Wrong user name or password"
     is WriteFailed -> "Can't write ${e.file.name} (${e.cause?.message ?: e.cause})"
     is java.net.ConnectException, is java.net.http.HttpTimeoutException -> "Can't reach the server"
     is IOException -> "Can't reach the server (${e.message ?: e.javaClass.simpleName})"
