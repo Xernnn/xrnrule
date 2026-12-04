@@ -362,6 +362,32 @@ fun EarnedPreview() = BlockOverlayContent(
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
 
+// ---- Habit rows with their last 14 days ---------------------------------------------------------
+
+private fun marks(pattern: String) = pattern.map {
+    when (it) {
+        'x' -> com.xern.xrnrule.domain.LoopRules.DayMark.DONE
+        '~' -> com.xern.xrnrule.domain.LoopRules.DayMark.PART
+        else -> com.xern.xrnrule.domain.LoopRules.DayMark.NONE
+    }
+}
+
+@Preview(name = "Habit rows, last 14 days", widthDp = 393, heightDp = 260, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun HabitSquaresPreview() = Frame {
+    val stretch = com.xern.xrnrule.domain.Habit("stretch", "Stretch", paletteColor = 8)
+    val read = com.xern.xrnrule.domain.Habit("read", "Read", kind = com.xern.xrnrule.domain.HabitKind.COUNT, goal = 20_000, unit = "pages", paletteColor = 12)
+    val gym = com.xern.xrnrule.domain.Habit("gym", "Gym", freqNum = 3, freqDen = 7, paletteColor = 3)
+    fun item(id: String) = com.xern.xrnrule.domain.ChecklistItem(id, "social", id, 0, habitId = id)
+    Column(Modifier.padding(16.dp)) {
+        HFCard {
+            GoalRow(HabitPart.Goal(item("stretch"), stretch, 1, 0, 0, com.xern.xrnrule.domain.HabitEntry.YES_MANUAL, false, marks("xxx.xxxxx.xxxx")), { _, _ -> }, { _, _, _ -> }, { _, _ -> }, null)
+            GoalRow(HabitPart.Goal(item("read"), read, 12_000, 0, 0, 12_000, false, marks("x~xx.~xxx~~xx~")), { _, _ -> }, { _, _, _ -> }, { _, _ -> }, null)
+            GoalRow(HabitPart.Goal(item("gym"), gym, 0, 0, 0, com.xern.xrnrule.domain.HabitEntry.UNKNOWN, false, marks("x~~x~~x.....x~")), { _, _ -> }, { _, _, _ -> }, { _, _ -> }, null)
+        }
+    }
+}
+
 // ---- Brand: the top bar, the lock screen, the launcher icon, the font -----------------------------
 
 @Preview(name = "Blocks top bar", widthDp = 393, heightDp = 120, uiMode = Configuration.UI_MODE_NIGHT_YES)

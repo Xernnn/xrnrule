@@ -513,6 +513,8 @@ class LocalServer(
         val yesterday: Boolean,
         val focusing: Boolean,
         val onBreak: Boolean,
+        /** Its last 14 habit days, oldest first: DONE, PART or NONE ([BlockEngine.habitDays]), the row's squares. */
+        val days: List<String> = emptyList(),
     )
 
     @Serializable
@@ -791,6 +793,7 @@ class LocalServer(
                             yesterday = item.linkedDay == LinkedDay.YESTERDAY,
                             focusing = focus?.running == true,
                             onBreak = focus?.resumeAtWall != null,
+                            days = engine.habitDays(world, h, clock).map { it.name },
                         )
                     },
                 )
