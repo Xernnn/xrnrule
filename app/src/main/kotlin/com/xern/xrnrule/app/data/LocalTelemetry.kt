@@ -89,8 +89,16 @@ data class UsageDay(val apps: Map<String, Long> = emptyMap(), val sites: Map<Str
     val totalMs: Long get() = apps.values.sum()
 }
 
-/** The other devices' screen time by day, and their apps' names. */
-data class UsageElsewhere(val days: Map<LocalDate, UsageDay> = emptyMap(), val names: Map<String, String> = emptyMap())
+/**
+ * The other devices' screen time by day, and their apps' names; [own] is this phone's own copy on
+ * the server, kept 120 days where Android keeps its usage only so long: Insights reads it only for
+ * the stretch before the one shown, never adding it to what the phone counts itself.
+ */
+data class UsageElsewhere(
+    val days: Map<LocalDate, UsageDay> = emptyMap(),
+    val names: Map<String, String> = emptyMap(),
+    val own: Map<LocalDate, UsageDay> = emptyMap(),
+)
 
 /**
  * What other devices counted, out of a `GET /usage` answer ({"usage": {device: {"YYYY-MM-DD":
@@ -104,17 +112,18 @@ fun usageFrom(body: String, thisDevice: String): UsageElsewhere {
         (v as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it > 0 }?.let { k to it }
     }?.toMap().orEmpty()
     val days = HashMap<LocalDate, UsageDay>()
+    val own = HashMap<LocalDate, UsageDay>()
     (root["usage"] as? JsonObject)?.forEach { (device, byDay) ->
-        if (device == thisDevice) return@forEach
+        val into = if (device == thisDevice) own else days
         (byDay as? JsonObject)?.forEach { (day, use) ->
             val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return@forEach
             val o = use as? JsonObject ?: return@forEach
-            val had = days[date] ?: UsageDay()
-            days[date] = UsageDay(sum(had.apps, figures(o["apps"])), sum(had.sites, figures(o["sites"])))
+            val had = into[date] ?: UsageDay()
+            into[date] = UsageDay(sum(had.apps, figures(o["apps"])), sum(had.sites, figures(o["sites"])))
         }
     }
     val names = (root["names"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty()
-    return UsageElsewhere(days, names)
+    return UsageElsewhere(days, names, own)
 }
 
 private fun sum(a: Map<String, Long>, b: Map<String, Long>): Map<String, Long> = (a.keys + b.keys).associateWith { (a[it] ?: 0) + (b[it] ?: 0) }
