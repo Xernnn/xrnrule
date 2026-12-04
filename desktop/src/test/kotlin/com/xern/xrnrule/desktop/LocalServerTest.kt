@@ -271,6 +271,15 @@ class LocalServerTest {
         assertEquals(2, shown["phoneApps"]!!.jsonPrimitive.int)
         val habit = shown["items"]!!.jsonArray.single().jsonObject["habit"]!!.jsonObject
         assertEquals(3, habit["color"]!!.jsonPrimitive.int)
+
+        // Its last 14 days as squares, today last: ticked today, nothing before.
+        fun days() = d.getJson("/api/state")["blocks"]!!.jsonArray.single().jsonObject["items"]!!.jsonArray.single()
+            .jsonObject["habit"]!!.jsonObject["days"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(List(14) { "NONE" }, days())
+        val today = d.store.world.value.habitDay(d.clock)
+        d.postJson("/api/event", """{"type":"set","habitId":"plank","day":$today,"value":2}""")
+        d.postJson("/api/event", """{"type":"set","habitId":"plank","day":${today - 2},"value":3}""")
+        assertEquals(List(11) { "NONE" } + listOf("PART", "NONE", "DONE"), days())
     }
 
     @Test

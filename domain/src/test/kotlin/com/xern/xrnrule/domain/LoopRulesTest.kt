@@ -301,4 +301,38 @@ class LoopRulesTest {
     private companion object {
         const val E = 1e-6
     }
+
+    // ---- a habit row's squares (xrnrule) ------------------------------------------------------
+
+    @Test
+    fun aHabitRowsLastDaysAsSquares() {
+        val d = LoopRules.DayMark.DONE
+        val p = LoopRules.DayMark.PART
+        val n = LoopRules.DayMark.NONE
+        // Oldest first, today last; a skip and Loop's own tick are part of a streak, not a done day.
+        val checks = mapOf(day(0) to YES_MANUAL, day(1) to SKIP, day(2) to NO, day(3) to YES_AUTO, day(5) to YES_MANUAL)
+        assertEquals(listOf(d, n, p, n, p, d), LoopRules.lastDays(check, checks, today, 6))
+        assertEquals(14, LoopRules.lastDays(check, emptyMap(), today, 14).size)
+        // At least 2: met, some, none. At most 2: under is done, over or not logged is nothing.
+        val runs = mapOf(day(0) to 2000L, day(1) to 500L, day(2) to 0L)
+        assertEquals(listOf(n, p, d), LoopRules.lastDays(numerical(TargetType.AT_LEAST), runs, today, 3))
+        val drinks = mapOf(day(0) to 1000L, day(1) to 3000L)
+        assertEquals(listOf(n, n, d), LoopRules.lastDays(numerical(TargetType.AT_MOST), drinks, today, 3))
+    }
+
+    @Test
+    fun theEngineFillsInLoopsOwnDaysForTheSquares() {
+        val clock = FakeClock()
+        val now = clock.epochDay()
+        val gym = habit("gym", HabitKind.CHECK, freqNum = 3, freqDen = 7)
+        // Three gym days in the last week: Loop counts the whole week as kept.
+        val entries = listOf(0L, 2L, 4L).associate { back -> HabitEntry.key("gym", now - back) to HabitEntry(YES_MANUAL) }
+        val world = World(habits = listOf(gym), habitEntries = entries)
+        val days = BlockEngine().habitDays(world, gym, clock)
+        assertEquals(BlockEngine.HABIT_DAYS, days.size)
+        assertEquals(LoopRules.DayMark.DONE, days.last())
+        assertEquals(LoopRules.DayMark.PART, days[days.size - 2])
+        assertEquals(LoopRules.DayMark.DONE, days[days.size - 3])
+        assertEquals("long before: nothing", LoopRules.DayMark.NONE, days.first())
+    }
 }

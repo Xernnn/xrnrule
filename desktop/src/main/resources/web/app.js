@@ -402,6 +402,13 @@ function ruleRows(b) {
   return rows;
 }
 
+/** A habit's last days, oldest first, a square each: done in its colour, part of it faint, none grey. */
+function daySquares(days) {
+  if (!days?.length) return null;
+  return h("div", { class: "squares", "aria-label": `${days.filter((d) => d === "DONE").length} of the last ${days.length} days` },
+    days.map((d) => h("i", { class: d === "DONE" ? "done" : d === "PART" ? "part" : "" })));
+}
+
 /** A habit's glyph by its kind, as the phone's habitIcon falls back to. */
 const HABIT_GLYPH = { TIMER: "timer", COUNT: "addCircle", CHECK: "task" };
 
@@ -419,7 +426,7 @@ function habitRow(x) {
     const ticked = x.dayValue === YES_MANUAL;
     const done = ticked || x.dayValue === YES_AUTO;
     return row({
-      ...look, dim: done,
+      ...look, dim: done, strip: daySquares(x.days),
       value: x.unlock === null ? "Never opens" : x.spent > 0 && x.amount < 1 ? "Used" : null,
       action: tick(`habit:${x.id}`, done, false, () => act({ type: "set", habitId: x.id, day: x.day, value: ticked ? NO : YES_MANUAL })),
     });
@@ -436,7 +443,7 @@ function habitRow(x) {
   }
   if (x.kind === "TIMER" && (x.focusing || x.onBreak)) actions.push(ract(`end:${x.id}`, "check", "End", () => act({ type: "focusEnd" }), "ring"));
   const fraction = x.unlock ? Math.min(1, x.amount / Math.max(1, x.unlock)) : null;
-  return row({ ...look, value: toward, fraction, done: fraction === 1, action: actions });
+  return row({ ...look, value: toward, fraction, done: fraction === 1, action: actions, strip: daySquares(x.days) });
 }
 
 /**

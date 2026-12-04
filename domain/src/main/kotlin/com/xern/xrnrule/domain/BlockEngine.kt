@@ -15,6 +15,9 @@ class BlockEngine {
     companion object {
         /** How far ahead [timeLeft] counts down to blocked hours: a clock of days says nothing. */
         const val HOURS_AHEAD_MS = 24L * 60 * 60 * 1000
+
+        /** How many days a habit row shows as squares ([habitDays]). */
+        const val HABIT_DAYS = 14
     }
 
     fun reduce(world: World, event: BlockEvent, clock: Clock): Outcome {
@@ -424,6 +427,21 @@ class BlockEngine {
         val upTo = epochDay + span
         val original = (epochDay - span..upTo).mapNotNull { d -> world.entry(habit.id, d)?.let { d to it.value } }.toMap()
         return LoopRules.computeEntries(habit, original)[epochDay] ?: own
+    }
+
+    /**
+     * The last [count] habit days of [habit] up to today (§1), oldest first, as a habit row's
+     * squares ([LoopRules.lastDays]): Loop's own days filled in for a check that isn't daily
+     * included, and today's running focus timer for an amount.
+     */
+    fun habitDays(world: World, habit: Habit, clock: Clock, count: Int = HABIT_DAYS): List<LoopRules.DayMark> {
+        val today = world.habitDay(clock)
+        // An interval covering the oldest day starts at most a period before it (LoopRules.buildIntervals).
+        val span = habit.freqDen.coerceAtLeast(1) + 31L
+        val original = (today - count - span..today).mapNotNull { d -> world.entry(habit.id, d)?.let { d to it.value } }.toMap()
+        val computed = LoopRules.computeEntries(habit, original).toMutableMap()
+        if (habit.numerical) computed[today] = habitAmount(world, habit.id, today, clock)
+        return LoopRules.lastDays(habit, computed, today, count)
     }
 
     /** I23: how much of its habit a habit item has on its day; a check counts as 1. */
