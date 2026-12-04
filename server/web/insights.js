@@ -296,7 +296,12 @@ export function compute(input, { range = "week", device = "all", block = null } 
   }
   const top = [...tops.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
 
-  const screen = input.usage ? screenTime(input.usage, input.usageNames, { first, today, device, block, blocks }) : null;
+  const screen = input.usage
+    ? withBefore(
+      screenTime(input.usage, input.usageNames, { first, today, device, block, blocks }),
+      screenTime(input.usage, input.usageNames, { first: first - n, today: first - 1, device, block, blocks }),
+    )
+    : null;
 
   return { today, first, days: n, range, nowHour, figures, before, bars: barList, heat, heatMax, peak, perBlock, top, screen, timeline: timeline(inRange, blocks, zone), byId };
 }
@@ -454,6 +459,25 @@ export function screenTime(usage, names, { first, today, device = "all", block =
 
 /** Under a minute isn't a row. */
 const MIN_SHOWN = 60_000;
+
+/**
+ * Each app's and site's time in the stretch before ([prev], screenTime over yesterday, the 7 or
+ * the 30 days before), as `before` on [now]'s rows: an app by its device, a site as one. Left
+ * off when nothing of that stretch was counted, rather than "0" for days nobody counted.
+ */
+export function withBefore(now, prev) {
+  if (!prev.days.some((d) => d.total > 0) && prev.sites.length === 0) return now;
+  const apps = new Map(prev.apps.map((r) => [`${r.dev}|${r.key}`, r.ms]));
+  const sites = new Map(prev.sites.map((r) => [r.key, r.ms]));
+  return {
+    ...now,
+    apps: now.apps.map((r) => ({ ...r, before: apps.get(`${r.dev}|${r.key}`) ?? 0 })),
+    sites: now.sites.map((r) => ({ ...r, before: sites.get(r.key) ?? 0 })),
+  };
+}
+
+/** What the stretch before is called beside a row's time. */
+const BEFORE = { today: "yesterday", week: "last week", month: "30 days before" };
 
 // ---- the view ------------------------------------------------------------------------------
 
@@ -716,6 +740,7 @@ function screenCard(data, view, actions) {
             h("span", { class: "rank-name" }, r.name),
             site && devices.length > 1 && h("span", { class: "rank-devs" }, devices.filter((d) => r[d] > 0).map((d) =>
               h("span", { title: d === "phone" ? "Phone" : "Laptop" }, deviceIcon(d), duration(r[d])))),
+            r.before != null && h("span", { class: "rank-before" }, `${BEFORE[data.range] ?? "before"} ${duration(r.before)}`),
             h("b", {}, duration(r.ms))),
           h("span", { class: "rank-bar" }, h("i", { style: { width: `${(r.ms / max) * 100}%` } }))))));
   };
