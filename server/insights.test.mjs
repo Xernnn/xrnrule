@@ -385,3 +385,23 @@ test("the page has screen time only when there is a count to show", () => {
   const withUse = compute({ ...input, usage, usageNames: {} }, { range: "today" });
   assert.equal(withUse.screen.total, 135 * MIN + 20_000);
 });
+
+test("each app's and site's time comes with the stretch before's, on the devices shown", () => {
+  const input = { events: [], blocks, limits: {}, now: NOW, zone: ZONE, usage, usageNames: { zen: "Zen Browser" } };
+  // Today against yesterday: Zen 90 min, an hour the day before; Steam none then.
+  const day = compute(input, { range: "today" }).screen;
+  assert.deepEqual(day.apps.map((a) => [a.key, a.ms, a.before]), [
+    ["zen", 90 * MIN, 60 * MIN], ["steam", 30 * MIN, 0], ["com.google.android.youtube", 15 * MIN, 0],
+  ]);
+  assert.deepEqual(day.sites.find((x) => x.key === "youtube.com").before, 5 * MIN);
+  // This week against the 7 days before: day 9 had 10 h of Zen.
+  const week = compute(input, { range: "week" }).screen;
+  assert.equal(week.apps.find((a) => a.key === "zen").before, 600 * MIN);
+  assert.equal(week.sites.find((x) => x.key === "youtube.com").before, 0);
+  // Nothing counted in the 30 days before: no figure, rather than "0" for days nobody counted.
+  const month = compute(input, { range: "month" }).screen;
+  assert.equal(month.apps[0].before, undefined);
+  // On the phone alone, the laptop's day before is left out, as its rows are.
+  const phone = compute(input, { range: "today", device: "phone" }).screen;
+  assert.equal(phone.apps[0].before, undefined, "the phone had nothing yesterday");
+});

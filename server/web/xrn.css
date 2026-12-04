@@ -391,6 +391,7 @@ button.pill.go:hover { filter: brightness(1.08); }
 .rank-bar i { display: block; height: 100%; min-width: 5px; border-radius: 3px; background: var(--data); }
 .rank-devs { display: flex; gap: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rank-devs span { display: inline-flex; align-items: center; gap: 2px; }
+.rank-before { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rank-devs .dev { width: 13px; height: 13px; }
 /* Screen time: each device's figure, a column a day split by device, then the apps and the sites. */
 .st-devs { display: flex; gap: 18px; margin-bottom: 12px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
