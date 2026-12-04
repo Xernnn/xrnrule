@@ -253,4 +253,30 @@ class BlockEditsTest {
         assertEquals(listOf(0, 1, 2), list.map { it.order })
         assertTrue("taken off elsewhere meanwhile stays gone", BlockEdits.rebasedItems(was, was, was.take(1)).map { it.id } == listOf("a-i0"))
     }
+
+    @Test
+    fun lockingFromTheCardOnlyTightens() {
+        val now = 1_000_000_000L
+        val block = modeBlock("a", BlockMode.ALLOWANCE, targetSites = setOf("reddit.com"), dailyAllowanceMs = 30 * 60_000L)
+        val world = World(blocks = listOf(block))
+        assertEquals(listOf(1, 7, 30), BlockEdits.LOCK_DAYS)
+
+        val week = BlockEdits.lockFor(world, "a", now, 7 * DAY_MS)!!.block("a")!!
+        assertEquals(BlockLock(now + 7 * DAY_MS, now), week.lock)
+        assertTrue(BlockEdits.locked(week, now + 7 * DAY_MS - 1))
+        assertFalse("setting a lock is no loosening", BlockEdits.loosens(block, week))
+
+        val locked = world.copy(blocks = listOf(week))
+        assertNull("a day is shorter than the week it has: refused", BlockEdits.lockFor(locked, "a", now + 1, DAY_MS))
+        assertNull("ending when it ends already changes nothing", BlockEdits.lockFor(locked, "a", now, 7 * DAY_MS))
+        val month = BlockEdits.lockFor(locked, "a", now + 1, 30 * DAY_MS)!!.block("a")!!
+        assertEquals(BlockLock(now + 1 + 30 * DAY_MS, now + 1), month.lock)
+
+        // An old lock that's over is replaced by any new one.
+        val over = world.copy(blocks = listOf(block.copy(lock = BlockLock(now - 1, now - DAY_MS))))
+        assertEquals(now + DAY_MS, BlockEdits.lockFor(over, "a", now, DAY_MS)!!.block("a")!!.lock!!.untilWall)
+        assertNull(BlockEdits.lockFor(world, "a", now, 0))
+        assertNull(BlockEdits.lockFor(world, "a", now, -DAY_MS))
+        assertNull(BlockEdits.lockFor(world, "gone", now, DAY_MS))
+    }
 }

@@ -30,7 +30,7 @@ function load(href) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc;", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices;", page);
   return page;
 }
 
@@ -96,4 +96,15 @@ test("the laptop's page asks the daemon for an icon by its key", () => {
   const { iconSrc } = load("http://127.0.0.1:47321/");
   assert.equal(iconSrc("site:reddit.com"), "/api/icon?key=site%3Areddit.com");
   assert.equal(iconSrc("desk:net.lutris.Lutris"), "/api/icon?key=desk%3Anet.lutris.Lutris");
+});
+
+test("a block card offers to lock for 1, 7 or 30 days, only what ends later than its lock", () => {
+  const { lockChoices } = load("http://127.0.0.1:47321/");
+  const day = 86_400_000;
+  const now = 1_800_000_000_000;
+  assert.deepEqual([...lockChoices({}, now)], [1, 7, 30]);
+  assert.deepEqual([...lockChoices({ lockedUntilWall: null }, now)], [1, 7, 30]);
+  assert.deepEqual([...lockChoices({ lockedUntilWall: now + 3 * day }, now)], [7, 30]);
+  assert.deepEqual([...lockChoices({ lockedUntilWall: now + 7 * day }, now)], [30]);
+  assert.deepEqual([...lockChoices({ lockedUntilWall: now + 40 * day }, now)], []);
 });
