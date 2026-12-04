@@ -152,6 +152,25 @@ object BlockTexts {
     private fun waitSeconds(engine: BlockEngine, world: World, block: Block, clock: Clock) =
         ((engine.openWaitRemainingMs(world, block.id, clock) + 999) / 1000).coerceAtLeast(1)
 
+    /**
+     * I9: what opening [blockId]'s earned unlock spends of today's unlock time, shown beside the
+     * button before it's taken; null when it can't be opened now ([BlockEngine.redeemRejection]).
+     */
+    fun unlockCost(engine: BlockEngine, world: World, blockId: String, clock: Clock): String? {
+        if (engine.redeemRejection(world, blockId, clock) != null) return null
+        val amount = world.credits[blockId]?.amountMs ?: return null
+        return unlockCost(amount, engine.unlockCommittedMs(world, clock), world.settings.dailyCapMs)
+    }
+
+    /**
+     * "Today 15 → 30 / 60 min": today's unlock time so far ([committedMs], open unlocks at their
+     * full length, as I9 counts them), then with this unlock of [amountMs], of the daily limit.
+     */
+    fun unlockCost(amountMs: Long, committedMs: Long, capMs: Long): String {
+        fun minutes(ms: Long) = (ms.coerceAtLeast(0) + 30_000) / 60_000
+        return "Today ${minutes(committedMs)} → ${minutes(committedMs + amountMs)} / ${minutes(capMs)} min"
+    }
+
     /** What's left of [block]'s limit today, or null if it counts neither minutes nor opens. */
     fun limitLeft(engine: BlockEngine, world: World, block: Block, clock: Clock): String? = listOfNotNull(
         block.dailyAllowanceMs.takeIf { it > 0 }?.let {

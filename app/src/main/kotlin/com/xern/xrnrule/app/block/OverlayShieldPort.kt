@@ -212,6 +212,7 @@ class OverlayShieldPort(
             unlockUsedTodayMs = engine.unlockCommittedMs(world, clock), // I9: open unlocks included
             othersOpen = world.sessions.isNotEmpty(),
             dailyCapMs = world.settings.dailyCapMs,
+            unlockCost = block?.takeIf { it.state == BlockState.EARNED }?.let { BlockTexts.unlockCost(engine, world, it.id, clock) },
             goals = block?.let { world.goalInfo(it.id, engine, clock) }.orEmpty(),
             focusHabitId = world.focus?.takeIf { it.running }?.habitId,
             blockerIds = blockerIds,
@@ -463,6 +464,8 @@ class OverlayShieldPort(
         val unlockUsedTodayMs: Long = 0,
         val othersOpen: Boolean = false,
         val dailyCapMs: Long = 0,
+        /** EARNED and openable: what opening it spends of today's unlock time ("Today 15 → 30 / 60 min", I9). */
+        val unlockCost: String? = null,
         /** The blocks keeping this blocked; buying minutes is for all of them at once (I34). */
         val blockerIds: Set<String> = emptySet(),
         /** Why minutes can't be bought past it, or null if they can. */

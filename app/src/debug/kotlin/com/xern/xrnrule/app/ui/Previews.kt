@@ -349,6 +349,19 @@ fun OpenWaitPreview() = BlockOverlayContent(
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
 
+@Preview(name = "Block screen, unlock earned", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun EarnedPreview() = BlockOverlayContent(
+    ui = OverlayShieldPort.OverlayUi(
+        subject = "Instagram", pkg = "com.instagram.android", isSite = false,
+        block = sampleBlocks[1].copy(state = com.xern.xrnrule.domain.BlockState.EARNED, reward = com.xern.xrnrule.domain.Reward(15 * MIN)),
+        reason = BlockReason.HABIT,
+        items = listOf(com.xern.xrnrule.domain.ChecklistItem("t1", "social", "Stretch", 0, done = true)),
+        unlockCost = BlockTexts.unlockCost(15 * MIN, 15 * MIN, 60 * MIN),
+    ),
+    onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
+)
+
 // ---- Brand: the top bar, the lock screen, the launcher icon, the font -----------------------------
 
 @Preview(name = "Blocks top bar", widthDp = 393, heightDp = 120, uiMode = Configuration.UI_MODE_NIGHT_YES)
