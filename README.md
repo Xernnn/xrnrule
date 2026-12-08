@@ -98,7 +98,8 @@ or more of these:
 
    An unlock lasts the minutes you set (**Block again after**), as a timer or as minutes of use
    over the day (**Self paced**). All unlocks together give at most an hour a day (Settings →
-   Unlocks), counted across both devices.
+   Unlocks), counted across both devices; an earned unlock shows what it would spend of that
+   before it's taken ("Today 15 → 30 / 60 min").
 2. **Limit.** N minutes a day, N opens a day, and/or "at most N minutes in a row, then a break".
    Coming back within a minute is the same open. Optionally a few seconds' pause before each
    open, showing what's left; it opens by itself, and leaving first costs nothing. Phone and
@@ -136,7 +137,8 @@ parts of a site alone (music.youtube.com under youtube.com).
   lock. The laptop goes by the time zone the phone sets itself. A blocked app left on the phone's
   screen in picture-in-picture or a floating window loses its sound, again whenever it takes it
   back, with a notification naming it, until it's closed.
-- **Locks.** A block can be locked for 24 hours up to a year (its edit page): until then nothing
+- **Locks.** A block can be locked for 24 hours up to a year (its edit page), or for 1, 7 or 30
+  days straight from its card (the phone's long-press menu, the padlock on the laptop's): until then nothing
   that makes it easier to get past can change, on the phone or the laptop, whatever you wait or
   type, nor by writing the laptop's files or the server's copy by hand: the phone keeps its own. Bought minutes and the daily break don't get past it either, not even ones already
   running, nor does turning **Block other browsers** off for its sites, and while it holds the
@@ -173,7 +175,8 @@ parts of a site alone (music.youtube.com under youtube.com).
   hover or tap, and when in the week they come; the most tried apps and sites, and on which
   device; a row per block (tries and their trend, unlocks and time open, minutes bought, a daily
   limit's use a day against it, clean days in a row); screen time, each day's on each device, and
-  time per app and site with each device's part (with sync on, each device sends its own to your
+  time per app and site with each device's part and, in grey under it, the stretch before
+  ("last week 4 h 45 min") (with sync on, each device sends its own to your
   sync server and nowhere else, [docs/laptop-screen-time.md](docs/laptop-screen-time.md)); and a
   day-by-day history. A block has a muted tone from its place in the block list, shown only small:
   a dot before its name, its part of a bar or a day's strip, its sparkline. A habit or an unlock
@@ -185,7 +188,8 @@ parts of a site alone (music.youtube.com under youtube.com).
   padlock for its state, or its one allowed action (open an earned unlock, block it again after a
   lockdown): never an on/off switch. Then "DO ALL" and a row per thing it asks for, in the
   habit's own colour where the laptop knows it, with a thin bar and a round play button for a
-  timer; today's blocked hours as a strip with now marked. Insights leads with the blocked tries
+  timer, and a habit's last 14 days as squares (done, part, none, as Loop counts them), as on the
+  phone; today's blocked hours as a strip with now marked. Insights leads with the blocked tries
   big and the other figures under them, then the most tried apps and sites by their icons; By
   block and the history show icons too. The laptop's block page shows the site's or app's icon,
   "To unlock reddit.com, finish your habits first!" and what's left. Icons come from the phone,
@@ -203,8 +207,11 @@ extension, and serves its own page on `127.0.0.1:47321`: Blocks, Insights and Se
 blocks can be made and edited much as on the phone, and the block page where blocked apps and
 sites land. It learns which window is in front from Hyprland's event socket, or from a KWin script
 on KDE Plasma 6. `desktop/install.sh` builds it, installs it to `~/.local/share/xrnrule-desktop`
-and starts the service; `~/.config/xrnrule/desktop.properties` names the server and the login.
-A `passwordFile` there is read again after a refused login, so a new password needs no restart,
+and starts the service; `~/.config/xrnrule/desktop.properties` names the server and the login:
+the sync password, or better the laptop's own device login (`tokenFile`, a `laptop-…` token for
+xrnrule and xrnloop), which opens only those two. The phone takes its device login (`phone-…`) in
+Settings → Home server, in place of the password.
+A `passwordFile` (or `tokenFile`) there is read again after a refused login, so a new password needs no restart,
 and a wrong one is tried less and less often (a minute, then up to 15) rather than getting the
 laptop's address locked out of the server. One that isn't there at the start (the keyring not
 open yet) is named on the page and in the log as why it isn't syncing.
@@ -386,7 +393,7 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   the app also checks the hash, package and build number before installing.
 - **The app lock** keeps the app's screens to whoever can unlock the phone. It's a door, not a
   vault: blocks are enforced by the service, which doesn't wait for it.
-- **Secrets** stay where they're used: the sync password in the phone app's private storage
+- **Secrets** stay where they're used: the sync password or device login in the phone app's private storage
   (never backed up) and in a file only you can read on the laptop. `desktop/install.sh` writes
   `desktop.properties` that way; for one made before, or by hand, `chmod 600` it (the daemon
   warns when others can read it). The hardcore password exists
