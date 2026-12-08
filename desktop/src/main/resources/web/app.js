@@ -557,7 +557,7 @@ function blockCard(b) {
         sideAction(b) ?? statePill(cls, b.headline.text),
         b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection && b.unlockCost && h("span", { class: "cost" }, b.unlockCost),
         editable && h("div", { class: "tools" },
-          lockChoices(b, Date.now() + clockOffset).length > 0 && h("button", { class: "round small edit", type: "button", "data-key": `lock:${b.id}`, title: "Lock", "aria-label": `Lock ${b.name}`, onclick: () => openLock(b) }, icon("lock")),
+          lockChoices(b, Date.now() + clockOffset).length > 0 && h("button", { class: "round small edit", type: "button", "data-key": `lock:${b.id}`, title: "Lock", "aria-label": `Lock ${b.name}`, onclick: () => openLock(b) }, icon("lockClock")),
           h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit"))))),
     body.length > 0 && h("div", { class: "rows" }, body));
 }
