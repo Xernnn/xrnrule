@@ -138,7 +138,7 @@ parts of a site alone (music.youtube.com under youtube.com).
   screen in picture-in-picture or a floating window loses its sound, again whenever it takes it
   back, with a notification naming it, until it's closed.
 - **Locks.** A block can be locked for 24 hours up to a year (its edit page), or for 1, 7 or 30
-  days straight from its card (the phone's long-press menu, the padlock on the laptop's): until then nothing
+  days straight from its card (the phone's long-press menu, the padlock-with-clock button on the laptop's): until then nothing
   that makes it easier to get past can change, on the phone or the laptop, whatever you wait or
   type, nor by writing the laptop's files or the server's copy by hand: the phone keeps its own. Bought minutes and the daily break don't get past it either, not even ones already
   running, nor does turning **Block other browsers** off for its sites, and while it holds the

@@ -119,7 +119,7 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
 - **Buying minutes.** On a daily limit's or a schedule's block page, **Take N more minutes** under
   **Back** (or **Close**, for an app) starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
   day are in **Settings** on the local page (shared with the phone; easing them waits 60 s).
-- **Locking.** The padlock on a block's card locks it for 1, 7 or 30 days (only lengths that end
+- **Locking.** The padlock-with-clock button on a block's card locks it for 1, 7 or 30 days (only lengths that end
   later than a lock it has). It applies at once; only an emergency unlock on the phone ends it early.
 - **Unlocking** works as on the phone. Tick or log the habit (on the block's card, the phone, in
   xrnloop or on the habits web page: they share one habit server), tick a to-do item, or wait
