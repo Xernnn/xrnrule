@@ -338,6 +338,15 @@ class LoopRulesTest {
     }
 
     @Test
+    fun aSkipDrawsAsASkipForEveryKindOfHabit() {
+        val p = LoopRules.DayMark.PART
+        // An "at most" amount read the skip's 0.003 as under its limit, a done square.
+        assertEquals(listOf(p), LoopRules.lastDays(numerical(TargetType.AT_MOST), mapOf(today to SKIP), today, 1))
+        assertEquals(listOf(p), LoopRules.lastDays(numerical(TargetType.AT_LEAST), mapOf(today to SKIP), today, 1))
+        assertEquals(listOf(p), LoopRules.lastDays(check, mapOf(today to SKIP), today, 1))
+    }
+
+    @Test
     fun theEngineFillsInLoopsOwnDaysForTheSquares() {
         val clock = FakeClock()
         val now = clock.epochDay()
