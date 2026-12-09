@@ -298,6 +298,23 @@ class LoopRulesTest {
         assertEquals("a day not logged isn't kept", listOf(LoopRules.Streak(day(0), day(0))), atMost)
     }
 
+    @Test
+    fun aSkipKeepsAnAmountsStreakGoingButIsNeverDone() {
+        // Upstream 2ecabbb (Loop 2.3.2, StreakListTest.testGetBest_skipDoesNotBreakNumericalAtLeastStreak):
+        // a skip on an "at least" number habit was 0.003 of an amount, short of any target, so it
+        // ended the streak as a miss would.
+        val atLeast = numerical(TargetType.AT_LEAST)
+        val best = LoopRules.bestStreaks(streaks(atLeast, mapOf(today to 2000L, day(1) to SKIP, day(2) to 2000L)), 10)
+        assertEquals(1, best.size)
+        assertEquals(3, best[0].length)
+        // As before for an "at most" one and a yes/no one; a miss still ends each.
+        assertEquals(listOf(3), streaks(numerical(TargetType.AT_MOST), mapOf(today to 0L, day(1) to SKIP, day(2) to 0L)).map { it.length })
+        assertEquals(listOf(3), streaks(check, mapOf(today to YES_MANUAL, day(1) to SKIP, day(2) to YES_MANUAL)).map { it.length })
+        assertEquals(listOf(1, 1), streaks(atLeast, mapOf(today to 2000L, day(1) to NO, day(2) to 2000L)).map { it.length })
+        // A skip is never a day done, so it never opens anything (I23, I36).
+        assertEquals(false, LoopRules.succeeded(atLeast, SKIP))
+    }
+
     private companion object {
         const val E = 1e-6
     }
