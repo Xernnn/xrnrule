@@ -193,9 +193,16 @@ object LoopRules {
             value > 0
         }
 
-    /** Every streak from [from] to [to] in [computed] entries, newest first. */
+    /**
+     * Every streak from [from] to [to] in [computed] entries, newest first. A skip keeps a streak
+     * going, for a number habit as for a yes/no one (upstream Loop 2.3.2, 2ecabbb), though it never
+     * [succeeded]: a skipped day is never a day done.
+     */
     fun streaks(habit: Habit, computed: Map<Long, Long>, from: Long, to: Long): List<Streak> {
-        val days = (to downTo from).filter { succeeded(habit, computed[it] ?: HabitEntry.UNKNOWN) }
+        val days = (to downTo from).filter { day ->
+            val value = computed[day] ?: HabitEntry.UNKNOWN
+            value == HabitEntry.SKIP || succeeded(habit, value)
+        }
         if (days.isEmpty()) return emptyList()
         val out = mutableListOf<Streak>()
         var begin = days[0]
