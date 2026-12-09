@@ -235,9 +235,12 @@ object LoopRules {
         (today - count + 1..today).map { day ->
             val value = computed[day] ?: HabitEntry.UNKNOWN
             when {
+                // A skip is a skip whatever the habit's kind: never a day done, though an "at
+                // most" amount reads its 0.003 as under any limit.
+                value == HabitEntry.SKIP -> DayMark.PART
                 !habit.numerical -> when (value) {
                     HabitEntry.YES_MANUAL -> DayMark.DONE
-                    HabitEntry.YES_AUTO, HabitEntry.SKIP -> DayMark.PART
+                    HabitEntry.YES_AUTO -> DayMark.PART
                     else -> DayMark.NONE
                 }
                 succeeded(habit, value) -> DayMark.DONE
