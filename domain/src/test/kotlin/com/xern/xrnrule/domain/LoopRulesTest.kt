@@ -313,6 +313,9 @@ class LoopRulesTest {
         assertEquals(listOf(1, 1), streaks(atLeast, mapOf(today to 2000L, day(1) to NO, day(2) to 2000L)).map { it.length })
         // A skip is never a day done, so it never opens anything (I23, I36).
         assertEquals(false, LoopRules.succeeded(atLeast, SKIP))
+        // Not even under an "at most" limit, which a skip's 0.003 is, nor as a yes/no tick.
+        assertEquals(false, LoopRules.succeeded(numerical(TargetType.AT_MOST), SKIP))
+        assertEquals(false, LoopRules.succeeded(check, SKIP))
     }
 
     private companion object {

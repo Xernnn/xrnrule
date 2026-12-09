@@ -182,9 +182,15 @@ object LoopRules {
         return out
     }
 
-    /** Whether [value] counts as the habit done that day, as Loop's streaks and "completed" do. */
+    /**
+     * Whether [value] counts as the habit done that day, as Loop's streaks and "completed" do. A
+     * skip never does, whatever the habit's kind: it is stored as 3, which a yes/no habit would
+     * read as ticked and an "at most" amount as 0.003, under any limit.
+     */
     fun succeeded(habit: Habit, value: Long): Boolean =
-        if (habit.numerical) {
+        if (value == HabitEntry.SKIP) {
+            false
+        } else if (habit.numerical) {
             when (habit.targetType) {
                 TargetType.AT_LEAST -> value / 1000.0 >= habit.goal / 1000.0
                 TargetType.AT_MOST -> value != HabitEntry.UNKNOWN && value / 1000.0 <= habit.goal / 1000.0
