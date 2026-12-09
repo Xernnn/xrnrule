@@ -149,8 +149,16 @@ private fun sampleUi(events: List<InsightEvent>, range: InsightRange, device: De
     val laptopApps = if (!laptopShown) emptyMap() else inRange.flatMap { it.apps.entries }.groupBy({ it.key }, { it.value })
         .mapValues { (id, ms) -> (mapOf("zen" to "Zen Browser", "org.example.Editor" to "Editor", "steam" to "Steam")[id] ?: id) to ms.sum() }
     val laptopSites = if (!laptopShown) emptyMap() else inRange.flatMap { it.sites.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
-    val (apps, sites) = InsightsModel.topTargets(appTime, siteTime, summary.targets, sampleBlocks, blockId, laptopApps, laptopSites)
-    val phoneDays = (0L until 30L).associate { back -> InsightsModel.today(now, zone).minusDays(back) to appTime.mapValues { it.value.second / k * (8 + back % 5) / 10 } }
+    val phoneDays = (0L until 60L).associate { back -> InsightsModel.today(now, zone).minusDays(back) to appTime.mapValues { it.value.second / k * (8 + back % 5) / 10 } }
+    // The stretch before: the same made-up days, a little more on the phone and less on the laptop.
+    fun scaled(m: Map<String, Long>, num: Long) = m.mapValues { it.value * num / 10 }
+    val phoneSiteDays = phoneDays.mapValues { siteTime.mapValues { it.value / k } }
+    val before = InsightsModel.previousTime(
+        range, device, now, zone, phoneDays.mapValues { (_, m) -> scaled(m, 11) },
+        phoneSiteDays.mapValues { (_, m) -> scaled(m, 13) }, emptyMap(),
+        laptopDays.entries.associate { (day, use) -> day.minusDays(k.toLong()) to UsageDay(scaled(use.apps, 8), scaled(use.sites, 7)) },
+    )
+    val (apps, sites) = InsightsModel.topTargets(appTime, siteTime, summary.targets, sampleBlocks, blockId, laptopApps, laptopSites, before)
     return InsightsUi(
         summary = summary,
         blocks = sampleBlocks,
@@ -348,6 +356,45 @@ fun OpenWaitPreview() = BlockOverlayContent(
     ),
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
+
+@Preview(name = "Block screen, unlock earned", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun EarnedPreview() = BlockOverlayContent(
+    ui = OverlayShieldPort.OverlayUi(
+        subject = "Instagram", pkg = "com.instagram.android", isSite = false,
+        block = sampleBlocks[1].copy(state = com.xern.xrnrule.domain.BlockState.EARNED, reward = com.xern.xrnrule.domain.Reward(15 * MIN)),
+        reason = BlockReason.HABIT,
+        items = listOf(com.xern.xrnrule.domain.ChecklistItem("t1", "social", "Stretch", 0, done = true)),
+        unlockCost = BlockTexts.unlockCost(15 * MIN, 15 * MIN, 60 * MIN),
+    ),
+    onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
+)
+
+// ---- Habit rows with their last 14 days ---------------------------------------------------------
+
+private fun marks(pattern: String) = pattern.map {
+    when (it) {
+        'x' -> com.xern.xrnrule.domain.LoopRules.DayMark.DONE
+        '~' -> com.xern.xrnrule.domain.LoopRules.DayMark.PART
+        else -> com.xern.xrnrule.domain.LoopRules.DayMark.NONE
+    }
+}
+
+@Preview(name = "Habit rows, last 14 days", widthDp = 393, heightDp = 260, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun HabitSquaresPreview() = Frame {
+    val stretch = com.xern.xrnrule.domain.Habit("stretch", "Stretch", paletteColor = 8)
+    val read = com.xern.xrnrule.domain.Habit("read", "Read", kind = com.xern.xrnrule.domain.HabitKind.COUNT, goal = 20_000, unit = "pages", paletteColor = 12)
+    val gym = com.xern.xrnrule.domain.Habit("gym", "Gym", freqNum = 3, freqDen = 7, paletteColor = 3)
+    fun item(id: String) = com.xern.xrnrule.domain.ChecklistItem(id, "social", id, 0, habitId = id)
+    Column(Modifier.padding(16.dp)) {
+        HFCard {
+            GoalRow(HabitPart.Goal(item("stretch"), stretch, 1, 0, 0, com.xern.xrnrule.domain.HabitEntry.YES_MANUAL, false, marks("xxx.xxxxx.xxxx")), { _, _ -> }, { _, _, _ -> }, { _, _ -> }, null)
+            GoalRow(HabitPart.Goal(item("read"), read, 12_000, 0, 0, 12_000, false, marks("x~xx.~xxx~~xx~")), { _, _ -> }, { _, _, _ -> }, { _, _ -> }, null)
+            GoalRow(HabitPart.Goal(item("gym"), gym, 0, 0, 0, com.xern.xrnrule.domain.HabitEntry.UNKNOWN, false, marks("x~~x~~x.....x~")), { _, _ -> }, { _, _, _ -> }, { _, _ -> }, null)
+        }
+    }
+}
 
 // ---- Brand: the top bar, the lock screen, the launcher icon, the font -----------------------------
 

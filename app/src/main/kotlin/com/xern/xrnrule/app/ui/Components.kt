@@ -94,6 +94,7 @@ import com.xern.xrnrule.app.ui.theme.StatusPalette
 import com.xern.xrnrule.app.ui.theme.StatusStyle
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockState
+import com.xern.xrnrule.domain.LoopRules
 import com.xern.xrnrule.domain.Sites
 
 /** Outer padding for every screen body. */
@@ -540,6 +541,8 @@ fun HabitRow(
     note: String? = null,
     dim: Boolean = false,
     onClick: (() -> Unit)? = null,
+    /** A habit's last days as squares, oldest first, under its label. */
+    days: List<LoopRules.DayMark> = emptyList(),
     action: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -571,6 +574,10 @@ fun HabitRow(
                 Gap(4)
                 MeterBar(fraction, color = kind.color, height = 6.dp, dot = true)
             }
+            if (days.isNotEmpty()) {
+                Gap(5)
+                DaySquares(days, kind.color)
+            }
             if (note != null) {
                 Gap(2)
                 Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -579,6 +586,31 @@ fun HabitRow(
         if (action != null) {
             WGap(2)
             action()
+        }
+    }
+}
+
+/**
+ * A habit's last days, oldest first, a small square each, as Loop's history: its colour for a day
+ * it was done, faint for part of it (Loop's own tick, a skip, some of an amount), grey for none.
+ */
+@Composable
+fun DaySquares(days: List<LoopRules.DayMark>, color: Color) {
+    val none = MaterialTheme.colorScheme.surfaceVariant
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        days.forEach { mark ->
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        when (mark) {
+                            LoopRules.DayMark.DONE -> color
+                            LoopRules.DayMark.PART -> color.copy(alpha = 0.4f)
+                            LoopRules.DayMark.NONE -> none
+                        },
+                    ),
+            )
         }
     }
 }

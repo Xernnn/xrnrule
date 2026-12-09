@@ -357,6 +357,8 @@ object InsightsModel {
         blockId: String?,
         laptopApps: Map<String, Pair<String, Long>> = emptyMap(),
         laptopSites: Map<String, Long> = emptyMap(),
+        /** Time per app and per site in the stretch before, both devices shown added up; null when unknown. */
+        previous: Previous? = null,
     ): Pair<List<TopTarget>, List<TopTarget>> {
         val picked = blocks.firstOrNull { it.id == blockId }
         fun covered(target: String, site: Boolean) = picked == null || (if (site) picked.coversSite(target) else target in picked.targetApps)
@@ -383,8 +385,68 @@ object InsightsModel {
             laptopApps.mapValues { it.value.first } + appTime.mapValues { it.value.first }, site = false,
         )
         val sites = rows(bySite(siteTime), bySite(laptopSites), emptyMap(), site = true)
-        return apps to sites
+        if (previous == null) return apps to sites
+        val beforeSites = bySite(previous.sites)
+        return apps.map { it.copy(previousMs = previous.apps[it.target] ?: 0L) } to
+            sites.map { it.copy(previousMs = if (previous.sitesKnown) beforeSites[it.target] ?: 0L else null) }
     }
+
+    /**
+     * Time per app and site in the stretch before: app id or host -> ms, the devices shown added up.
+     * [sitesKnown]: whether the phone's site log reaches back that far (it keeps 31 days).
+     */
+    data class Previous(val apps: Map<String, Long>, val sites: Map<String, Long>, val sitesKnown: Boolean = true)
+
+    /**
+     * The stretch before [range] (yesterday, the week before, the 30 days before), as [Previous]:
+     * the phone's time from Android ([phoneApps]) or, where Android no longer has a day, from its
+     * own copy on the server ([phoneOwn]), the larger of the two each day and app as the server
+     * keeps it; its sites from its log ([phoneSites]) or that copy; the laptop's from the server.
+     * Null when none of it is known: no row then says "0" for a stretch nobody counted.
+     */
+    fun previousTime(
+        range: InsightRange,
+        device: DeviceFilter,
+        nowWallMs: Long,
+        zone: ZoneId,
+        phoneApps: Map<LocalDate, Map<String, Long>>,
+        phoneSites: Map<LocalDate, Map<String, Long>>,
+        phoneOwn: Map<LocalDate, UsageDay>,
+        laptop: Map<LocalDate, UsageDay>,
+        sitesKeptDays: Int = SITE_LOG_DAYS,
+    ): Previous? {
+        val today = today(nowWallMs, zone)
+        val first = today.minusDays(2L * range.days - 1)
+        val dates = (0 until range.days).map { first.plusDays(it.toLong()) }
+        val apps = HashMap<String, Long>()
+        val sites = HashMap<String, Long>()
+        var known = false
+        fun max(a: Map<String, Long>?, b: Map<String, Long>?) = (a.orEmpty().keys + b.orEmpty().keys).associateWith { maxOf(a?.get(it) ?: 0L, b?.get(it) ?: 0L) }
+        for (d in dates) {
+            if (device.shows(Device.PHONE)) {
+                val a = max(phoneApps[d], phoneOwn[d]?.apps)
+                val s = max(phoneSites[d], phoneOwn[d]?.sites)
+                if (a.isNotEmpty()) known = true
+                a.forEach { (k, ms) -> apps.merge(k, ms, Long::plus) }
+                s.forEach { (k, ms) -> sites.merge(k, ms, Long::plus) }
+            }
+            if (device.shows(Device.LAPTOP)) {
+                laptop[d]?.let { day ->
+                    if (day.apps.isNotEmpty()) known = true
+                    day.apps.forEach { (k, ms) -> apps.merge(k, ms, Long::plus) }
+                    day.sites.forEach { (k, ms) -> sites.merge(k, ms, Long::plus) }
+                }
+            }
+        }
+        if (!known) return null
+        // The phone's site log reaches back sitesKeptDays: before that only its copy on the server knows.
+        val sitesKnown = !device.shows(Device.PHONE) || !first.isBefore(today.minusDays(sitesKeptDays - 1L)) ||
+            dates.any { phoneOwn[it]?.sites?.isNotEmpty() == true }
+        return Previous(apps, sites, sitesKnown)
+    }
+
+    /** How long the phone keeps its own site log (SiteUsageLog). */
+    const val SITE_LOG_DAYS = 31
 
     /**
      * Screen time a day over [range] on the devices [device] shows: the phone's ([phoneApps],
@@ -507,6 +569,8 @@ data class TopTarget(
     val laptopOnly: Boolean = false,
     val phoneMs: Long = ms,
     val laptopMs: Long = 0,
+    /** Its time in the stretch before, on the same devices; null when nothing of that stretch is known. */
+    val previousMs: Long? = null,
 )
 
 /** A day's screen time on each device. */

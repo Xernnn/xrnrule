@@ -36,7 +36,6 @@ import com.xern.xrnrule.app.hardcore.HardcoreGuard
 import com.xern.xrnrule.app.ui.theme.LocalKinds
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEdits
-import com.xern.xrnrule.domain.BlockLock
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.EnforcementTier
 import java.time.Instant
@@ -53,6 +52,18 @@ private val LOCK_CHOICES: List<Pair<String, Long>> = listOf(
 )
 
 private const val HOUR_MS = 60L * 60 * 1000
+
+/** "1 day", "7 days": a length the card's menu locks for (BlockEdits.LOCK_DAYS). */
+fun lockDaysLabel(ms: Long): String {
+    val days = ms / (24 * HOUR_MS)
+    return if (days == 1L) "1 day" else "$days days"
+}
+
+/** The lengths the card's menu offers that would lock [block] for longer than it is now (I39: only tightening). */
+fun cardLockChoices(block: Block, nowWall: Long): List<Long> {
+    val until = block.lock?.untilWall ?: Long.MIN_VALUE
+    return BlockEdits.LOCK_DAYS.map { it * 24 * HOUR_MS }.filter { nowWall + it > until }
+}
 
 private val ThisYear = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm")
 private val OtherYear = DateTimeFormatter.ofPattern("d MMM yyyy")
@@ -95,7 +106,15 @@ fun LockPill(name: String, active: Boolean, onClick: () -> Unit) {
  * [onUnhardcore] instead, which asks for the password like any loosening.
  */
 @Composable
-fun LockDialog(block: Block, store: WorldStore, guard: HardcoreGuard, onUnhardcore: () -> Unit, onDismiss: () -> Unit) {
+fun LockDialog(
+    block: Block,
+    store: WorldStore,
+    guard: HardcoreGuard,
+    onUnhardcore: () -> Unit,
+    onDismiss: () -> Unit,
+    /** A length picked already, from the card's menu: straight to its confirmation. */
+    lengthMs: Long? = null,
+) {
     val world by store.world.collectAsStateWithLifecycle()
     val current = world.block(block.id) ?: block
     val now = store.clock.nowWallMs()
@@ -103,7 +122,7 @@ fun LockDialog(block: Block, store: WorldStore, guard: HardcoreGuard, onUnhardco
     val choices = LOCK_CHOICES.filter { (_, ms) -> now + ms > until }
     val left = BlockEdits.emergencyLeft(world)
     val hardcore = current.enforcementTier == EnforcementTier.HARDCORE
-    var picked by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var picked by remember { mutableStateOf(lengthMs?.let { lockDaysLabel(it) to it }) }
     var settingPassword by remember { mutableStateOf(false) }
 
     fun makeHardcore() {
@@ -134,17 +153,12 @@ fun LockDialog(block: Block, store: WorldStore, guard: HardcoreGuard, onUnhardco
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val at = store.clock.nowWallMs()
-                    store.edit { w ->
-                        w.copy(blocks = w.blocks.map { b ->
-                            // Never shorter than a lock set meanwhile, on this phone or another device.
-                            if (b.id == block.id && (b.lock?.untilWall ?: 0) < end) b.copy(lock = BlockLock(end, at)) else b
-                        })
-                    }
+                    // Never shorter than a lock set meanwhile, on this phone or another device.
+                    store.edit { w -> BlockEdits.lockFor(w, block.id, store.clock.nowWallMs(), choice.second) ?: w }
                     onDismiss()
                 }) { Text("Lock it") }
             },
-            dismissButton = { TextButton(onClick = { picked = null }) { Text("Back") } },
+            dismissButton = { TextButton(onClick = { if (lengthMs != null) onDismiss() else picked = null }) { Text("Back") } },
         )
         return
     }

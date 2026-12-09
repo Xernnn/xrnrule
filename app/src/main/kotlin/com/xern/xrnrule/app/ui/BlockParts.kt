@@ -10,6 +10,7 @@ import com.xern.xrnrule.domain.Habit
 import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.HabitKind
 import com.xern.xrnrule.domain.LinkedDay
+import com.xern.xrnrule.domain.LoopRules
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.World
 
@@ -46,6 +47,8 @@ sealed interface HabitPart {
         val day: Long,
         val dayValue: Long,
         val focusing: Boolean,
+        /** The habit's last days, oldest first, as squares (BlockEngine.habitDays). */
+        val days: List<LoopRules.DayMark> = emptyList(),
     ) : HabitPart {
         private val unit: Long? get() = habit?.unlockUnit
         override val done get() = item.done || unit?.let { amount >= it } == true
@@ -62,7 +65,14 @@ sealed interface HabitPart {
 }
 
 /** What the rows need to know about each habit item, by item id (I23, I36). */
-data class GoalInfo(val habit: Habit?, val amount: Long, val spent: Long, val day: Long, val dayValue: Long)
+data class GoalInfo(
+    val habit: Habit?,
+    val amount: Long,
+    val spent: Long,
+    val day: Long,
+    val dayValue: Long,
+    val days: List<LoopRules.DayMark> = emptyList(),
+)
 
 fun habitParts(
     block: Block,
@@ -82,6 +92,7 @@ fun habitParts(
                 HabitPart.Goal(
                     item, g?.habit, g?.amount ?: 0, g?.spent ?: 0, g?.day ?: 0, g?.dayValue ?: HabitEntry.UNKNOWN,
                     focusing = focusHabitId != null && focusHabitId == habitId,
+                    days = g?.days.orEmpty(),
                 )
             } else if (item.tag != null) {
                 HabitPart.Tag(item)
@@ -119,7 +130,10 @@ fun World.goalInfo(blockId: String, engine: BlockEngine, clock: Clock): Map<Stri
             item.countsGoal -> engine.checkValue(this, habit, day)
             else -> entry(habit.id, day)?.value ?: HabitEntry.UNKNOWN
         }
-        item.id to GoalInfo(habit, engine.habitAvailable(this, item, clock), item.spentOn(day), day, value)
+        item.id to GoalInfo(
+            habit, engine.habitAvailable(this, item, clock), item.spentOn(day), day, value,
+            days = habit?.let { engine.habitDays(this, it, clock) }.orEmpty(),
+        )
     }
 
 /** "DO BOTH", "DO EITHER", "DO 2 OF 3": how the rows add up, or null for a single row. */

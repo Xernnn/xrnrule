@@ -430,6 +430,17 @@ private fun EarnedActions(blockId: String, unlockMs: Long, ui: OverlayShieldPort
         enabled = ready,
         icon = Icons.Filled.LockOpen,
     )
+    // I9: what it spends of today's unlock time, before it's taken.
+    ui.unlockCost?.let { cost ->
+        Gap(6)
+        Text(
+            cost,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 /** How much of the pause before an unlock opens is left, counted from when [key] came on screen. */

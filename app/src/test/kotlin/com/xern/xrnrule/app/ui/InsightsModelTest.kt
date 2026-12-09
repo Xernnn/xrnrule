@@ -526,4 +526,44 @@ class InsightsModelTest {
         assertEquals(listOf(Segment("yt", 1), Segment("social", 2)), yesterday.split)
         assertEquals(0, history[0].tries)
     }
+
+    @Test
+    fun eachAppsTimeComesWithTheWeekBeforeOnTheDevicesShown() {
+        val today = InsightsModel.today(now, zone)
+        fun day(back: Long) = today.minusDays(back)
+        val min = 60_000L
+        // This week on the phone and the laptop; the week before from Android for the newer days,
+        // and from the phone's own copy on the server where Android no longer has them.
+        val phoneApps = mapOf(
+            day(1) to mapOf("com.example.video" to 30 * min),
+            day(8) to mapOf("com.example.video" to 40 * min, "com.example.chat" to 5 * min),
+        )
+        val phoneOwn = mapOf(
+            day(8) to UsageDay(mapOf("com.example.video" to 35 * min)), // Android's figure is the larger
+            day(12) to UsageDay(mapOf("com.example.video" to 20 * min), mapOf("video.example.com" to 15 * min)),
+        )
+        val laptop = mapOf(day(9) to UsageDay(mapOf("zen" to 60 * min), mapOf("www.video.example.com" to 10 * min)))
+        val before = InsightsModel.previousTime(InsightRange.WEEK, DeviceFilter.ALL, now, zone, phoneApps, emptyMap(), phoneOwn, laptop)!!
+        assertEquals(mapOf("com.example.video" to 60 * min, "com.example.chat" to 5 * min, "zen" to 60 * min), before.apps)
+
+        val (apps, sites) = InsightsModel.topTargets(
+            mapOf("com.example.video" to ("Video" to 30 * min)), mapOf("video.example.com" to 12 * min), emptyList(), emptyList(), null,
+            laptopApps = mapOf("zen" to ("Zen" to 20 * min)), previous = before,
+        )
+        assertEquals(mapOf("com.example.video" to 60 * min, "zen" to 60 * min), apps.associate { it.target to it.previousMs })
+        assertEquals("a host counts without www., as the rows do", 25 * min, sites.single().previousMs)
+        assertEquals("last week 1 h", previousText(apps.first { it.target == "zen" }, InsightRange.WEEK))
+        assertEquals("yesterday 1 h", previousText(apps.first { it.target == "zen" }, InsightRange.TODAY))
+
+        // Phone only: the laptop's week is left out, as its rows are.
+        val phoneOnly = InsightsModel.previousTime(InsightRange.WEEK, DeviceFilter.PHONE, now, zone, phoneApps, emptyMap(), phoneOwn, laptop)!!
+        assertEquals(null, phoneOnly.apps["zen"])
+        // Nothing known of the week before: no figure at all, rather than "0" for what wasn't counted.
+        assertNull(InsightsModel.previousTime(InsightRange.WEEK, DeviceFilter.ALL, now, zone, mapOf(day(1) to mapOf("a" to min)), emptyMap(), emptyMap(), emptyMap()))
+        assertNull(previousText(TopTarget("a", "A", false, 5 * min, 0, null), InsightRange.WEEK))
+        assertEquals("last week 0 min", previousText(TopTarget("a", "A", false, 5 * min, 0, null, previousMs = 0), InsightRange.WEEK))
+        // A month's before reaches past the phone's 31-day site log: its sites aren't known then.
+        val month = InsightsModel.previousTime(InsightRange.MONTH, DeviceFilter.PHONE, now, zone, mapOf(day(40) to mapOf("a" to min)), emptyMap(), emptyMap(), emptyMap())!!
+        assertEquals(false, month.sitesKnown)
+    }
 }

@@ -132,6 +132,7 @@ class LocalServer(
             ex.requestMethod == "POST" && path == "/api/block" -> send(ex, 200, saveBlock(body(ex)))
             ex.requestMethod == "POST" && path == "/api/block/delete" -> send(ex, 200, deleteBlock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/item" -> send(ex, 200, item(json.parseToJsonElement(body(ex)).jsonObject))
+            ex.requestMethod == "POST" && path == "/api/lock" -> send(ex, 200, lock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "GET" && path == "/api/apps" -> send(ex, 200, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(DesktopApps.App.serializer()), DesktopApps.all()))
             ex.requestMethod == "POST" && path == "/api/heartbeat" -> {
                 val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body(ex))
@@ -396,6 +397,23 @@ class LocalServer(
         }
     }
 
+    /**
+     * I39: locks a block for one of the card's lengths ([BlockEdits.LOCK_DAYS]), from now by this
+     * laptop's clock (ClockGuard, I54). Locking only tightens, so no wait: it applies at once, and
+     * a lock that already ends later stays as it is. Only the phone ends one early (I40).
+     */
+    private fun lock(body: JsonObject): String {
+        val id = body["blockId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val days = body["days"]?.jsonPrimitive?.intOrNull
+        if (days == null || days !in BlockEdits.LOCK_DAYS) return error("Lock for ${BlockEdits.LOCK_DAYS.joinToString(", ")} days.")
+        if (store.world.value.block(id) == null) return error("That block is gone.")
+        var locked = false
+        runBlocking {
+            store.edit { w -> BlockEdits.lockFor(w, id, store.clock.nowWallMs(), days * 86_400_000L)?.also { locked = true } ?: w }
+        }
+        return if (locked) "{}" else error("It's locked for longer already.")
+    }
+
     /** Deleting a block always loosens it. */
     private fun deleteBlock(body: JsonObject): String {
         val id = body["blockId"]!!.jsonPrimitive.content
@@ -495,6 +513,8 @@ class LocalServer(
         val yesterday: Boolean,
         val focusing: Boolean,
         val onBreak: Boolean,
+        /** Its last 14 habit days, oldest first: DONE, PART or NONE ([BlockEngine.habitDays]), the row's squares. */
+        val days: List<String> = emptyList(),
     )
 
     @Serializable
@@ -561,6 +581,8 @@ class LocalServer(
         val hoursMore: List<UiWindow>,
         /** I39: when its lock ends, while it is locked. */
         val lockedUntilWall: Long? = null,
+        /** I9: an earned unlock that can open now, what it spends of today's unlock time ([BlockTexts.unlockCost]). */
+        val unlockCost: String? = null,
     )
 
     /** The block page's app or site: what blocks it, and whether minutes can be bought past it (I34). */
@@ -604,6 +626,8 @@ class LocalServer(
         val phoneQuiet: String?,
         val unlockUsedMs: Long,
         val dailyCapMs: Long,
+        /** I40: emergency unlocks left, on every device together; the lock dialog shows it. */
+        val emergencyLeft: Int = Defaults.EMERGENCY_UNLOCKS,
         val sync: SyncStatus?,
         val loop: SyncStatus?,
         val syncConfigured: Boolean,
@@ -654,6 +678,7 @@ class LocalServer(
             phoneQuiet = shared.phoneQuietMs()?.let(PhoneWatch::text),
             unlockUsedMs = engine.unlockUsedTodayMs(world, clock),
             dailyCapMs = world.settings.dailyCapMs,
+            emergencyLeft = BlockEdits.emergencyLeft(world),
             sync = shared.status.value,
             loop = habitClient.status.value,
             syncConfigured = config.syncConfigured,
@@ -768,6 +793,7 @@ class LocalServer(
                             yesterday = item.linkedDay == LinkedDay.YESTERDAY,
                             focusing = focus?.running == true,
                             onBreak = focus?.resumeAtWall != null,
+                            days = engine.habitDays(world, h, clock).map { it.name },
                         )
                     },
                 )
@@ -789,6 +815,7 @@ class LocalServer(
             hoursEnd = hours?.activeWindow?.endMinuteOfDay,
             hoursMore = hours?.moreWindows.orEmpty().map { UiWindow(it.days.sorted(), it.window.startMinuteOfDay, it.window.endMinuteOfDay) },
             lockedUntilWall = b.lock?.untilWall?.takeIf { BlockEdits.locked(b, clock.nowWallMs()) },
+            unlockCost = if (b.state == BlockState.EARNED) BlockTexts.unlockCost(engine, world, b.id, clock) else null,
         )
     }
 

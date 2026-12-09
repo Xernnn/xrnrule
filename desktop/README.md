@@ -73,8 +73,16 @@ server=https://your-server
 user=you
 # A file holding just the password, read again after a refused login; or password=…
 passwordFile=~/path/to/a/file/with/the/password
+# Or, instead of user= and the password, this laptop's own device login (xrndev_…): a file
+# holding just it, read again after a refused login. Make it on the server with xrn-device,
+# named laptop-… (the server takes it only as the laptop) for xrnrule and xrnloop.
+# tokenFile=~/path/to/a/file/with/the/token
 port=47321
 ```
+
+A device login opens only xrnrule and xrnloop, where the sync password opens everything on the
+server. A refused one says why on the page: made for another device, not reaching one of the two
+services, or wrong or revoked.
 
 A comment goes on a line of its own: Java's properties files have no comment after a value, so
 `server=https://… # where…` would be a server address with the comment in it.
@@ -111,6 +119,8 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
 - **Buying minutes.** On a daily limit's or a schedule's block page, **Take N more minutes** under
   **Back** (or **Close**, for an app) starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
   day are in **Settings** on the local page (shared with the phone; easing them waits 60 s).
+- **Locking.** The padlock-with-clock button on a block's card locks it for 1, 7 or 30 days (only lengths that end
+  later than a lock it has). It applies at once; only an emergency unlock on the phone ends it early.
 - **Unlocking** works as on the phone. Tick or log the habit (on the block's card, the phone, in
   xrnloop or on the habits web page: they share one habit server), tick a to-do item, or wait
   out a timer *on the block page*: it stands in
