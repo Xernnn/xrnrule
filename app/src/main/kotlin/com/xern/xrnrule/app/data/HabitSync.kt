@@ -2,7 +2,6 @@ package com.xern.xrnrule.app.data
 
 import android.content.Context
 import android.os.PowerManager
-import android.util.Base64
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.HabitChanges
 import com.xern.xrnrule.domain.HabitRecords
@@ -179,7 +178,8 @@ class HabitSync(
     private fun api() = Api(url, settings.user, settings.password)
 
     private fun describe(e: Exception): String = when (e) {
-        is AuthException -> "Wrong user name or password"
+        is AuthException -> if (SyncLogin.isToken(settings.password)) "Device login refused" else "Wrong user name or password"
+        is SyncLogin.Refused -> e.message.orEmpty()
         is IOException -> "Can't reach the habit server (${e.message})"
         else -> "Failed: $e"
     }
@@ -187,8 +187,8 @@ class HabitSync(
     private class AuthException : IOException("login refused")
 
     /** xrnloop-sync's `/api/changes`. Blocking; called on [Dispatchers.IO]. */
-    private inner class Api(private val baseUrl: String, user: String, password: String) {
-        private val auth = "Basic " + Base64.encodeToString("$user:$password".toByteArray(), Base64.NO_WRAP)
+    private inner class Api(private val baseUrl: String, user: String, private val password: String) {
+        private val auth = SyncLogin.authorization(user, password)
 
         fun changes(since: Long, waitS: Int = 0): HabitChanges {
             // The epoch this phone knows: one that has gone back gets everyone a new one (§2.5).
@@ -229,6 +229,7 @@ class HabitSync(
             if (code == HttpURLConnection.HTTP_UNAUTHORIZED) throw AuthException()
             if (code !in 200..299) {
                 val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                SyncLogin.checkRefused(password, code) { text }
                 throw IOException("server answered $code ${text.take(120)}")
             }
         }

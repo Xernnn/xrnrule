@@ -205,4 +205,24 @@ class BlockTextsTest {
         assertEquals("1 blocked · 1 open", BlockTexts.summary(engine, world, clock))
         assertNull(BlockTexts.summary(engine, buildWorld(listOf(off), clock = clock), clock))
     }
+
+    @Test
+    fun anEarnedUnlockSaysWhatItSpendsOfTodayBeforeItsTaken() {
+        assertEquals("Today 0 → 15 / 60 min", BlockTexts.unlockCost(15 * 60_000L, 0, 60 * 60_000L))
+        assertEquals("Today 15 → 30 / 60 min", BlockTexts.unlockCost(15 * 60_000L, 15 * 60_000L, 60 * 60_000L))
+
+        // From the world: open unlocks count at their full length (I9), and the credit is what opens.
+        val clock = FakeClock()
+        val blocks = listOf("a", "b").map { checklistBlock(it, target = "com.$it", unlockMs = 20L * 60_000) }
+        var world = buildWorld(blocks, blocks.associate { it.id to items(it.id, 1) }, clock = clock)
+        assertNull("nothing earned yet", BlockTexts.unlockCost(engine, world, "a", clock))
+        for (id in listOf("a", "b")) world = engine.reduce(world, BlockEvent.ToggleChecklistItem("$id-i0", true), clock).world
+        assertEquals("Today 0 → 20 / 60 min", BlockTexts.unlockCost(engine, world, "a", clock))
+        world = engine.reduce(world, BlockEvent.Redeem("a"), clock).world
+        assertEquals("Today 20 → 40 / 60 min", BlockTexts.unlockCost(engine, world, "b", clock))
+
+        // Past the daily limit it can't be taken: the refusal says so instead.
+        val full = world.copy(settings = world.settings.copy(dailyCapMs = 30L * 60_000))
+        assertNull(BlockTexts.unlockCost(engine, full, "b", clock))
+    }
 }

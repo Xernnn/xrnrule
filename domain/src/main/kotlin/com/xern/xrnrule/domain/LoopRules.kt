@@ -193,9 +193,16 @@ object LoopRules {
             value > 0
         }
 
-    /** Every streak from [from] to [to] in [computed] entries, newest first. */
+    /**
+     * Every streak from [from] to [to] in [computed] entries, newest first. A skip keeps a streak
+     * going, for a number habit as for a yes/no one (upstream Loop 2.3.2, 2ecabbb), though it never
+     * [succeeded]: a skipped day is never a day done.
+     */
     fun streaks(habit: Habit, computed: Map<Long, Long>, from: Long, to: Long): List<Streak> {
-        val days = (to downTo from).filter { succeeded(habit, computed[it] ?: HabitEntry.UNKNOWN) }
+        val days = (to downTo from).filter { day ->
+            val value = computed[day] ?: HabitEntry.UNKNOWN
+            value == HabitEntry.SKIP || succeeded(habit, value)
+        }
         if (days.isEmpty()) return emptyList()
         val out = mutableListOf<Streak>()
         var begin = days[0]
@@ -213,6 +220,34 @@ object LoopRules {
         out += Streak(begin, end)
         return out
     }
+
+    /** A habit day as a square in a habit row's last days: its goal met, part of it, or nothing. */
+    enum class DayMark { DONE, PART, NONE }
+
+    /**
+     * The [count] habit days up to [today], oldest first, from [computed] entries
+     * ([computeEntries]): a check ticked by hand, or an amount at its goal ([succeeded]), is
+     * [DayMark.DONE]; a day Loop filled in for a check that isn't daily, a skipped day, or some of
+     * an "at least" amount is [DayMark.PART]; the rest, an "at most" amount over its goal among
+     * them, is [DayMark.NONE]. Streaks are the runs of the first two, as [streaks] counts them.
+     */
+    fun lastDays(habit: Habit, computed: Map<Long, Long>, today: Long, count: Int): List<DayMark> =
+        (today - count + 1..today).map { day ->
+            val value = computed[day] ?: HabitEntry.UNKNOWN
+            when {
+                // A skip is a skip whatever the habit's kind: never a day done, though an "at
+                // most" amount reads its 0.003 as under any limit.
+                value == HabitEntry.SKIP -> DayMark.PART
+                !habit.numerical -> when (value) {
+                    HabitEntry.YES_MANUAL -> DayMark.DONE
+                    HabitEntry.YES_AUTO -> DayMark.PART
+                    else -> DayMark.NONE
+                }
+                succeeded(habit, value) -> DayMark.DONE
+                habit.targetType == TargetType.AT_LEAST && value > 0 -> DayMark.PART
+                else -> DayMark.NONE
+            }
+        }
 
     /** Loop's "best streaks": the [limit] longest (the newer on a tie), newest first. */
     fun bestStreaks(streaks: List<Streak>, limit: Int): List<Streak> =

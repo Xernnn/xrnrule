@@ -51,6 +51,9 @@ import java.util.Properties
  *     user=you
  *     # A file holding just the password (read again after a refused login); or password=...
  *     passwordFile=~/.config/xrnrule/password
+ *     # Or this laptop's device login instead (xrndev_…, made with xrn-device as laptop-xrnrule
+ *     # for xrnrule and xrnloop): a file holding just it, read again after a refusal. Needs no user=.
+ *     # tokenFile=/run/user/1000/xrn-secret/xrnrule.token
  *     # The local page and the browser extension's door.
  *     port=47321
  *     # Only if the two services don't live at server/xrnrule, server/xrnloop:
@@ -72,17 +75,19 @@ data class Config(
     val ruleUrl: String = "$server/xrnrule",
     val loopUrl: String = "$server/xrnloop",
     val openBlockPage: Boolean = true,
-    /** Where the password came from, when `passwordFile` named it. */
+    /** Where the password came from, when `passwordFile` (or `tokenFile`) named it. */
     val passwordFile: File? = null,
-    /** A `passwordFile` named, with no `password`, that wasn't there to read: why sync is off. */
+    /** A `passwordFile` (or `tokenFile`) named, with no `password`, that wasn't there to read: why sync is off. */
     val missingPasswordFile: File? = null,
 ) {
-    val syncConfigured: Boolean get() = syncRefusal == null && ruleUrl.startsWith("http") && user.isNotEmpty() && password.isNotEmpty()
+    /** [password] is a device login (`xrndev_…`), sent as Bearer: no user name needed. */
+    val deviceLogin: Boolean get() = DeviceLogin.isToken(password)
+    val syncConfigured: Boolean get() = syncRefusal == null && ruleUrl.startsWith("http") && (user.isNotEmpty() || deviceLogin) && password.isNotEmpty()
     val localUrl: String get() = "http://127.0.0.1:$port"
 
     /**
-     * Why the daemon won't sync with the server it was given, or null. The password goes with every
-     * request (Basic auth), so over plain HTTP anyone on the way reads it; only this machine is
+     * Why the daemon won't sync with the server it was given, or null. The password (or device
+     * login) goes with every request, so over plain HTTP anyone on the way reads it; only this machine is
      * spared that. And a password file that isn't there: at login the daemon can start before the
      * keyring has written its copy, and "not syncing" with no reason sent you to a properties file
      * that was filled in.
@@ -126,9 +131,12 @@ data class Config(
             val props = Properties()
             from.takeIf { it.isFile }?.reader()?.use(props::load)
             fun path(p: String) = File(p.replaceFirst(Regex("^~(?=/|$)"), home))
-            val named = props.getProperty("passwordFile")?.trim()?.takeIf { it.isNotEmpty() }?.let(::path)
+            // A device login, when named, is what signs in: the password and its file are left alone.
+            val token = props.getProperty("tokenFile")?.trim()?.takeIf { it.isNotEmpty() }?.let(::path)
+            val named = token ?: props.getProperty("passwordFile")?.trim()?.takeIf { it.isNotEmpty() }?.let(::path)
+            val inline = props.getProperty("password")?.takeIf { token == null }
             val passwordFile = named?.takeIf { it.isFile }
-            val password = props.getProperty("password") ?: passwordFile?.readText()?.trim() ?: ""
+            val password = inline ?: passwordFile?.readText()?.trim() ?: ""
             val dataHome = System.getenv("XDG_DATA_HOME") ?: "$home/.local/share"
             val server = props.getProperty("server", "").trim().trimEnd('/')
             return Config(
@@ -140,8 +148,8 @@ data class Config(
                 ruleUrl = props.getProperty("ruleUrl")?.trim()?.trimEnd('/') ?: "$server/xrnrule",
                 loopUrl = props.getProperty("loopUrl")?.trim()?.trimEnd('/') ?: "$server/xrnloop",
                 openBlockPage = props.getProperty("openBlockPage")?.trim() != "false",
-                passwordFile = passwordFile.takeIf { props.getProperty("password") == null },
-                missingPasswordFile = named?.takeIf { passwordFile == null && props.getProperty("password") == null },
+                passwordFile = passwordFile.takeIf { inline == null },
+                missingPasswordFile = named?.takeIf { passwordFile == null && inline == null },
             )
         }
     }

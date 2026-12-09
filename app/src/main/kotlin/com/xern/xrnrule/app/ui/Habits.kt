@@ -599,6 +599,7 @@ fun GoalRow(
         label = part.name,
         value = habit?.let { habitProgressText(it, part.amount) },
         fraction = if (habit == null || !habit.numerical) null else part.fraction,
+        days = part.days,
         dim = part.done,
         note = when {
             habit == null -> "This habit was deleted. Edit the block to take it out."

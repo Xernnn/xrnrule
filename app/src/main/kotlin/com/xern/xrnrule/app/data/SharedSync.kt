@@ -3,7 +3,6 @@ package com.xern.xrnrule.app.data
 import android.content.Context
 import androidx.core.content.pm.PackageInfoCompat
 import android.os.PowerManager
-import android.util.Base64
 import androidx.core.content.edit
 import androidx.core.util.AtomicFile
 import com.xern.xrnrule.domain.BlockEvent
@@ -44,7 +43,8 @@ class SyncSettings(context: Context) {
     val url: String get() = prefs.getString(KEY_URL, "").orEmpty().trim().trimEnd('/')
     val user: String get() = prefs.getString(KEY_USER, "").orEmpty().trim()
     val password: String get() = prefs.getString(KEY_PASSWORD, "").orEmpty()
-    val isConfigured: Boolean get() = url.startsWith("http") && user.isNotEmpty() && password.isNotEmpty()
+    /** A user name and password, or a device login alone ([SyncLogin]). */
+    val isConfigured: Boolean get() = url.startsWith("http") && SyncLogin.complete(user, password)
 
     /** The newest event already sent to the server (wall ms); later ones go with the next round. */
     var eventsSentUntil: Long
@@ -327,7 +327,8 @@ class SharedSync(
     }
 
     private fun describe(e: Exception): String = when (e) {
-        is AuthException -> "Wrong user name or password"
+        is AuthException -> if (SyncLogin.isToken(settings.password)) "Device login refused" else "Wrong user name or password"
+        is SyncLogin.Refused -> e.message.orEmpty()
         is IOException -> "Can't reach the server (${e.message})"
         else -> "Failed: $e"
     }
@@ -338,8 +339,8 @@ class SharedSync(
     private class Remote(val etag: String, val text: String)
 
     /** xrnrule-sync's `/state`. Blocking; called on [Dispatchers.IO]. */
-    private inner class Api(private val baseUrl: String, user: String, password: String) {
-        private val auth = "Basic " + Base64.encodeToString("$user:$password".toByteArray(), Base64.NO_WRAP)
+    private inner class Api(private val baseUrl: String, user: String, private val password: String) {
+        private val auth = SyncLogin.authorization(user, password)
 
         /**
          * The server's copy, or null when it still is [ifNoneMatch]. With [waitS], the server
@@ -435,6 +436,7 @@ class SharedSync(
             if (code == HttpURLConnection.HTTP_UNAUTHORIZED) throw AuthException()
             if (code != HttpURLConnection.HTTP_NOT_MODIFIED && code !in 200..299) {
                 val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                SyncLogin.checkRefused(password, code) { text }
                 throw IOException("server answered $code ${text.take(120)}")
             }
         }

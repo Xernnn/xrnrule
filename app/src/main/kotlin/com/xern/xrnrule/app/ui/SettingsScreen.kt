@@ -102,6 +102,7 @@ import com.xern.xrnrule.app.data.OemAutostart
 import com.xern.xrnrule.app.data.RestartLog
 import com.xern.xrnrule.app.data.SharedSync
 import com.xern.xrnrule.app.data.SharedSyncStatus
+import com.xern.xrnrule.app.data.SyncLogin
 import com.xern.xrnrule.app.data.WorldStore
 import com.xern.xrnrule.app.data.isGranted
 import com.xern.xrnrule.app.data.settingsIntent
@@ -614,7 +615,8 @@ private fun SyncPage(shared: SharedSync, habits: HabitSync) {
         FieldBox(url, { url = it }, "https://your-server/xrnrule", keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri))
         FieldLabel("User")
         FieldBox(user, { user = it }, "User")
-        FieldLabel("Password")
+        // The sync password, or this phone's device login (xrndev_…), which needs no user name.
+        FieldLabel("Password or device login")
         FieldBox(
             password,
             { password = it },
@@ -625,7 +627,7 @@ private fun SyncPage(shared: SharedSync, habits: HabitSync) {
         Gap(20)
         PillButton(
             "Save and sync",
-            enabled = url.trim().startsWith("http") && user.isNotBlank() && password.isNotEmpty() && !busy,
+            enabled = url.trim().startsWith("http") && SyncLogin.complete(user, password) && !busy,
             onClick = {
                 settings.save(url, user, password)
                 editing = false
@@ -642,7 +644,11 @@ private fun SyncPage(shared: SharedSync, habits: HabitSync) {
         GroupCard {
             GroupRow(title = "Server", subtitle = settings.url, first = true, chevron = false)
             GroupRow(title = "Habits", subtitle = habits.url, chevron = false)
-            GroupRow(title = "User", subtitle = settings.user, chevron = false)
+            GroupRow(
+                title = "User",
+                subtitle = if (SyncLogin.isToken(settings.password)) "Device login" else settings.user,
+                chevron = false,
+            )
         }
         fun line(what: String, s: SharedSyncStatus?) = what + ": " + when {
             busy -> "syncing…"
