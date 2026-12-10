@@ -125,6 +125,8 @@ object Defaults {
     const val FUTURE_STAMP_MS = 2L * 60 * 1000
     /** I55: a held unlock ends this long after its time, by which its own device has surely ended it. */
     const val HELD_GRACE_MS = 60_000L
+    /** §2.3: how long a loosening waits, on the device it's made on and on any other that hears of it (I57). */
+    const val LOOSEN_WAIT_MS = 60_000L
 }
 
 /** When a habit reminds: [days] packs Monday..Sunday into bits 0..6, as Loop does (127 = every day). */
@@ -627,7 +629,13 @@ data class World(
     val pause: Pause? = null,
     /** Local epoch day the last break was taken; one a day (I25). */
     val lastPauseEpochDay: Long? = null,
+    /** The settings as they hold here; a loosening from elsewhere may still be waiting in [seenSettings] (I57). */
     val settings: Settings = Settings(),
+    /**
+     * I57: while a loosening from another device waits here: the shared settings as this device saw
+     * them change, oldest first, the last being what it shares ([sharedSettings]). Empty otherwise. Never shared.
+     */
+    val seenSettings: List<SeenSettings> = emptyList(),
     /** This install's id in the shared state (§2.4); empty until the app assigns one. */
     val deviceId: String = "",
     /** I42: whether this install is the phone or the laptop; null (old data) means every block holds here. Never shared. */

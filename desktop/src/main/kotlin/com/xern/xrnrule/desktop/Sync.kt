@@ -1,13 +1,14 @@
 package com.xern.xrnrule.desktop
 
-import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.HabitChanges
 import com.xern.xrnrule.domain.HabitRecords
 import com.xern.xrnrule.domain.HabitWrite
 import com.xern.xrnrule.domain.HabitWriteResult
+import com.xern.xrnrule.domain.SeenSettings
 import com.xern.xrnrule.domain.SharedState
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.sharedSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -190,7 +191,12 @@ class SharedSyncClient(
     val phoneSeenWall: Long? get() = phoneSeen?.first
 
     @Serializable
-    private data class Base(val etag: String, val state: SharedState)
+    private data class Base(
+        val etag: String,
+        val state: SharedState,
+        /** I57: the loosenings then waiting here ([World.seenSettings]), so taking a wait out of world.json by hand ends none. */
+        val seen: List<SeenSettings> = emptyList(),
+    )
 
     fun start() {
         if (!config.syncConfigured) return
@@ -233,6 +239,10 @@ class SharedSyncClient(
                 .map { SharedState.of(it).withoutUse() }
                 .distinctUntilChanged()
                 .collect { shared -> if (loadBase()?.state?.withoutUse() != shared) request() }
+        }
+        // I57: a wait begun or over goes into the base too, for the next start.
+        scope.launch {
+            store.world.map { it.seenSettings }.distinctUntilChanged().collect { seen -> if (loadBase()?.let { it.seen != seen } == true) request() }
         }
         scope.launch {
             while (true) {
@@ -312,20 +322,17 @@ class SharedSyncClient(
      *
      * The shared settings too (§2.3): one made easier in `world.json` (a shorter phrase, more
      * bought minutes, Block other browsers off) skipped the page's 60 s wait, so it is as in the
-     * base again. One made on the page offline, not yet sent, goes with it.
+     * base again. One made on the page offline, not yet sent, goes with it. And one from the phone
+     * waiting here (I57) goes on waiting from when the base says it was first seen.
      */
     suspend fun holdLocks(lostWorld: Boolean = false) {
         val base = loadBase() ?: return
         if (lostWorld) {
             System.err.println("Starting without the world: the blocks come back from ${baseFile.name}")
             store.dispatchAndGet(BlockEvent.SharedStateMerged(null, base.state))
-            return
         }
-        val settings = store.world.value.settings
-        if (BlockEdits.settingsNoLooserThan(base.state.settings, settings) != settings) {
-            store.edit { w -> w.copy(settings = BlockEdits.settingsNoLooserThan(base.state.settings, w.settings)) }
-        }
-        store.dispatchAndGet(BlockEvent.SharedStateMerged(base.state, base.state))
+        store.dispatchAndGet(BlockEvent.SettingsHeldTo(base.state.settings, base.seen))
+        if (!lostWorld) store.dispatchAndGet(BlockEvent.SharedStateMerged(base.state, base.state))
     }
 
     companion object {
@@ -341,14 +348,19 @@ class SharedSyncClient(
             val headers = if (cheap) mapOf("If-None-Match" to base!!.etag) else emptyMap()
             val got = withContext(Dispatchers.IO) { http.send("${config.ruleUrl}/state", headers = headers) }
             lastContactWall = System.currentTimeMillis()
-            if (got.statusCode() == 304) return "Up to date"
+            if (got.statusCode() == 304) {
+                // I57: a wait that ended (or a boot it went on after) since the base was written.
+                val now = store.world.value
+                if (base != null && now.sharedSettings == base.state.settings && now.seenSettings != base.seen) saveBase(base.copy(seen = now.seenSettings))
+                return "Up to date"
+            }
             check(got.statusCode() == 200) { "server answered ${got.statusCode()}" }
             val etag = got.headers().firstValue("ETag").orElse("")
             val against = SharedState.baseFor(base?.state, base?.etag, etag) // I45
             // What a device on an older xrnrule left out of the copy, it didn't change (§2.4).
             val remote = SharedState.fromServer(got.body(), against, local, json)
             val world = store.dispatchAndGet(BlockEvent.SharedStateMerged(against, remote))
-            saveBase(Base(etag, remote)) // it's all in here now; a retry mustn't undo the other side
+            saveBase(Base(etag, remote, world.seenSettings)) // it's all in here now; a retry mustn't undo the other side
             val merged = SharedState.of(world)
             // Compared with the copy as it is, so the server gets back what such a device left out.
             if (merged == json.decodeFromString(SharedState.serializer(), got.body())) return "Up to date"
@@ -357,7 +369,7 @@ class SharedSyncClient(
             }
             if (put.statusCode() == 412) return@repeat
             check(put.statusCode() == 200) { "server answered ${put.statusCode()}" }
-            saveBase(Base(put.headers().firstValue("ETag").orElse(""), merged))
+            saveBase(Base(put.headers().firstValue("ETag").orElse(""), merged, world.seenSettings))
             return "Sent"
         }
         throw IOException("the server kept changing; trying again")

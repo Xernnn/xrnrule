@@ -907,7 +907,7 @@ class LocalServer(
         }
 
     companion object {
-        const val GUARD_MS = 60_000L
+        const val GUARD_MS = Defaults.LOOSEN_WAIT_MS
 
         /** A call to the extension's door that isn't the extension's (I56). */
         private const val NOT_PAIRED = """{"error":"not paired"}"""

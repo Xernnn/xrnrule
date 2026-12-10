@@ -184,6 +184,7 @@ private const val SYNC_ALERT_MS = 60 * 60 * 1000L
 
 private fun needsTicking(world: World): Boolean =
     world.sessions.isNotEmpty() ||
+        world.seenSettings.isNotEmpty() || // I57: a loosening from the phone, waiting here
         world.pause != null ||
         world.backgroundSites.isNotEmpty() ||
         world.blocks.any { it.state == BlockState.EARNED || it.mode != BlockMode.HABIT || it.hasLimit || it.blockedHours != null } ||
