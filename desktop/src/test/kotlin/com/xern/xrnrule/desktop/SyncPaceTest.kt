@@ -4,12 +4,14 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.Clock
+import com.xern.xrnrule.domain.Settings
 import com.xern.xrnrule.domain.SharedState
 import com.xern.xrnrule.domain.World
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,6 +197,42 @@ class SyncPaceTest {
         val status = client.status.value
         assertFalse("said: $status", status?.ok ?: true)
         assertTrue(status!!.message, BASE_FILE_NAME in status.message)
+    }
+
+    @Test
+    fun i57_aLooseningThatCameByARoundWaitsThroughARestartWithoutTheWorld() {
+        // The round leaves the wait in shared-base.json too: with world.json deleted, the next
+        // start took the looser settings from the base as if they had held here already.
+        val loose = Settings(overridesPerDay = 9, blockOtherBrowsers = false)
+        val state = json.encodeToString(SharedState.serializer(), SharedState.of(World(settings = loose)))
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool() // the long poll mustn't hold up the round
+        server.createContext("/xrnrule/") { ex ->
+            when {
+                ex.requestURI.path.endsWith("/state") && "wait=" in ex.requestURI.query.orEmpty() -> Thread.sleep(5_000).also { ex.answer(304) }
+                ex.requestURI.path.endsWith("/state") && ex.requestMethod == "GET" -> ex.answer(200, state, mapOf("ETag" to "\"1\""))
+                ex.requestURI.path.endsWith("/state") -> ex.answer(200, "", mapOf("ETag" to "\"2\""))
+                else -> ex.answer(200, "{}")
+            }
+        }
+        server.start()
+        val config = Config("http://127.0.0.1:${server.address.port}", "alex", "secret", 0, dir)
+        val worldFile = File(dir, "world.json")
+        val base = File(dir, SharedSyncClient.BASE_FILE)
+        val none = Settings(overridesPerDay = 0)
+        FilePersist(worldFile, TestClock).save(World(settings = none))
+        base.writeText("""{"etag": "\"0\"", "state": ${json.encodeToString(SharedState.serializer(), SharedState.of(World(settings = none)))}}""")
+        val client = SharedSyncClient(config, Store(BlockEngine(), FilePersist(worldFile, TestClock), TestClock, scope), FileTelemetry(File(dir, "telemetry.log")), scope)
+        client.start()
+        waitFor("a round") { client.status.value?.ok == true }
+        scope.cancel()
+
+        assertTrue(worldFile.delete())
+        val persist = FilePersist(worldFile, TestClock, base)
+        val again = Store(BlockEngine(), persist, TestClock, CoroutineScope(Dispatchers.Unconfined))
+        val offline = SharedSyncClient(Config("", "", "", 0, dir), again, FileTelemetry(File(dir, "telemetry.log")), CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { again.coldStart(locks = { offline.holdLocks(persist.lostWorld) }) {} }
+        assertEquals(none, again.world.value.settings)
+        assertEquals("still what the devices share", loose, SharedState.of(again.world.value).settings)
     }
 
     private companion object {

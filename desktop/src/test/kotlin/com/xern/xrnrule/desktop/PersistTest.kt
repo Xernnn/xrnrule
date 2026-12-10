@@ -147,6 +147,30 @@ class PersistTest {
     }
 
     @Test
+    fun i57_aWaitTakenOutOfTheFileWhileStoppedGoesOnWaiting() {
+        // A loosening from the phone waiting here (I57), the daemon stopped, and world.json written
+        // as if the minute were over, or deleted: the base beside it knows the wait.
+        val (worldFile, base, server) = synced()
+        val strict = Settings(overridesPerDay = 0)
+        val loose = Settings(overridesPerDay = 9, blockOtherBrowsers = false)
+        fun start(sinceMs: Long): Settings {
+            val at = TestClock.nowMonotonicMs() - sinceMs
+            base.writeText(
+                """{"etag": "\"8\"", "state": ${json.encodeToString(SharedState.serializer(), server.copy(settings = loose))},""" +
+                    """"seen": [${listOf(strict, loose).joinToString { """{"settings": ${json.encodeToString(Settings.serializer(), it)}, "atMonotonic": $at}""" }}]}""",
+            )
+            return started(worldFile, base).settings
+        }
+        FilePersist(worldFile, TestClock).let { it.save(it.loadWorld().copy(settings = loose)) }
+        assertEquals(strict, start(sinceMs = 30_000))
+        worldFile.delete()
+        assertEquals(strict, start(sinceMs = 30_000))
+        // And it isn't lost either: the minute over, it holds, and is what the laptop shares.
+        assertEquals(loose, start(sinceMs = 60_000))
+        worldFile.parentFile.deleteRecursively()
+    }
+
+    @Test
     fun numbersBelowZeroInTheFileAreReadAsWhatTheyMean() {
         val dir = Files.createTempDirectory("xrnrule-persist").toFile()
         try {

@@ -116,7 +116,8 @@ object BlockEdits {
      * [after], a structural edit of [before] (§2.3), with each block it changed stamped at
      * [nowWall], so the later edit wins on another device (§2.4): [Block.editedAtWall] when its own
      * settings changed, [Block.checklistEditedAtWall] when its checklist did. A tick, or anything
-     * else an item records about use, is no change to the checklist.
+     * else an item records about use, is no change to the checklist. A shared setting it changed
+     * holds over a loosening of the same one still waiting here (I57).
      */
     fun stamped(before: World, after: World, nowWall: Long): World {
         val old = before.blocks.associateBy { it.id }
@@ -128,7 +129,7 @@ object BlockEdits {
                 editedAtWall = if (settings) nowWall else b.editedAtWall,
                 checklistEditedAtWall = if (checklist) nowWall else b.checklistEditedAtWall,
             )
-        })
+        }).withSettingsMadeHere(before)
     }
 
     private val blockJson = Json { encodeDefaults = true }
