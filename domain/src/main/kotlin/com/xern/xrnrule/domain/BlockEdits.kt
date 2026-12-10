@@ -116,7 +116,8 @@ object BlockEdits {
      * [after], a structural edit of [before] (§2.3), with each block it changed stamped at
      * [nowWall], so the later edit wins on another device (§2.4): [Block.editedAtWall] when its own
      * settings changed, [Block.checklistEditedAtWall] when its checklist did. A tick, or anything
-     * else an item records about use, is no change to the checklist.
+     * else an item records about use, is no change to the checklist. A shared setting it changed
+     * holds over a loosening of the same one still waiting here (I57).
      */
     fun stamped(before: World, after: World, nowWall: Long): World {
         val old = before.blocks.associateBy { it.id }
@@ -128,7 +129,7 @@ object BlockEdits {
                 editedAtWall = if (settings) nowWall else b.editedAtWall,
                 checklistEditedAtWall = if (checklist) nowWall else b.checklistEditedAtWall,
             )
-        })
+        }).withSettingsMadeHere(before)
     }
 
     private val blockJson = Json { encodeDefaults = true }
@@ -296,6 +297,26 @@ object BlockEdits {
         dailyCapMs = minOf(old.dailyCapMs, new.dailyCapMs),
         blockOtherBrowsers = old.blockOtherBrowsers || new.blockOtherBrowsers,
     )
+
+    /**
+     * [made], a settings form saved over [was], applied to [now], the settings as they are by the
+     * time it goes through (§2.3), as [rebased] does for a block: only what the form changed. The
+     * rest stays as it is now, so what another device tightened during the wait isn't put back.
+     */
+    fun settingsRebased(was: Settings, made: Settings, now: Settings): Settings {
+        fun <T> pick(field: (Settings) -> T): T = if (field(made) != field(was)) field(made) else field(now)
+        return Settings(
+            dailyCapMs = pick(Settings::dailyCapMs),
+            skewToleranceMs = pick(Settings::skewToleranceMs),
+            unlockWarningMs = pick(Settings::unlockWarningMs),
+            overridePhrase = pick(Settings::overridePhrase),
+            overrideWaitMs = pick(Settings::overrideWaitMs),
+            overrideGrantMs = pick(Settings::overrideGrantMs),
+            overridesPerDay = pick(Settings::overridesPerDay),
+            showClock = pick(Settings::showClock),
+            blockOtherBrowsers = pick(Settings::blockOtherBrowsers),
+        )
+    }
 
     /**
      * Whether loosening a block's own settings needs the guard right now. Only a lockdown that

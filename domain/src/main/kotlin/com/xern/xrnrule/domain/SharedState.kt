@@ -15,7 +15,8 @@ import kotlinx.serialization.json.JsonObject
  * [BlockEvent.SharedStateMerged] anchors them again on arrival, as a cold start does (I8).
  * Not shared here: habits and their entries (the habit server carries them, §2.5), a habit item's
  * `done` (each device works it out from its entries, I36), HABIT timer progress, the foreground,
- * the applied shield, an override waiting out its delay, the focus timer (I37).
+ * the applied shield, an override waiting out its delay, the focus timer (I37), how long a
+ * loosening from elsewhere has waited here (I57).
  */
 @Serializable
 data class SharedState(
@@ -103,7 +104,7 @@ data class SharedState(
                 lockdowns = world.lockdowns.mapValues { it.value.copy(startedAtMonotonic = 0) },
                 pause = world.pause?.copy(startedAtMonotonic = 0),
                 lastPauseEpochDay = world.lastPauseEpochDay,
-                settings = world.settings,
+                settings = world.sharedSettings, // I57: a loosening waiting here goes on as it came
                 unlockEpochDay = world.dailyUsageEpochDay,
                 unlockLog = world.unlockLog,
                 allowance = allowance,

@@ -52,6 +52,7 @@ import com.xern.xrnrule.app.hardcore.PasswordTries
 import com.xern.xrnrule.app.ui.theme.DataColor
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEdits
+import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.deleteBlock
 
@@ -103,7 +104,7 @@ fun deleteNowOrGuard(store: WorldStore, blockId: String, hardcore: Boolean, onDo
 }
 
 /** How long a SOFT block makes you wait before a loosening change goes through. */
-const val LOOSEN_WAIT_MS = 60_000L
+const val LOOSEN_WAIT_MS = Defaults.LOOSEN_WAIT_MS
 
 /**
  * Friction for loosening a block, the moment you're most likely to regret it: a 60-second wait

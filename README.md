@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.10.0 (build 34), browser extension 2.3.16.
+Phone app 0.11.0 (build 35), browser extension 2.3.16.
 
 ## Screenshots
 
@@ -132,7 +132,9 @@ parts of a site alone (music.youtube.com under youtube.com).
   phone can make a hardcore block easier, or raise the daily unlock limit: the same change
   written into the laptop's files or the server's copy is put back.
 - **Hard to talk yourself out of.** Deleting a block or making one easier (including the
-  buy-minutes settings) takes a 60-second wait, or the hardcore password. Changing the clock or
+  buy-minutes settings) takes a 60-second wait, or the hardcore password. Easier buy-minutes
+  settings, or **Block other browsers** off, wait again on the other device when they reach it,
+  so writing them into the server's copy skips nothing; tighter ones hold at once. Changing the clock or
   time zone by hand, on the phone or the laptop, doesn't reset limits, move schedules or end a
   lock. The laptop goes by the time zone the phone sets itself. A blocked app left on the phone's
   screen in picture-in-picture or a floating window loses its sound, again whenever it takes it
