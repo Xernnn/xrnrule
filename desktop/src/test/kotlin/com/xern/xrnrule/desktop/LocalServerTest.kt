@@ -452,6 +452,25 @@ class LocalServerTest {
     }
 
     @Test
+    fun settingsSavedAfterTheirWaitKeepWhatThePhoneChangedMeanwhile() {
+        // The form went whole over the settings at confirm: "Close other browsers" turned on from
+        // the phone during the minute was off again, with no wait of its own (§2.3).
+        val d = Daemon(listOf(habitOn("mine", "youtube.com")))
+        fun settings() = d.store.world.value.settings
+        runBlocking { d.store.edit { w -> w.copy(settings = w.settings.copy(blockOtherBrowsers = false)) } }
+        val token = d.postJson(
+            "/api/settings",
+            """{"phrase":"${settings().overridePhrase}","waitSec":45,"grantMin":10,"perDay":5,"showClock":true,"blockOtherBrowsers":false}""",
+        )["token"]!!.jsonPrimitive.content
+        runBlocking { d.store.edit { w -> w.copy(settings = w.settings.copy(blockOtherBrowsers = true, overrideGrantMs = 5 * 60_000L)) } }
+        d.clock.mono += LocalServer.GUARD_MS
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/confirm", """{"token":"$token"}"""))
+        assertEquals(5, settings().overridesPerDay)
+        assertTrue(settings().blockOtherBrowsers)
+        assertEquals(5 * 60_000L, settings().overrideGrantMs)
+    }
+
+    @Test
     fun routesNoPageCallsAreGone() {
         // /api/laptop (a block's laptop apps and sites) and /api/sync were left from older pages:
         // nothing called them, and the one had a guard path of its own to keep right.

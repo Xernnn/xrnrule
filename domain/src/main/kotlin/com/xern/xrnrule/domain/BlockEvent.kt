@@ -47,6 +47,12 @@ sealed interface BlockEvent {
     data class SharedStateMerged(val base: SharedState?, val remote: SharedState) : BlockEvent
 
     /**
+     * The laptop's start (I57): the shared settings as it last agreed on them, and the loosenings
+     * then waiting there; none looser, and no shorter wait, in the world read from disk counts.
+     */
+    data class SettingsHeldTo(val agreed: Settings, val seen: List<SeenSettings>) : BlockEvent
+
+    /**
      * Starts buying minutes past [blockIds], the blocks keeping one target blocked
      * ([BlockEngine.blockersOf]); the wait starts now. Ignored unless all of them can be
      * overridden ([BlockEngine.overrideRejection]). A wait already running for them goes on (I34).

@@ -249,23 +249,13 @@ class LocalServer(
             showClock = body["showClock"]?.jsonPrimitive?.booleanOrNull ?: old.showClock,
             blockOtherBrowsers = body["blockOtherBrowsers"]?.jsonPrimitive?.booleanOrNull ?: old.blockOtherBrowsers,
         )
-        val apply: suspend () -> Unit = { store.edit { w -> w.copy(settings = settingsFrom(w.settings, new)) } }
+        val apply: suspend () -> Unit = { store.edit { w -> w.copy(settings = BlockEdits.settingsRebased(old, new, w.settings)) } }
         if (!BlockEdits.settingsLoosen(old, new)) {
             runBlocking { apply() }
             return "{}"
         }
         return guarded(apply = apply)
     }
-
-    /** Only the fields this form edits, on top of whatever the settings are by the time it applies. */
-    private fun settingsFrom(current: Settings, form: Settings) = current.copy(
-        overridePhrase = form.overridePhrase,
-        overrideWaitMs = form.overrideWaitMs,
-        overrideGrantMs = form.overrideGrantMs,
-        overridesPerDay = form.overridesPerDay,
-        showClock = form.showClock,
-        blockOtherBrowsers = form.blockOtherBrowsers,
-    )
 
     // ---- actions -------------------------------------------------------------------------
 
@@ -917,7 +907,7 @@ class LocalServer(
         }
 
     companion object {
-        const val GUARD_MS = 60_000L
+        const val GUARD_MS = Defaults.LOOSEN_WAIT_MS
 
         /** A call to the extension's door that isn't the extension's (I56). */
         private const val NOT_PAIRED = """{"error":"not paired"}"""

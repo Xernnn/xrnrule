@@ -709,20 +709,9 @@ private fun UnlocksPage(world: World, deps: SettingsDeps) {
 
     SectionLabel("Buying minutes")
     BuyingMinutes(world, onSave = { new ->
-        val save = {
-            store.edit { w ->
-                w.copy(
-                    settings = w.settings.copy(
-                        overridePhrase = new.overridePhrase,
-                        overrideWaitMs = new.overrideWaitMs,
-                        overrideGrantMs = new.overrideGrantMs,
-                        overridesPerDay = new.overridesPerDay,
-                        showClock = new.showClock,
-                    ),
-                )
-            }
-        }
-        if (BlockEdits.settingsLoosen(world.settings, new)) {
+        val was = world.settings
+        val save = { store.edit { w -> w.copy(settings = BlockEdits.settingsRebased(was, new, w.settings)) } }
+        if (BlockEdits.settingsLoosen(was, new)) {
             loosen = LoosenRequest("Save these settings?", "They make buying minutes past a block easier.", hardcore = false, apply = save)
         } else {
             save()

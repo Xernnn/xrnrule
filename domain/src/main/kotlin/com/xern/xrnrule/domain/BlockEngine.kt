@@ -39,6 +39,7 @@ class BlockEngine {
             is BlockEvent.EndPause -> world.copy(pause = null)
             is BlockEvent.SharedStateMerged ->
                 adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind), clock) // I26
+            is BlockEvent.SettingsHeldTo -> world.heldTo(event.agreed, event.seen, clock.nowMonotonicMs()) // I57
             is BlockEvent.BeginOverride -> onBeginOverride(world, event, clock)
             is BlockEvent.CancelOverride -> world.copy(pendingOverride = null)
             is BlockEvent.ClaimOverride -> onClaimOverride(world, event, clock, effects)
@@ -1025,7 +1026,7 @@ class BlockEngine {
     // ---- housekeeping sweep --------------------------------------------------------
 
     private fun sweep(world: World, clock: Clock, effects: MutableList<Effect>): World {
-        var w = world
+        var w = world.settingsDue(clock.nowMonotonicMs()) // I57
         val today = clock.epochDay()
         if (today != w.dailyUsageEpochDay) {
             w = w.copy(dailyUnlockUsedMs = 0, unlockLog = emptyMap(), dailyUsageEpochDay = today)
@@ -1314,7 +1315,6 @@ class BlockEngine {
             overrideLog = if (takeOverrides) shared.overrideLog else world.overrideLog,
             emergencyLog = world.emergencyLog + shared.emergencyLog,
             lastPauseEpochDay = shared.lastPauseEpochDay,
-            settings = shared.settings,
             dailyUnlockUsedMs = if (newerDay) 0 else world.dailyUnlockUsedMs,
             dailyUsageEpochDay = if (takeUnlocks) shared.unlockEpochDay else world.dailyUsageEpochDay,
             unlockLog = if (takeUnlocks) shared.unlockLog else world.unlockLog,
@@ -1325,7 +1325,7 @@ class BlockEngine {
             // I54: this device's own zone is its to set; the server's copy only replaces one it lost.
             ownZone = listOfNotNull(world.ownZone, shared.zones[world.deviceId]).maxByOrNull { it.atWall },
             otherZones = shared.zones - world.deviceId,
-        )
+        ).withSharedSettings(shared.settings, nowMono) // I57: a loosening waits here too
     }
 
     // ---- earned elsewhere, checked on the phone (I55) ------------------------------------
