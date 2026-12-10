@@ -298,6 +298,26 @@ object BlockEdits {
     )
 
     /**
+     * [made], a settings form saved over [was], applied to [now], the settings as they are by the
+     * time it goes through (§2.3), as [rebased] does for a block: only what the form changed. The
+     * rest stays as it is now, so what another device tightened during the wait isn't put back.
+     */
+    fun settingsRebased(was: Settings, made: Settings, now: Settings): Settings {
+        fun <T> pick(field: (Settings) -> T): T = if (field(made) != field(was)) field(made) else field(now)
+        return Settings(
+            dailyCapMs = pick(Settings::dailyCapMs),
+            skewToleranceMs = pick(Settings::skewToleranceMs),
+            unlockWarningMs = pick(Settings::unlockWarningMs),
+            overridePhrase = pick(Settings::overridePhrase),
+            overrideWaitMs = pick(Settings::overrideWaitMs),
+            overrideGrantMs = pick(Settings::overrideGrantMs),
+            overridesPerDay = pick(Settings::overridesPerDay),
+            showClock = pick(Settings::showClock),
+            blockOtherBrowsers = pick(Settings::blockOtherBrowsers),
+        )
+    }
+
+    /**
      * Whether loosening a block's own settings needs the guard right now. Only a lockdown that
      * isn't running is inert; everything else is either blocking or about to. A locked block
      * (I39) always does: the guard then refuses until the lock ends.
