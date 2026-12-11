@@ -216,7 +216,9 @@ class EndToEndTest {
         val clock = object : Clock {
             var mono = 10_000_000L
             override fun nowMonotonicMs() = mono
-            override fun nowWallMs() = System.currentTimeMillis()
+            // Noon and on: ten minutes of use just after midnight would be partly yesterday's.
+            private val noon = LocalDate.now().atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            override fun nowWallMs() = noon + mono - 10_000_000L
             override fun zone(): ZoneId = ZoneId.systemDefault()
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
