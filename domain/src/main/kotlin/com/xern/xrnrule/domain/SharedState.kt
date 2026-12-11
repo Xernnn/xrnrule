@@ -79,7 +79,10 @@ data class SharedState(
 
         /** This device's view of the shared state. */
         fun of(world: World): SharedState {
-            val allowance = world.otherAllowance.mapValues { it.value.toMutableMap() }.toMutableMap()
+            // Only of blocks there are, with a limit: a deleted block's reports would otherwise go back
+            // and forth, each device keeping the other's and dropping its own (§2.4).
+            val limited = world.blocks.filter { it.hasLimit }.mapTo(HashSet()) { it.id }
+            val allowance = world.otherAllowance.filterKeys { it in limited }.mapValues { it.value.toMutableMap() }.toMutableMap()
             if (world.deviceId.isNotEmpty()) {
                 for (block in world.blocks) {
                     if (!block.hasLimit) continue
