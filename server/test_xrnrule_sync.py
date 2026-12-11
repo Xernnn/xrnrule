@@ -24,7 +24,6 @@ import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("xrnrule_sync", os.path.join(HERE, "xrnrule-sync.py"))
@@ -35,6 +34,22 @@ spec.loader.exec_module(srv)
 # The test login (both servers are started with this one user).
 RIGHT = "secret"
 WRONG = "nope"
+
+
+class ServerTest(unittest.TestCase):
+    def test_requests_that_come_together_all_wait_their_turn(self):
+        """As many as come at once are let in, also while the server is busy with another."""
+        httpd = srv.Server(("127.0.0.1", 0), srv.Handler)  # listening, and not answering yet
+        callers = []
+        try:
+            for _ in range(60):
+                callers.append(socket.create_connection(httpd.server_address, timeout=0.5))
+        finally:
+            for c in callers:
+                c.close()
+            httpd.server_close()
+        self.assertEqual(60, len(callers))
+
 
 class SyncServerTest(unittest.TestCase):
     @classmethod
@@ -53,8 +68,7 @@ class SyncServerTest(unittest.TestCase):
         srv.args = type("Args", (), {"data": os.path.join(cls.tmp.name, "data"), "users": users, "web": web})()
         srv.FAIL_DELAY_S = 0
         srv.session_key = srv.load_session_key()
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
-        cls.httpd.daemon_threads = True
+        cls.httpd = srv.Server(("127.0.0.1", 0), srv.Handler)
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
