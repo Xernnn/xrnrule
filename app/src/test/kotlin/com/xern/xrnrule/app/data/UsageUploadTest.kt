@@ -20,6 +20,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.GZIPInputStream
 
 /**
  * The phone sending its screen time ([UsageUpload]) to a made-up sync server on a free port, which
@@ -39,7 +40,9 @@ class UsageUploadTest {
                 ex.requestMethod != "POST" -> 405
                 else -> answer
             }
-            val body = ex.requestBody.readBytes().decodeToString()
+            val sent = ex.requestBody.readBytes()
+            // Gzipped, as it goes every five minutes over mobile data (the server takes both).
+            val body = if (ex.requestHeaders.getFirst("Content-Encoding") == "gzip") GZIPInputStream(sent.inputStream()).readBytes().decodeToString() else "not gzipped"
             if (code == 200) {
                 posts += body
                 devices += ex.requestHeaders.getFirst("X-Device")

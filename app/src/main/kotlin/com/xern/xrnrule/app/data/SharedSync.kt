@@ -73,7 +73,7 @@ data class SharedSyncStatus(val atWallMs: Long, val ok: Boolean, val message: St
  * (`server/xrnrule-sync.py`), so an unlock, a break or a lockdown started on the laptop holds
  * here too (contract §2.4).
  *
- * A round: read the server's copy → [BlockEvent.SharedStateMerged] (the engine merges three ways
+ * A round ([SharedRound]): read the server's copy → [BlockEvent.SharedStateMerged] (the engine merges three ways
  * against [Base], what this phone last agreed with the server, and adopts the result under the
  * store's mutex) → write the merged state back with If-Match; on 412 someone wrote first, so go
  * again. Right after adopting, the base becomes the server's copy: it is all in here now, so a
@@ -200,25 +200,15 @@ class SharedSync(
 
     private suspend fun round(): String {
         val api = Api(settings.url, settings.user, settings.password)
-        repeat(MAX_TRIES) {
-            val base = loadBase()
-            val local = SharedState.of(store.world.value)
-            // Nothing of ours to send: a conditional read, usually a bodyless 304.
-            val cheap = base != null && base.state == local
-            val remote = api.get(if (cheap) base!!.etag else null) ?: return "Up to date"
-            val against = SharedState.baseFor(base?.state, base?.etag, remote.etag) // I45
-            // What a device on an older xrnrule left out of the copy, it didn't change (§2.4).
-            val state = SharedState.fromServer(remote.text, against, local, json)
-            val world = store.dispatchAndGet(BlockEvent.SharedStateMerged(against, state))
-            saveBase(Base(remote.etag, state))
-            val merged = SharedState.of(world)
-            // Compared with the copy as it is, so the server gets back what such a device left out.
-            if (merged == json.decodeFromString(SharedState.serializer(), remote.text)) return "Up to date"
-            val etag = api.put(merged, remote.etag) ?: return@repeat // 412: someone wrote first
-            saveBase(Base(etag, merged))
-            return "Sent"
-        }
-        throw IOException("the server kept changing; will try again")
+        return SharedRound(
+            get = { ifNoneMatch -> api.get(ifNoneMatch) },
+            put = api::put,
+            base = { loadBase()?.let { it.etag to it.state } },
+            agreed = { etag, state -> saveBase(Base(etag, state)) },
+            local = { SharedState.of(store.world.value) },
+            merge = { against, state -> SharedState.of(store.dispatchAndGet(BlockEvent.SharedStateMerged(against, state))) },
+            json = json,
+        ).run()
     }
 
     /**
@@ -335,9 +325,6 @@ class SharedSync(
 
     private class AuthException : IOException("login refused")
 
-    /** The server's copy as it came: read with [SharedState.fromServer]. */
-    private class Remote(val etag: String, val text: String)
-
     /** xrnrule-sync's `/state`. Blocking; called on [Dispatchers.IO]. */
     private inner class Api(private val baseUrl: String, user: String, private val password: String) {
         private val auth = SyncLogin.authorization(user, password)
@@ -370,10 +357,14 @@ class SharedSync(
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.setRequestProperty("If-Match", ifMatch)
-                conn.outputStream.use { it.write(json.encodeToString(SharedState.serializer(), state).encodeToByteArray()) }
+                // Every minute a limit is being used up, it goes: gzipped, a quarter of it does.
+                conn.setRequestProperty("Content-Encoding", "gzip")
+                val body = gzipped(json.encodeToString(SharedState.serializer(), state).encodeToByteArray())
+                conn.outputStream.use { it.write(body) }
                 val code = conn.responseCode
                 if (code == HttpURLConnection.HTTP_PRECON_FAILED) return null
                 check(conn, code)
+                conn.inputStream.use { it.readBytes() } // read to its end, the connection serves the next request
                 return conn.getHeaderField("ETag").orEmpty()
             } finally {
                 conn.disconnect()
@@ -448,7 +439,6 @@ class SharedSync(
         private const val DEVICE = "phone"
         private const val CHANGE_DEBOUNCE_MS = 1_000L
         private const val PERIOD_MS = 60_000L
-        private const val MAX_TRIES = 4
         private const val TIMEOUT_MS = 15_000
         private const val WATCH_WAIT_S = 25
         private const val WATCH_RETRY_MS = 5_000L
