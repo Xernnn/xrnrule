@@ -313,6 +313,11 @@ thống nhất được: không bao giờ có một bản ghi mà một máy c�
 lại mãi (đã xảy ra ngày 2026-11-05 với bản ghi 0 ms của laptop; và với bản ghi "ngày mai" của một
 laptop khởi động với đồng hồ nhanh 11 giờ, thắng mọi vòng tới tận ngày đó, nên phần đã dùng hôm nay
 không bao giờ được tính).
+Chỉ chiếu bản ghi của những block còn có và có hạn mức: bản ghi của một block đã xóa (hay đã bỏ hạn
+mức) thì không máy nào chiếu nữa, kể cả bản của máy khác, nên nó rời server sau một lần ghi. Trước
+đó mỗi máy giữ bản của máy kia mà bỏ bản của chính nó, và hai máy ghi qua lại mỗi phút (thấy ngày
+2026-12-12). Test: `SharedStateTest.allowance_aDeletedBlocksReportsGoAndTheDevicesSettle`,
+`allowance_reportsOfABlockGoneBeforeThisDeviceCameAreDroppedToo`.
 
 **Máy đã đi** (cài lại, id mới): bản ghi của một máy mà ngày (`dayStartWall`) sau ngày mới nhất của
 block đó quá 30 ngày (`Defaults.GONE_DEVICE_MS`) thì bỏ khi trộn. Ngày mới nhất chỉ tính trong những

@@ -554,6 +554,54 @@ class SharedStateTest {
     }
 
     @Test
+    fun allowance_aDeletedBlocksReportsGoAndTheDevicesSettle() {
+        // A block deleted with both devices' reports on the server: each kept the other's report and
+        // dropped its own, so the two wrote it back and forth every minute (found 2026-12-12).
+        val server = FakeServer()
+        val clock = FakeClock()
+        val blocks = listOf(modeBlock("a1", BlockMode.ALLOWANCE, dailyAllowanceMs = 30L * 60_000), modeBlock("a2", BlockMode.ALLOWANCE, dailyAllowanceMs = 30L * 60_000))
+        val phone = Device("phone", buildWorld(blocks, clock = clock), clock)
+        val laptop = Device("laptop", buildWorld(blocks, clock = clock), clock)
+        repeat(2) {
+            phone.sync(server)
+            laptop.sync(server)
+        }
+        assertEquals(setOf("phone", "laptop"), server.state.allowance.getValue("a1").keys)
+
+        phone.world = phone.world.deleteBlock("a1")
+        repeat(3) {
+            phone.sync(server)
+            laptop.sync(server)
+        }
+        assertFalse("settled", phone.sync(server))
+        assertFalse("settled", laptop.sync(server))
+        assertEquals(setOf("a2"), server.state.allowance.keys)
+        assertEquals(setOf("phone", "laptop"), server.state.allowance.getValue("a2").keys)
+    }
+
+    @Test
+    fun allowance_reportsOfABlockGoneBeforeThisDeviceCameAreDroppedToo() {
+        // As on the owner's server: four devices' reports, two of them from installs before the
+        // current ones, of a block that no longer exists.
+        val server = FakeServer()
+        val clock = FakeClock()
+        val block = modeBlock("a2", BlockMode.ALLOWANCE, dailyAllowanceMs = 30L * 60_000)
+        val day = clock.startOfLocalDayMs()
+        val gone = mapOf("old-laptop" to AllowanceUse(day - 15 * 86_400_000L, 0), "old-phone" to AllowanceUse(day - 14 * 86_400_000L, 0),
+            "phone" to AllowanceUse(day, 60_000), "laptop" to AllowanceUse(day, 0))
+        val phone = Device("phone", buildWorld(listOf(block), clock = clock), clock)
+        val laptop = Device("laptop", buildWorld(listOf(block), clock = clock), clock)
+        server.write(SharedState.of(phone.world).let { it.copy(allowance = it.allowance + ("a1" to gone)) })
+        repeat(2) {
+            phone.sync(server)
+            laptop.sync(server)
+        }
+        assertFalse("settled", phone.sync(server))
+        assertFalse("settled", laptop.sync(server))
+        assertEquals(setOf("a2"), server.state.allowance.keys)
+    }
+
+    @Test
     fun roundTripsThroughJson() {
         val json = Json { encodeDefaults = true }
         val state = SharedState(
