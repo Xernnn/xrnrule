@@ -71,6 +71,13 @@ dependencies {
 // A failed test's message in full, not only its class and line: AppJsTest's message is everything
 // node printed, and on CI the console is the only place to read it.
 tasks.test {
+    // The tests' own temporary folders go in one that is gone after the run: some 150 a run stayed
+    // in /tmp. Its path is short, because IdleWatchTest's sockets have 108 letters for theirs, and
+    // this checkout's own each time, so the last results still count as up to date.
+    val scratch = File(System.getProperty("java.io.tmpdir"), "xt-${Integer.toHexString(rootDir.path.hashCode())}")
+    doFirst { scratch.mkdirs() }
+    systemProperty("java.io.tmpdir", scratch.path)
+    doLast { scratch.deleteRecursively() }
     testLogging {
         events("failed")
         exceptionFormat = TestExceptionFormat.FULL

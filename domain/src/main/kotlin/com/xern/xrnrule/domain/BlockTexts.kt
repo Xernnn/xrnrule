@@ -132,7 +132,8 @@ object BlockTexts {
         val why = when (engine.blockReason(world, block, clock)) {
             null, BlockReason.HABIT -> return null
             BlockReason.LOCKDOWN -> "Locked down"
-            BlockReason.HOURS -> "Blocked hours"
+            // A block with no hours of its own isn't in any: it's the same words it was set with.
+            BlockReason.HOURS -> if ((block.blockedHours ?: block.schedule) == Schedule.ALWAYS) schedule(Schedule.ALWAYS) else "Blocked hours"
             BlockReason.BREAK -> "A break after ${duration(block.sessionMs)} in a row"
             BlockReason.LIMIT -> when {
                 engine.dailyLimitReached(world, block, clock) -> "Today's ${duration(block.dailyAllowanceMs)} is used up"

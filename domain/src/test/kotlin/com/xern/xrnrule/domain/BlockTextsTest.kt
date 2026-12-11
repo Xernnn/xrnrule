@@ -131,6 +131,15 @@ class BlockTextsTest {
         assertEquals(BlockTexts.Back("Back at 17:00", "Blocked hours · 5 h to go"), BlockTexts.back(engine, world, block, clock))
     }
 
+    // It said "Blocked hours", of a block that has none.
+    @Test
+    fun aBlockThatNeverOpensSaysAllTheTime() {
+        val clock = FakeClock()
+        val block = strict(schedule = Schedule.ALWAYS)
+        val world = buildWorld(listOf(block), clock = clock)
+        assertEquals(BlockTexts.Back("Blocked for now", "All the time"), BlockTexts.back(engine, world, block, clock))
+    }
+
     @Test
     fun aSpentLimitIsBackAtMidnight() {
         val clock = FakeClock()
