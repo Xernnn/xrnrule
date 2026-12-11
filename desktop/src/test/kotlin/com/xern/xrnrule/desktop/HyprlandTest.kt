@@ -216,10 +216,13 @@ class HyprlandTest {
             val bus = Calls()
             var connections = 0
             val env = mapOf("XDG_RUNTIME_DIR" to runtime.path, "HYPRLAND_INSTANCE_SIGNATURE" to "sig")
-            HyprlandWindows(Hyprland.Sockets(env)).start(bus) { connections++ }
+            val windows = HyprlandWindows(Hyprland.Sockets(env))
+            assertEquals(false, windows.watching())
+            windows.start(bus) { connections++ }
 
             // On connecting: every window, then the one in front.
             waitFor("the first listing") { bus.calls.size >= 2 && hypr.listening == 1 }
+            assertEquals(true, windows.watching())
             assertEquals(listOf("Added zen 10", "Activated zen 10"), bus.calls.toList())
             assertEquals(1, connections)
 
@@ -253,6 +256,11 @@ class HyprlandTest {
             hypr.emit("openwindow>>ccc,1,foot,foot")
             waitFor("the new window") { "Added foot 30" in bus.calls }
             assertEquals(listOf("Removed 10", "Added foot 30"), bus.calls.toList())
+
+            // Gone for good: the page warns again, however often windows were reported before.
+            hypr.stop()
+            hypr.dropListeners()
+            waitFor("no more watching") { !windows.watching() }
         } finally {
             hypr.stop()
             runtime.deleteRecursively()

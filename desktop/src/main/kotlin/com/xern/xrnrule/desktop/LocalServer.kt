@@ -674,7 +674,8 @@ class LocalServer(
             syncConfigured = config.syncConfigured,
             syncOff = config.syncRefusal,
             habitsUrl = if (config.syncConfigured) "${config.loopUrl}/" else null,
-            kwinSeenAgoMs = enforcer.kwinSeenAtMs.takeIf { it > 0 }?.let { System.currentTimeMillis() - it },
+            // Losing Hyprland reports once more (nothing in front), so having been seen doesn't say it is still there.
+            kwinSeenAgoMs = enforcer.kwinSeenAtMs.takeIf { it > 0 && enforcer.windowSystem.watching() != false }?.let { System.currentTimeMillis() - it },
             windowSystem = enforcer.windowSystem.name,
             extensionMissing = foreground.extensionMissing() && world.blocks.any { it.targetSites.isNotEmpty() },
             summary = BlockTexts.summary(engine, world, clock),

@@ -36,6 +36,9 @@ interface WindowSystem {
 
     fun screenLocked(): Boolean
 
+    /** Whether windows are being reported now: false once the compositor went away. Null when that can't be told. */
+    fun watching(): Boolean? = null
+
     companion object {
         /**
          * Hyprland when this session is one (its instance signature is set), or when a service
@@ -200,6 +203,8 @@ class HyprlandWindows(
 
     /** Which close command this Hyprland takes, once one has worked. */
     @Volatile private var closeStyle = -1
+
+    override fun watching(): Boolean = dir != null
 
     override fun start(bus: DesktopBus, connected: () -> Unit): Boolean {
         this.bus = bus
