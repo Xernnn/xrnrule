@@ -93,7 +93,7 @@ class UsageUpload(
     private fun account(to: IconUpload.Server) = "${to.url}\n${to.user}"
 
     private fun post(to: IconUpload.Server, body: String) {
-        val bytes = body.encodeToByteArray()
+        val bytes = gzipped(body.encodeToByteArray())
         val conn = (URL("${to.url}/usage").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = TIMEOUT_MS
@@ -103,11 +103,13 @@ class UsageUpload(
             setRequestProperty("Authorization", SyncLogin.authorization(to.user, to.password))
             setRequestProperty("X-Device", DEVICE)
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Content-Encoding", "gzip")
         }
         try {
             conn.outputStream.use { it.write(bytes) }
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("server answered $code")
+            conn.inputStream.use { it.readBytes() } // read to its end, the connection serves the next request
         } finally {
             conn.disconnect()
         }
