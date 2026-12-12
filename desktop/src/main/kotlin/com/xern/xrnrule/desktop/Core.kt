@@ -15,6 +15,8 @@ import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.applyOutcome
 import com.xern.xrnrule.domain.withoutBookkeeping
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -154,6 +156,22 @@ data class Config(
         }
     }
 }
+
+/**
+ * The login file the daemon started without: at login it can come up before the keyring has written
+ * its copy (`syncRefusal` names the file). [Config] is read once, so sync stayed off until a restart.
+ * Watches for the file and calls [restart] once it is there; Main ends the daemon, and its systemd unit
+ * (Restart=always) starts it again within seconds, now syncing. Null when nothing is missing.
+ */
+fun watchLateLogin(config: Config, scope: CoroutineScope, checkMs: Long = LATE_LOGIN_CHECK_MS, restart: () -> Unit): Job? {
+    val file = config.missingPasswordFile ?: return null
+    return scope.launch {
+        while (!file.isFile) delay(checkMs)
+        restart()
+    }
+}
+
+const val LATE_LOGIN_CHECK_MS = 5_000L
 
 /**
  * Wall time is the system clock; "monotonic" is CLOCK_BOOTTIME from `/proc/uptime`, which,
