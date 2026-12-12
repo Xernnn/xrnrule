@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-policies>
-        <!-- Being an active admin is what blocks uninstall. Deactivating it is reached through
-             Settings, which the hardcore guard covers while a hardcore block holds
-             (SettingsGuardOverlay). -->
-        <force-lock />
-        <watch-login />
-    </uses-policies>
+    <!-- Being an active admin is what blocks uninstall, so it asks for no policy: nothing here locks
+         the screen or reads unlock attempts. Deactivating it is reached through Settings, which the
+         hardcore guard covers while a hardcore block holds (SettingsGuardOverlay). -->
+    <uses-policies />
 </device-admin>
