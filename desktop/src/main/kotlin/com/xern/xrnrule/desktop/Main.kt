@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlin.system.exitProcess
 
 /**
  * xrnrule on the laptop: the same engine as the phone, enforcing the same shared blocks on
@@ -74,6 +75,10 @@ fun main() = runBlocking {
     }
     shared.start()
     habits.start()
+    watchLateLogin(config, scope) {
+        System.err.println("xrnrule-desktop: ${config.missingPasswordFile?.path} is there now; starting again to sync")
+        exitProcess(0)
+    }
     IdleWatch({ IdleWatch.socketOf() }, clock, usage::idle, usage::active).start()
     serverIcons.start(shared.status)
     Runtime.getRuntime().addShutdownHook(
