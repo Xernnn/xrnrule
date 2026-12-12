@@ -13,6 +13,7 @@ import com.xern.xrnrule.domain.TriggerUnit
 import com.xern.xrnrule.domain.World
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -24,6 +25,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class DesktopTest {
 
@@ -385,6 +388,29 @@ class DesktopTest {
         assertTrue(Config.load(props).syncConfigured)
         props.writeText("server=https://example.org/\nuser=you\npassword=secret\npasswordFile=${File(dir, "gone").path}\n")
         assertEquals(null, Config.load(props).syncRefusal)
+    }
+
+    @Test
+    fun aLoginFileThatTurnsUpLateStartsTheDaemonAgain() {
+        // Config is read once: started before the keyring wrote the login's copy, the daemon never
+        // synced until someone restarted it. Now it starts again once the file is there.
+        val dir = Files.createTempDirectory("xrnrule").toFile()
+        val token = File(dir, "xrnrule.token")
+        val props = File(dir, "desktop.properties").apply { writeText("server=https://example.org/\ntokenFile=${token.path}\n") }
+        val scope = CoroutineScope(Dispatchers.Default)
+        try {
+            val restarted = CountDownLatch(1)
+            val job = watchLateLogin(Config.load(props), scope, checkMs = 20) { restarted.countDown() }
+            assertTrue(job != null)
+            assertFalse(restarted.await(200, TimeUnit.MILLISECONDS))
+            token.writeText("xrndev_made-up\n")
+            assertTrue(restarted.await(2, TimeUnit.SECONDS))
+            assertTrue(Config.load(props).syncConfigured)
+            // A daemon that had its login at start watches for nothing.
+            assertEquals(null, watchLateLogin(Config.load(props), scope, checkMs = 20) { error("no restart") })
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test
