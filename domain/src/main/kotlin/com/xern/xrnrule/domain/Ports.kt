@@ -69,6 +69,10 @@ interface Telemetry {
     fun onUnlockConsumed(blockId: String, ms: Long, atWallMs: Long, startedAtWall: Long)
     fun onMinutesBought(blockIds: Set<String>, ms: Long, atWallMs: Long)
     fun onBreakTaken(ms: Long, atWallMs: Long)
+    /** I59: a block's rules changed on this device. */
+    fun onRuleChanged(change: RuleChange, atWallMs: Long) = Unit
+    /** I63: a block that only watches would have blocked [target], an app or a host. */
+    fun onWouldBlock(blockId: String, target: String, atWallMs: Long) = Unit
 }
 
 /**
@@ -134,6 +138,8 @@ sealed interface Effect {
     data class BlockedImpression(val pkg: String) : Effect
     data class SiteBlocked(val host: String) : Effect
     data class BreakTaken(val ms: Long) : Effect
+    data class RuleChanged(val change: RuleChange) : Effect
+    data class WouldBlock(val blockId: String, val target: String) : Effect
     data class HabitCompleted(val blockId: String) : Effect
     data class UnlockConsumed(val blockId: String, val ms: Long, val startedAtWall: Long = 0) : Effect
     data class UnlockEndingSoon(val blockId: String, val remainingMs: Long) : Effect
@@ -171,6 +177,8 @@ fun applyOutcome(
             is Effect.BlockedImpression -> telemetry.onBlockedImpression(effect.pkg, nowWallMs)
             is Effect.SiteBlocked -> telemetry.onSiteBlocked(effect.host, nowWallMs)
             is Effect.BreakTaken -> telemetry.onBreakTaken(effect.ms, nowWallMs)
+            is Effect.RuleChanged -> telemetry.onRuleChanged(effect.change, nowWallMs)
+            is Effect.WouldBlock -> telemetry.onWouldBlock(effect.blockId, effect.target, nowWallMs)
             is Effect.OverrideGranted -> telemetry.onMinutesBought(effect.blockIds, effect.ms, nowWallMs)
             is Effect.HabitCompleted -> telemetry.onHabitCompleted(effect.blockId, nowWallMs)
             is Effect.UnlockConsumed -> telemetry.onUnlockConsumed(effect.blockId, effect.ms, nowWallMs, effect.startedAtWall)
@@ -187,11 +195,13 @@ fun applyOutcome(
  * throttled save, which writes them at most every 30 s (I7 still holds: everything else goes at once).
  */
 fun World.withoutBookkeeping(): World = copy(
-    progress = progress.mapValues { (_, p) -> p.copy(accumulatedMs = 0, lastUpdated = 0, limitUsedMs = 0) },
+    progress = progress.mapValues { (_, p) -> p.copy(accumulatedMs = 0, lastUpdated = 0, limitUsedMs = 0, targetMs = emptyMap(), windMs = 0) },
     sessions = sessions.mapValues { (_, s) -> s.copy(usedMs = emptyMap(), markMonotonic = null) }, // I41's use
     foregroundPkg = null,
     foregroundSite = null,
     backgroundSites = emptySet(),
+    callPkg = null,
+    wouldRuns = wouldRuns.mapValues { 0L }, // I63: the last moment of one moves every tick
     openRuns = emptyMap(), // moves every tick; the opens they add up to stay, and save at once
     // I32: a row's use moves every tick too; the break it starts must save at once, so it stays.
     runs = runs.mapValues { (_, r) -> r.copy(ms = 0, lastActiveWall = 0) },

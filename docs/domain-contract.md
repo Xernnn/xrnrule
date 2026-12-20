@@ -151,6 +151,14 @@ nhấc mọi luật của block như trước.
 Timer không có `habitPackages` trên block có hạn mức chỉ đếm khi target đang bị chặn (I4): đang
 dùng phút miễn phí không phải là đang chờ.
 
+**Đang có hiệu lực** (`Block.inForce`): `enabled` và không phải chỉ theo dõi (I63). Mọi chỗ ở trên viết
+`enabled` đều nghĩa là `inForce`: block tắt hay chỉ theo dõi không chặn gì, nhưng vẫn đếm phút dùng.
+
+**Luật xét theo target** (I64). Một block có thể đặt thêm trần phút cho từng nhóm target của nó
+(`Block.caps`). Trần là một phần của hạn mức: hết trần thì chỉ các target của nhóm đó bị chặn, các target
+khác của block vẫn mở. Nên mọi câu hỏi "cái gì chặn cái này" (`blockers`, `blockReason`, `BlockTexts.back`)
+nhận thêm `Target(pkg, site)`; không có target thì chỉ xét luật của cả block.
+
 **Thiết bị** (`Block.devices`, I42): `BOTH` (mặc định), `PHONE` hay `LAPTOP`. Mỗi máy biết nó là
 gì (`World.deviceKind`, của riêng máy, không chung; null = dữ liệu cũ, mọi block đều áp dụng). Ở máy
 mà block không áp dụng, block **không chặn gì** ở đó (cả "đang chặn" ở bảng trên lẫn I22) và không
@@ -168,10 +176,10 @@ Ngoài sự kiện, user còn sửa cấu hình block (lớp app gọi `WorldSto
 chuẩn (bỏ target, giảm timer, giảm số mục `CHECKLIST` cần (`requiredAmount`; `-1`, mọi mục, là
 nhiều nhất), `AND → OR`, đổi habit app, tăng thời gian mở khóa / TTL / hạn mức (kể cả đổi mode
 sang một mode không có hạn mức, `hasLimit`, dù các số hạn mức còn ghi trên block),
-giảm độ dài lockdown, đổi lịch, `HARDCORE → SOFT`, đổi mode hay loại trigger). Ngoài ra cũng
+giảm độ dài lockdown, đổi lịch để hở ra một phút nào trong tuần trước đó bị chặn (`Hours.week`), `HARDCORE → SOFT`, đổi mode hay loại trigger). Ngoài ra cũng
 là nới lỏng: xóa block, xóa một mục checklist, đổi habit mà habit item đòi (sang habit khác, hay
 bỏ habit thành mục tick tay), đổi `linkedDay`/`countsGoal` của habit item,
-tăng `dailyCapMs`, và bắt đầu Pause (I25). Với nhiều luật (I44): bỏ hay đổi giờ chặn (kể cả
+tăng `dailyCapMs`, và bắt đầu Pause (I25). Với nhiều luật (I44): bỏ giờ chặn, hay đổi mà hở ra (kể cả
 `schedule` của `SCHEDULE`), bỏ habit, thêm habit vào block có hạn mức theo thứ tự hạn mức trước
 (thêm một đường vượt hạn mức), thêm hạn mức ngày vào block `HABIT` theo thứ tự hạn mức trước
 (thêm phút miễn phí), và `habitFirst` từ `true` về `false`. Thêm giờ chặn, hay thêm hạn mức hoặc
@@ -182,11 +190,24 @@ không bao giờ xong nữa (I36), muốn bỏ thì sửa block. Sửa habit ở
 qua guard: đó là app theo dõi của chính user. Với các luật mới: thêm một `exceptSites`, tắt hay
 tăng `sessionMs`, giảm `sessionBreakMs`, chuyển `perDevice` sang `true` (mỗi máy có nguyên hạn
 mức), chuyển `selfPaced` sang `true` (mở khóa trải ra cả ngày, I41), bớt một thiết bị khỏi
-`devices` (`BOTH → PHONE/LAPTOP`, `PHONE ↔ LAPTOP`; I42), đổi thẻ của tag item hay bỏ thẻ khỏi nó (I43), bỏ hay đổi một khung lịch (I30). Ở Settings: cụm từ override ngắn hơn, giảm
+`devices` (`BOTH → PHONE/LAPTOP`, `PHONE ↔ LAPTOP`; I42), đổi thẻ của tag item hay bỏ thẻ khỏi nó (I43), bỏ một khung lịch, hay đổi nó mà hở ra (I30). Ở Settings: cụm từ override ngắn hơn, giảm
 `overrideWaitMs`, tăng `overrideGrantMs` hay `overridesPerDay` (`BlockEdits.settingsLoosen`); máy
 kia nhận nó cũng chờ 60 s của mình (I57). Lúc áp sau khi chờ, chỉ những gì form đã đổi
 (`BlockEdits.settingsRebased`): thứ máy kia siết trong lúc chờ ở lại. Ngoại lệ duy nhất: lockdown **không đang chạy** thì
 sửa/xóa tự do (`BlockEdits.guardNeeded`). Test: `BlockEditsTest`.
+
+**Luật từ 0.12.0.** Cũng là nới lỏng: tắt block hay để nó tắt lâu hơn (`offUntilWall` muộn hơn, hay bỏ
+ngày quay lại; I58), chuyển sang chỉ theo dõi (I63), bỏ hay đổi giờ khóa lặp lại (`lockHours`, I60; so như
+giờ chặn), bỏ một trần, tăng phút của nó hay tách nhóm của nó (I64), tăng phút của một ngày trong tuần, bỏ hay
+làm chậm việc giảm dần, bật mang phút sang hôm sau (I65), tăng phút nghỉ dần (I66), bỏ một loại app (I67).
+Thêm trần, thêm giảm dần, thêm giờ khóa lặp lại thì chặt hơn. Hạn mức theo ngày được so ở cả bảy ngày trong
+tuần, tại ngày mà lần giảm dần muộn hơn bắt đầu và ở mức cuối của nó, nên sửa số phút giữa lúc đang giảm không
+thành lối vòng (`Block.limitOn`).
+
+**Chờ dài dần** (I62). Độ dài của guard 60 s không còn cố định: `BlockEdits.loosenWaitMs`.
+
+**Để sáng mai** (I61). Bật `Settings.loosenNextDay` thì mọi sửa nới lỏng đợi tới 06:00 hôm sau thay vì chờ
+trước màn hình.
 
 **Mở block khác** (I6). Block `HABIT` nào `UNLOCKED` cũng mở target cho mọi block `HABIT` phủ nó,
 nên một block `HABIT` phủ chung target với một block `HABIT` khác là thêm một đường qua block kia.
@@ -234,7 +255,9 @@ credit, session, lockdown, `pause`, `lastPauseEpochDay`, `settings`, nhật ký 
 **Không** chung qua đây: habit và habit entry (đi qua habit server, §2.5), `done` của habit item
 (mỗi máy tự suy từ entry của nó, I36; `spentEpochDay`/`spentAmount` thì chung), tiến độ timer
 HABIT, foreground, `appliedShield`, override đang chờ (`pendingOverride`), focus run (`focus`, I37),
-nới lỏng settings từ máy khác đang chờ ở đây (`seenSettings`, I57; `settings` chiếu đi là bản như đã đến).
+nới lỏng settings từ máy khác đang chờ ở đây (`seenSettings`, I57; `settings` chiếu đi là bản như đã đến),
+sửa nới lỏng đang đợi tới sáng mai (`pendingEdits`, `pendingSettings`, I61), app thuộc từng loại ở điện thoại này (`categoryApps`, I67),
+app đang gọi (`callPkg`, I68), lần gần nhất một block chỉ theo dõi đáng lẽ đã chặn (`wouldRuns`, I63).
 
 **Một vòng đồng bộ:** đọc bản của server → `SharedStateMerged(base, remote)` → engine trộn **ba
 chiều** bản chiếu hiện tại với `remote`, so với `base` (bản hai bên đã thống nhất lần trước; null ở
@@ -247,7 +270,7 @@ lấy bên đó (kể cả xóa — nên credit đã dùng ở máy kia không s
 | credit | kiếm sớm hơn; một bên xóa (đã dùng / hết hạn) → xóa |
 | lockdown | kết thúc muộn hơn; một bên xóa → bên còn |
 | pause | bắt đầu sớm hơn; một bên null → bên còn; `lastPauseEpochDay` lấy lớn hơn |
-| block | `editedAtWall` muộn hơn; sửa vs xóa → giữ bản sửa (chặt hơn). Bản muộn hơn mà nới lỏng (`BlockEdits.loosens`), làm lúc khóa của bên kia đang giữ (`setAtWall ≤ editedAtWall < untilWall`) mà máy sửa chưa biết khóa đó (offline) → bị từ chối như lúc sửa có khóa, bản bên kia đứng (I39). `checklistEditedAtWall` lấy muộn hơn, bản nào thắng cũng vậy: checklist trộn riêng |
+| block | `editedAtWall` muộn hơn; sửa vs xóa → giữ bản sửa (chặt hơn). Bản muộn hơn mà nới lỏng (`BlockEdits.loosens`), làm lúc khóa của bên kia đang giữ (`setAtWall ≤ editedAtWall < untilWall`) mà máy sửa chưa biết khóa đó (offline) → bị từ chối như lúc sửa có khóa, bản bên kia đứng (I39). `checklistEditedAtWall` lấy muộn hơn, bản nào thắng cũng vậy: checklist trộn riêng. **Hai bản mà mỗi bản đều nới lỏng bản kia** ở một chỗ nào đó, khi một khóa đang giữ: cả hai máy làm ra cùng một block, lấy ở từng luật bên chặt hơn (`BlockEdits.strictest`; checklist: mọi mục của cả hai), vì lấy trọn bản nào cũng là một lần nới lỏng bên kia từ chối, và hai máy đẩy qua đẩy lại tới khi khóa hết. Khác loại block thì không ghép được, giữ như cũ |
 | checklist item | cấu hình theo bên đổi (remote nếu cả hai); `done` = OR; `spentEpochDay` = max; `spentAmount` theo `spentEpochDay` lớn hơn, cùng ngày → max; sửa vs xóa → giữ. Một bên đổi checklist của một block (thêm, bỏ hay sửa mục, không phải tick: `Block.checklistEditedAtWall`, đóng dấu lúc sửa, `BlockEdits.stamped`) theo cách nới lỏng so với `base` (`itemsLoosen`), lúc khóa của bên kia đang giữ mà máy đó chưa biết (như hàng block) → thay đổi đó bị từ chối: checklist của block về như `base`, mục bị xóa quay lại, còn tick và phần đã tiêu của bên đó trên các mục vẫn tính (I39). Mục không có mốc giờ riêng, và mục đã xóa không để lại gì, nên mốc là của block |
 | settings | từng trường: `dailyCapMs`, `skewToleranceMs`, `overrideGrantMs`, `overridesPerDay` lấy nhỏ hơn; `unlockWarningMs`, `overrideWaitMs` lấy lớn hơn; `overridePhrase` lấy cái dài hơn; `showClock` lấy `false` |
 | `unlockLog` | ngày lớn hơn thắng cả; cùng ngày → hợp, mỗi khóa lấy max |
@@ -257,6 +280,9 @@ lấy bên đó (kể cả xóa — nên credit đã dùng ở máy kia không s
 | `settings.blockOtherBrowsers` | OR: bên chặt hơn (I49). Mọi settings: kết quả trộn nới lỏng thì chờ 60 s ở máy nhận (I57) |
 | `block.lock` | trộn riêng, bất kể bản block nào thắng: `setAtWall` muộn hơn (đặt khóa và mở khẩn cấp đều đóng dấu lúc làm) (I39); nhưng khóa thắng mà kết thúc sớm hơn một khóa đang giữ (ở `base` hay một bên) thì phải là lần mở khẩn cấp thật, không thì khóa đang giữ đứng (xem dưới bảng) |
 | `emergencyLog` | hợp, không bao giờ bớt (I40) |
+| `loosenLog` | theo khóa, ba chiều: mục không bao giờ đổi, chỉ thêm, hay bị máy nào cũng bỏ khi quá 7 ngày (I62) |
+| `carry` | theo block: ngày lớn hơn (ngày chưa bắt đầu ở đây thua); cùng ngày → số nhỏ hơn (I65). Block đã mất hay không còn mang phút sang thì bỏ |
+| allowance, phần mới | bản ghi mang theo phút từng target (`targets`, I64) và phút nghỉ dần (`windStartWall`, `windMs`, I66). Bằng `ms` và số lần mở thì so tiếp tổng `targets`, rồi lần nghỉ dần muộn hơn, rồi `windMs`: các số này chỉ tăng trong ngày, nên hai máy luôn chọn cùng một bản và các vòng dừng lại |
 | `zones` | theo thiết bị: `atWall` muộn hơn; không bao giờ bớt, nên máy mất world lấy lại múi giờ của nó (I54) |
 
 **Khóa giữ cả thay đổi một bên** (I39). Dữ liệu của laptop và bản trên server sửa tay được (dừng
@@ -466,6 +492,18 @@ mà server đã nhận lệnh xóa thì hiện lại (máy không giữ tombston
 | **I55** | Điện thoại kiểm lại cái máy khác kiếm được (§2.4). Dữ liệu của laptop và bản trên server sửa tay được, nên ở điện thoại (`deviceKind == PHONE`) credit hay session mà nó không tự làm ra chỉ mở một block **được canh** (`BlockEdits.guarded`: `HARDCORE`, đang khóa (I39), hay unlock của nó mở một block như vậy (I6); xét cả block trước lẫn sau lần trộn) khi điện thoại chứng được bằng bằng chứng của nó: timer của chính nó; tag item chỉ xong khi chính nó đọc thẻ (tick từ máy khác bỏ được, không đặt được, I43); mục tick tay theo tick chung (tick ở đây cũng được); habit item theo entry của nó: còn một phần mở khóa chưa tiêu (I36) thì tiêu ở đây như I27, hoặc session nói nó đã tiêu (`UnlockSession.paid[itemId] = PaidUnit(epochDay, upTo)`, máy redeem ghi lúc redeem) mà lời đó **mới** (lúc điện thoại thấy session lần đầu, `upTo` lớn hơn phần nó đã thấy tiêu ngày đó: phần đã trả rồi không trả lần nữa), đúng ngày của item lúc session bắt đầu, ít nhất một phần mở khóa, và entry ở đây có đủ `upTo`. Session không dài hơn `reward.unlockDurationMs` và không tự điều tiết khi block không; credit không nhiều hơn phần thưởng và không sống lâu hơn `creditTtlMs`. Chưa chứng được thì **giữ** (`World.heldCredits`/`heldSessions`): chiếu lên server y như đến (điện thoại không xóa unlock thật của laptop), không mở gì ở đây, session giữ vẫn tính vào hạn mức ngày (I9). Sau mọi sự kiện xét lại (entry có thể đến sau session): chứng được, hay block không còn được canh, thì mở như lúc nhận (I27); hết giờ (cộng `Defaults.HELD_GRACE_MS`, 1 phút) thì bỏ và ghi `unlockLog` như máy redeem (I28); credit hết hạn thì bỏ. Session của chính điện thoại còn chạy không bị một session lạ không chứng được thay. Ở mọi block: session điện thoại đang chạy giữ độ dài, kiểu và `paid` của nó, `usedMs` chỉ tăng; credit nó đang giữ không đổi theo bản khác cùng `earnedAtWall`; `spentEpochDay` của habit item sau ngày habit hôm nay không được nhận (giữ sổ của máy này). Block không được canh thì tin như cũ (cả timer của laptop): giả một unlock không dễ hơn tắt block sau 60 s chờ. Laptop vẫn tin: không chứng được gì hơn file của chính nó. | `i55_*` (`EarnedElsewhereTest`) |
 | **I56** | Chỉ extension nói được cho extension (lớp ngoài, `ExtensionPairing` trong `:domain`). Mọi chương trình trên máy gọi được `127.0.0.1` của engine (daemon laptop, app điện thoại) và thêm `X-Xrnrule`: tắt extension rồi một vòng lặp hỏi danh sách luật mỗi phút vẫn giữ trình duyệt là "có extension" (I49), và nhịp tim báo site khác ở trước mặt làm phút của site có hạn mức không được tính. Nên engine chỉ coi một lần gọi `/ext/*` là của extension khi nó được **ký** bằng khóa engine đã trao cho trình duyệt lúc ghép đôi: `X-Xrnrule-Key: <id>.<ts>.<mac>`, `mac` là HMAC-SHA256 dưới bí mật của khóa, trên id, `ts` (lệch đồng hồ của máy ≤ `SKEW_MS`, 5 phút), method, đường dẫn kèm query như đã gửi, và body. Bí mật không bao giờ đi theo lần gọi, nên chương trình chiếm cổng lúc engine tắt không học được gì để nói thay; nó cũng không nằm trong câu trả lời nào: engine tự mở `<địa chỉ>/pair#<id>.<bí mật>` trong trình duyệt (laptop: `xdg-open`, trình duyệt mặc định; điện thoại: link tới trình duyệt có extension), extension lấy khóa từ tab đó (chỉ trên địa chỉ của engine), thử nó (`GET /ext/pair` ký bằng khóa đó) và chỉ giữ khi engine nhận, nên trang web gửi tab tới đó với khóa tự chế không thay được khóa đang giữ. Lần gọi không ký, ký sai, ký cho lần gọi khác hay quá giờ: `401 not paired`, không tính là extension còn sống (laptop: `heardExtension`, `BrowserWatch.spoke`; điện thoại: `SiteSightings.heard`, `ExtensionVoice`), không đổi site ở trước mặt, không nhận danh sách luật hay câu trả lời nào. Extension coi 401 như không có câu trả lời: chặn như I48 (fail closed), biểu tượng báo "not paired". Trang chặn mà app điện thoại phục vụ báo qua `/block/beat`: chỉ thay cho site nó đứng thay (standIn), không bao giờ là extension. Khóa trao ra mà chưa dùng quá `PENDING_MS` (10 phút) thì bỏ, khóa chờ sau thay khóa chờ trước; tối đa `MAX_KEYS` (8, mỗi trình duyệt một). Ghép đôi không cần chờ 60 s: khóa chỉ tới được trình duyệt, nên ai bấm Pair (kể cả chương trình gọi trang laptop) cũng chỉ ghép đôi extension thật. **Ân hạn:** tới `GRACE_END_WALL` (2027-01-01 UTC, một ngày cố định: xóa file không mở lại được), engine chưa từng được ghép đôi (`everPaired`) vẫn nhận lần gọi không ký có `X-Xrnrule` như trước, để cập nhật daemon, rồi app, rồi extension mà không chặn gì; lần ghép đôi đầu tiên chấm dứt ân hạn ở engine đó mãi mãi, kể cả khi quên hết khóa. Đồng hồ của ân hạn là đồng hồ đã bỏ chỉnh tay (I54). **Giới hạn:** trên laptop mọi chương trình chạy dưới tên user đọc được file khóa của daemon (`extension-keys.json`) và dữ liệu của trình duyệt, như đọc được `world.json`, và đặt được trình duyệt mặc định: khóa chặn chương trình chỉ biết cách gọi, không chặn chương trình đào file. Trên điện thoại khóa nằm trong dữ liệu riêng của app và của trình duyệt: app khác không đọc được, cũng không bấm được Pair. | `ExtensionPairingTest`, `LocalServerTest.i56_*`, `ExtensionServerTest.i56_*`, `extension/test` "I56: …" |
 | **I57** | Nới lỏng ở máy khác cũng phải chờ ở máy này (`World.seenSettings`, `SettingsWait.kt`). Một lần nới lỏng settings mua phút hay "Block other browsers" (`BlockEdits.settingsLoosen`, trừ `dailyCapMs`: §2.4) đến qua lần trộn, bất kể máy nào hay ai làm (cả bản sửa tay trên server), chỉ có hiệu lực ở đây sau `Defaults.LOOSEN_WAIT_MS` (60 s) kể từ lúc máy này **thấy nó lần đầu**; phần chặt hơn và mọi field khác có hiệu lực ngay. Máy làm ra nó đã chờ 60 s của mình (§2.3) thì không chờ lần nữa: sửa ở máy này (`BlockEdits.stamped`) có hiệu lực ngay và thay bản đang chờ của đúng field đó, field khác chờ tiếp. Quy tắc: `World.settings` (thứ engine và mọi màn hình dùng) là, từng field, giá trị **chặt nhất** trong 60 s vừa qua của settings chung như máy này thấy. Nên lần nới lỏng thứ hai không đẩy lùi lần đầu cũng không đi nhờ thời gian của nó; siết lại thì hủy lần đang chờ, và nới lỏng lại sau đó chờ đủ từ đầu; thấy lại cùng một bản ở mỗi vòng thì không đổi gì. Bản chiếu (`SharedState.of`) mang settings **như đã đến** (`sharedSettings`), không phải như đang có hiệu lực ở đây: không thế thì máy đang chờ sẽ đẩy bản cũ lên như một lần siết và xóa thay đổi ở máy kia; cũng vì thế hai máy luôn thống nhất trong lúc chờ và không đẩy qua lại. Thời gian chờ đo bằng monotonic, không có mốc wall: chỉnh giờ không rút ngắn được. Mốc monotonic sống qua khởi động lại app hay daemon (lưu cùng world); sau khi máy khởi động lại, mốc lớn hơn `now_mono` được đọc thành 0 (đã qua ít nhất uptime này), nên không bao giờ ngắn hơn 60 s thật và không dài quá phút đầu của lần khởi động mới. Lần đồng bộ đầu tiên, cài lại, hay server lùi phiên bản (I45) cũng vậy, so với settings máy đang có (mặc định nếu mới). Laptop giữ thêm bản chờ trong `shared-base.json` và lúc khởi động lấy settings cùng bản chờ từ đó (`SettingsHeldTo`), nên sửa hay xóa `world.json` lúc daemon dừng không bỏ được lần chờ; phần chặt hơn trong `world.json` vẫn đứng. Máy còn chạy bản cũ áp ngay ở nó; không có gì mới trên server nên nó không làm mất hay rút ngắn lần chờ ở máy kia. | `SettingsWaitTest.i57_*`, `PersistTest.i57_*`, `SyncPaceTest.i57_*` |
+| **I58** | Tắt có hạn. `Block.offUntilWall` (0 = tới khi tự bật): block `enabled == false` mà `now_wall ≥ offUntilWall > 0` thì sweep bật lại (`enabled = true`, `offUntilWall = 0`), **không** đóng dấu `editedAtWall`: mọi máy tự làm ra cùng một block, và một lần sửa thật (để nó tắt lâu hơn) có dấu muộn hơn nên thắng. `offAtWall`: lúc bị tắt, `BlockEdits.stamped` đặt, về 0 khi bật. | `i58_*`: tắt 3 ngày → tick sau 3 ngày → chặn lại, ở cả hai máy, không vòng đồng bộ nào lặp; kéo dài là nới lỏng; bật lại sớm thì không |
+| **I59** | Nhật ký ghi cả việc sửa luật. `BlockEdits.ruleChanges(before, after, now)` so hai world quanh **một lần sửa ở máy này** và trả về, mỗi block một dòng: `add`, `delete`, `off` (kèm thời gian tắt, 0 = không hạn), `on`, `watch`, `lock` (kèm thời gian), `unlock` (mở khẩn cấp), `ease` (sửa nới lỏng), `edit` (sửa khác). Thay đổi đến từ lần trộn hay do sweep không sinh dòng nào: máy đã sửa ghi nó. Tick, dùng phút, trạng thái không phải là sửa. | `i59_*`: từng loại; trộn không ghi; một lần lưu không đổi gì không ghi |
+| **I60** | Khóa lặp lại. `Block.lockHours` (một `Schedule`, null = không): khi đang trong một khung của nó, sweep đặt khóa thường `BlockLock(untilWall = cuối khung, setAtWall = đầu khung)` nếu khóa đang có kết thúc sớm hơn. Mốc là đầu khung chứ không phải lúc này, nên mọi máy làm ra cùng một khóa. Khóa đang có mà đặt sau đầu khung thì giữ mốc của nó. **Mở khẩn cấp** (I40: `untilWall == setAtWall`, có trong `emergencyLog`) làm trong khung này thì khung này thôi không khóa lại nữa. Mọi quy tắc của I39, I40, I50 áp dụng nguyên vẹn vì nó là khóa thường. | `i60_*`: vào khung → khóa tới cuối khung; mở khẩn cấp trong khung → không khóa lại tới khung sau; hai máy cùng một khóa; bỏ giờ khóa lúc đang khóa bị từ chối |
+| **I61** | Nới lỏng để sáng mai. `Settings.loosenNextDay` (mặc định tắt; bật là chặt hơn, tắt là nới lỏng). Khi bật, lớp ngoài đưa một lần sửa qua `BlockEdits.postponed(before, after, clock)`: phần chặt hơn áp ngay; mỗi block bị nới lỏng, bị xóa, hay mở block khác (I6, kể cả block mới) giữ như cũ và thành một `PendingEdit` tới hạn lúc 06:00 **ngày lịch hôm sau**; settings nới lỏng thành `pendingSettings`. Sweep áp cái tới hạn lên block **như lúc đó** (`rebased`, `rebasedItems`). Block đang khóa (I39), hay mất rồi, thì sửa đang đợi của nó bị bỏ. Mỗi block một sửa đang đợi: lần sau thay lần trước. Chỉ ở máy này. Nghỉ (I25) và sửa habit vẫn qua guard chờ. | `i61_*`: tắt block → vẫn chặn tới 06:00, rồi tắt; máy kia siết trong đêm thì phần siết ở lại; khóa bỏ sửa đang đợi; tắt chính công tắc này cũng đợi |
+| **I62** | Chờ dài dần. `World.loosenLog["blockId@wall"] = wall` (chung): `BlockEdits.stamped` thêm một mục cho mỗi block mà lần sửa nới lỏng, xóa hay mở (I6), và `"settings@wall"` cho settings nới lỏng; lockdown không đang chạy thì không. `loosenWaitMs(world, ids, now)` = `LOOSEN_WAITS_MS[min(n, 3)]` = 1, 2, 5, 10 phút, với `n` là số lần nhiều nhất của một trong `ids` trong 7 ngày qua. Mục quá 7 ngày, hay từ tương lai hơn `FUTURE_STAMP_MS`, bị bỏ. I57 giữ 60 s của nó. | `i62_*`: lần 1..5 → 1, 2, 5, 10, 10 phút; block khác không bị tính; sau 7 ngày về 1; hai máy cộng chung; các vòng dừng lại lúc mục hết hạn |
+| **I63** | Chỉ theo dõi. `Block.watchSinceWall` (0 = không): block đếm phút, số lần mở như thường (không dừng ở hạn mức) nhưng không chặn gì, không vào kế hoạch shield, không đếm ngược. Khi target của nó ở foreground, không gì khác chặn, mà block này đáng lẽ đã chặn (`isBlocking` như khi có hiệu lực) → `Effect.WouldBlock(blockId, target)`, một lần mỗi lượt: lại sau `BLOCKED_AGAIN_MS` không gặp. Chuyển từ có hiệu lực sang theo dõi là nới lỏng; sửa một block chỉ theo dõi thì không cần guard, trừ khi đang khóa. | `i63_*`: hết hạn mức mà vẫn mở, phát một `WouldBlock` một lượt; bật → chặn ngay với số phút đã đếm |
+| **I64** | Trần theo target. `Block.caps`: mỗi `TargetCap(ms, apps, desktopApps, sites)` là một nhóm target của block được tối đa `ms` mỗi ngày **bên trong** hạn mức chung (`dailyAllowanceMs`, có thể 0 = không có). Phút đếm theo từng target (`HabitProgress.targetMs`, khóa `app:`, `desk:`, `site:`), nên đổi nhóm không làm mất số đã dùng; đã dùng của nhóm là tổng các target của nó, cộng các máy khác trừ khi `perDevice`. Hết trần → `limitHolds` chỉ với target của nhóm. Mọi thứ khác như hạn mức ngày: habit trước/sau (I44), phút mua (I34), lịch. Là hạn mức: có trần thì `hasLimit`. Trần ≤ 0 phút là không có (`sane`). | `i64_*`: 8 phút Reddit hết → Reddit chặn, X mở; hết chung → cả hai; hai máy cộng lại; bỏ rồi đặt lại trần trong ngày không trả lại phút; phút mua mở cả trần |
+| **I65** | Hạn mức của một ngày (`BlockEngine.limitTodayMs`), thay cho mọi chỗ đọc thẳng `dailyAllowanceMs`: `Block.limitOn(epochDay)` + phút mang sang. `limitOn`: `limitByDay[thứ]` nếu có, không thì `dailyAllowanceMs`; có `stepDown(toMs, stepMs, fromDay)` thì trừ `stepMs` cho mỗi 7 ngày trọn từ `fromDay`, không xuống dưới `min(toMs, số của ngày)`. Mang sang (`carryHalf`, không dùng cùng `perDevice`): sang ngày mới, mỗi máy tính `carry = (limitOn(hôm qua) − đã dùng hôm qua ở mọi máy) / 2`, không âm, không cộng dồn phút mang sang trước đó; chung, lấy số nhỏ hơn, nên máy biết nhiều phút dùng hơn thắng. `dailyAllowanceMs == 0` vẫn là không có hạn mức ngày, bất kể phần còn lại. Không lần đếm nào làm số đã dùng **giảm**, kể cả khi hạn mức xuống dưới nó. Trang trạng thái (`blocks.js`) và xrnhub (`daybook.py`) tính lại `limitOn`: cả ba chạy cùng `docs/limit-cases.json`. | `i65_*`: thứ 7 có số riêng; sau 2 tuần giảm 2 nấc, dừng ở đích; dùng 10/30 → hôm sau 40; laptop thức dậy báo thêm → phút mang sang giảm ở cả hai |
+| **I66** | Nghỉ dần vào giờ chặn. `Block.windDownMs` (0 = không): trong `WIND_DOWN_SPAN_MS` (60 phút) đầu của mỗi khung giờ chặn, block chưa chặn vì giờ cho tới khi dùng hết `windDownMs` phút trong khung đó (mọi máy cộng lại, trừ `perDevice`). Đếm theo đầu khung (`windStartWall`, `windMs`), không theo ngày: khung bắt đầu 23:30 vẫn là một, và hai khung nối nhau (18:00–00:00 rồi 00:00–14:00) là một (`Hours.around`). Hạn mức, trần, khóa vẫn như thường. | `i66_*`: 22:00, 20 phút → dùng 20 thì chặn; không dùng thì 23:00 chặn; khung sau có lại; hai máy chia nhau |
+| **I67** | Loại app. `Block.targetCategories` (`game`, `social`, `video`, …): ở điện thoại, `appTargets` gồm cả mọi app thuộc các loại đó (`World.categoryApps`, của riêng máy, điện thoại điền lúc khởi động và khi có app mới hay bị gỡ: `BlockEvent.AppCategories`). App của chính xrnrule, màn hình chính, điện thoại và Cài đặt không bao giờ thuộc loại nào: lớp ngoài bỏ chúng ra. Laptop không có loại app. | `i67_*`: game mới cài bị chặn ngay; bỏ loại là nới lỏng; laptop không chặn gì vì loại |
+| **I68** | Cuộc gọi luôn qua được. `BlockEvent.CallChanged(pkg)`: app đang gọi hay đổ chuông (lớp ngoài: chế độ âm thanh là gọi, và app khai báo nó gọi được). Trong lúc đó shield bỏ qua đúng app ấy, dù luật nào, kể cả lockdown, hardcore và khóa; không đếm phút nào của nó, không ghi lần bị chặn. Khởi động lại thì quên. | `i68_*`: app bị chặn đổ chuông → mở; hết gọi → chặn lại; app khác vẫn chặn; phút gọi không tính |
+| **I69** | Giữ một block tới một giờ. `StartLockdown(blockId, untilWall)` tạo `Lockdown` cho **bất kỳ** block nào đang có hiệu lực (`inForce`), độ dài `untilWall − now_wall`, đếm bằng monotonic như I21. Chỉ kéo dài: kết thúc không muộn hơn lần đang chạy, đã qua, hay xa hơn `HOLD_MAX_MS` (24 h) → no-op. Đang giữ thì block chặn mọi target (`BlockReason.LOCKDOWN`), bất kể hạn mức, habit đã mở, phút đã mua hay Pause; không mua phút được. Không sự kiện nào kết thúc sớm: tắt hay xóa block (có guard) thì hết. Không có `untilWall` thì như cũ, chỉ block `LOCKDOWN`. Chung như mọi lockdown (§2.4: kết thúc muộn hơn thắng). | `i69_*`: block hạn mức còn phút → giữ tới giờ; giờ sớm hơn không đổi gì; unlock, Pause, phút mua không mở; laptop cũng giữ; hết giờ mở lại |
 
 Hằng số mặc định (cấu hình qua Settings, nhưng đây là default hợp đồng):
 
@@ -479,7 +517,12 @@ overrideWaitMs     = 45_000                  // I34
 overrideGrantMs    = 10 * 60 * 1000          // I34
 overridesPerDay    = 2                       // I34, mỗi block
 focusBreakMs       = 5 * 60 * 1000           // I37, nút "Nghỉ 5 phút"
-loosenWaitMs       = 60_000                  // §2.3, I57
+loosenWaitMs       = 60_000                  // I57: chờ ở máy nhận
+loosenWaitsMs      = 1, 2, 5, 10 phút        // I62: lần 1, 2, 3, từ 4 trong loosenLogMs
+loosenLogMs        = 7 * 24 * 60 * 60 * 1000 // I62
+loosenHour         = 6                       // I61: 06:00 hôm sau
+windDownSpanMs     = 60 * 60 * 1000          // I66
+holdMaxMs          = 24 * 60 * 60 * 1000     // I69
 ```
 
 ---
@@ -507,6 +550,8 @@ interface Telemetry {                            // cho Insights; khi bật sync
     fun onSiteBlocked(host: String, atWallMs: Long)   // I51
     fun onMinutesBought(blockIds: Set<String>, ms: Long, atWallMs: Long)   // I51
     fun onBreakTaken(ms: Long, atWallMs: Long)   // I51
+    fun onRuleChanged(change: RuleChange, atWallMs: Long)   // I59
+    fun onWouldBlock(blockId: String, target: String, atWallMs: Long)   // I63
     fun onHabitCompleted(blockId: String, atWallMs: Long)
     fun onUnlockConsumed(blockId: String, ms: Long, atWallMs: Long, startedAtWall: Long)  // startedAtWall: tên phiên (I28), các thiết bị cùng phiên ghi cùng một tên
 }
@@ -535,7 +580,9 @@ sealed interface BlockEvent {
     data class Redeem(val blockId: String)                  : BlockEvent
     data class UserResetEarned(val blockId: String)         : BlockEvent
     data class TimerControl(val blockId: String, val running: Boolean)     : BlockEvent  // nút "Bắt đầu"
-    data class StartLockdown(val blockId: String)           : BlockEvent   // I21
+    data class StartLockdown(val blockId: String, val untilWall: Long? = null) : BlockEvent   // I21, I69
+    data class AppCategories(val byCategory: Map<String, Set<String>>) : BlockEvent   // I67
+    data class CallChanged(val pkg: String?)                : BlockEvent   // I68
     data class StartPause(val durationMs: Long = 15 * 60 * 1000) : BlockEvent  // I25
     data object EndPause                                     : BlockEvent   // I25
     data class SharedStateMerged(val base: SharedState?, val remote: SharedState) : BlockEvent  // §2.4, I26/I27
@@ -602,6 +649,6 @@ sealed interface BlockEvent {
 ## 7. Ghi chú test
 
 - `:domain` dùng `FakeClock`, `InMemoryPersist`, `RecordingShield` — không JUnit-Android, không Robolectric.
-- Mỗi bất biến I1–I56 có ít nhất một test đặt tên `i01_...` ... `i56_...` (I54 thêm `ClockGuardTest` ở desktop và app, `ZoneGuardTest` ở app; I55 ở `EarnedElsewhereTest`; I56 ở `ExtensionPairingTest`, và ở lớp ngoài `LocalServerTest`, `ExtensionServerTest`, `extension/test`); quy tắc sửa block (§2.3) nằm ở `BlockEditsTest`, bảng trộn (§2.4) ở `SharedStateTest`.
+- Mỗi bất biến I1–I69 có ít nhất một test đặt tên `i01_...` ... `i69_...` (I58–I69 ở `RulesThatStayTest`) (I54 thêm `ClockGuardTest` ở desktop và app, `ZoneGuardTest` ở app; I55 ở `EarnedElsewhereTest`; I56 ở `ExtensionPairingTest`, và ở lớp ngoài `LocalServerTest`, `ExtensionServerTest`, `extension/test`); quy tắc sửa block (§2.3) nằm ở `BlockEditsTest`, bảng trộn (§2.4) ở `SharedStateTest`.
 - Các tiêu chí nghiệm thu ban đầu map thành test tích hợp cấp `:domain` trong `AcceptanceTests.kt`,
   chạy chuỗi sự kiện end-to-end trên engine.

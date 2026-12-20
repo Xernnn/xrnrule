@@ -25,6 +25,9 @@ dependencies {
 }
 
 tasks.withType<Test> {
+    // More of the random two-device runs: -Pmixed=3000 [-PmixedFrom=150]
+    providers.gradleProperty("mixed").orNull?.let { systemProperty("mixed", it) }
+    providers.gradleProperty("mixedFrom").orNull?.let { systemProperty("mixed.from", it) }
     testLogging {
         events("passed", "skipped", "failed")
     }

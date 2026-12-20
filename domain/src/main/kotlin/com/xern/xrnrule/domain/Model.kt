@@ -1,6 +1,7 @@
 package com.xern.xrnrule.domain
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
 
 /**
  * Pure domain model for xrnrule. No Android imports here — everything in `:domain`
@@ -73,10 +74,14 @@ fun World.appliesHere(block: Block): Boolean = block.devices.include(deviceKind)
  * blocking one closed the other.
  */
 fun World.appTargets(block: Block): Set<String> = when (deviceKind) {
-    DeviceKind.PHONE -> block.targetPackages
+    DeviceKind.PHONE -> block.targetPackages + categoryPackages(block)
     DeviceKind.LAPTOP -> block.targetDesktopApps
-    null -> block.targetApps
+    null -> block.targetApps + categoryPackages(block)
 }
+
+/** I67: this phone's apps of the kinds [block] blocks. */
+private fun World.categoryPackages(block: Block): Set<String> =
+    if (block.targetCategories.isEmpty()) emptySet() else block.targetCategories.flatMapTo(mutableSetOf()) { categoryApps[it].orEmpty() }
 
 /**
  * Which habit day a habit item counts (I23). [YESTERDAY] is for habits ticked at the end of the
@@ -127,7 +132,20 @@ object Defaults {
     const val HELD_GRACE_MS = 60_000L
     /** §2.3: how long a loosening waits, on the device it's made on and on any other that hears of it (I57). */
     const val LOOSEN_WAIT_MS = 60_000L
+    /** I62: how long loosening a block waits: the first time, the second, the third, and from then on. */
+    val LOOSEN_WAITS_MS = listOf(1L, 2L, 5L, 10L).map { it * 60_000 }
+    /** I62: how long one loosening makes the next wait longer. */
+    const val LOOSEN_LOG_MS = 7L * 24 * 60 * 60 * 1000
+    /** I61: the hour of the next day a loosening put off takes effect. */
+    const val LOOSEN_HOUR = 6
+    /** I69: the furthest ahead a block can be held until. */
+    const val HOLD_MAX_MS = 24L * 60 * 60 * 1000
+    /** I66: how long after blocked hours begin their free minutes last. */
+    const val WIND_DOWN_SPAN_MS = 60L * 60 * 1000
 }
+
+/** What is in front, for the rules that treat a block's targets apart (I64): an app, a site in a browser, or both. */
+data class Target(val pkg: String? = null, val site: String? = null)
 
 /** When a habit reminds: [days] packs Monday..Sunday into bits 0..6, as Loop does (127 = every day). */
 @Serializable
@@ -287,12 +305,46 @@ data class Schedule(
     }
 }
 
+/**
+ * I64: at most [ms] a day of this group of a block's targets, inside the block's own limit:
+ * phone [apps], laptop [desktopApps] (apart, I29) and [sites], each one of the block's targets.
+ */
+@Serializable
+data class TargetCap(
+    val ms: Long,
+    val apps: Set<String> = emptySet(),
+    val desktopApps: Set<String> = emptySet(),
+    val sites: Set<String> = emptySet(),
+) {
+    /** Its targets as [HabitProgress.targetMs] names them. */
+    val keys: Set<String>
+        get() = apps.mapTo(linkedSetOf()) { "app:$it" } + desktopApps.map { "desk:$it" } + sites.map { "site:$it" }
+
+    /** The [keys] that [target] is, on a [kind] device (any when unknown, as [World.appTargets]). */
+    fun keysOf(target: Target, kind: DeviceKind?): Set<String> {
+        val out = linkedSetOf<String>()
+        target.pkg?.let { pkg ->
+            if (kind != DeviceKind.LAPTOP && pkg in apps) out += "app:$pkg"
+            if (kind != DeviceKind.PHONE && pkg in desktopApps) out += "desk:$pkg"
+        }
+        target.site?.let { host -> sites.filter { Sites.matches(host, it) }.forEach { out += "site:$it" } }
+        return out
+    }
+
+    fun covers(target: Target, kind: DeviceKind?): Boolean = keysOf(target, kind).isNotEmpty()
+}
+
+/** I65: a daily limit going down by [stepMs] every seven days from local epoch day [fromDay], to [toMs]. */
+@Serializable
+data class StepDown(val toMs: Long, val stepMs: Long, val fromDay: Long)
+
 @Serializable
 data class Block(
     val id: String,
     val name: String,
     val enabled: Boolean = true,
     val targetPackages: Set<String> = emptySet(),
+    /** I67: kinds of phone app it blocks, as the phone names them ("game", "social", ...), new ones included. */
     val targetCategories: Set<String> = emptySet(),
     /** Normalized domains (see [Sites.normalize]); each also covers its subdomains (I18). */
     val targetSites: Set<String> = emptySet(),
@@ -354,7 +406,51 @@ data class Block(
     val opensPerDay: Int = 0,
     /** I53: on a block with a limit, seconds of block screen before each open; 0 = none. */
     val openWaitS: Int = 0,
+    /** I58: while it's off, when it comes back on by itself (wall ms); 0 = only by hand. */
+    val offUntilWall: Long = 0,
+    /** I58: when it was turned off (wall ms); 0 while it's on, or turned off before this was kept. */
+    val offAtWall: Long = 0,
+    /** I63: since when (wall ms) it only watches: it counts, blocks nothing and logs what it would have; 0 = it blocks. */
+    val watchSinceWall: Long = 0,
+    /** I60: hours it locks itself for (I39), each time they come round; null = none. */
+    val lockHours: Schedule? = null,
+    /** I64: groups of its targets with minutes of their own, inside the block's limit. */
+    val caps: List<TargetCap> = emptyList(),
+    /** I65: minutes of the daily limit on a weekday (ISO, 1 = Monday), where not [dailyAllowanceMs]. */
+    val limitByDay: Map<Int, Long> = emptyMap(),
+    /** I65: the daily limit going down week by week; null = it stays. */
+    val stepDown: StepDown? = null,
+    /** I65: half of what a day leaves of the limit is added to the next; never with [perDevice]. */
+    val carryHalf: Boolean = false,
+    /** I66: minutes still free in the first hour of its blocked hours; 0 = none. */
+    val windDownMs: Long = 0,
 ) {
+    /** Whether its rules hold at all: on, and not only watching (I58, I63). */
+    val inForce: Boolean get() = enabled && watchSinceWall == 0L
+
+    /**
+     * I65: the daily limit of local day [epochDay], before anything carried over: the weekday's
+     * minutes or the everyday ones, less a step for each whole week since it began going down.
+     * 0 = no daily limit. `blocks.js` and xrnhub's `daybook.py` work it out again; the three run
+     * the same cases (`docs/limit-cases.json`).
+     */
+    fun limitOn(epochDay: Long): Long {
+        if (dailyAllowanceMs <= 0) return 0
+        val base = limitByDay[LocalDate.ofEpochDay(epochDay).dayOfWeek.value]?.takeIf { it > 0 } ?: dailyAllowanceMs
+        val step = stepDown?.takeIf { it.stepMs > 0 } ?: return base
+        val weeks = ((epochDay - step.fromDay) / 7).coerceAtLeast(0)
+        // So many weeks that the product would overflow are more than enough to have arrived.
+        val down = if (weeks > base / step.stepMs) base else weeks * step.stepMs
+        // Never to nothing: a limit of 0 is no limit at all.
+        return (base - down).coerceAtLeast(minOf(base, step.toMs.coerceAtLeast(60_000)))
+    }
+
+    /** I65: whether what a day leaves is carried into the next: each device having its own limit leaves nothing to share. */
+    val carriesOver: Boolean get() = carryHalf && !perDevice && hasLimit && dailyAllowanceMs > 0
+
+    /** Whether its use is counted: a limit's minutes (I19, I64), or the free ones of its hours (I66). */
+    val countsUse: Boolean get() = hasLimit || windDownMs > 0
+
     /** Everything this block blocks that can be "the foreground app": phone packages and laptop apps. */
     val targetApps: Set<String> get() = targetPackages + targetDesktopApps
 
@@ -368,10 +464,12 @@ data class Block(
 
     /** Whether it has a limit: an ALLOWANCE block always, a HABIT block if it was given one (I44). */
     val hasLimit: Boolean
-        get() = mode == BlockMode.ALLOWANCE || (mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || hasRowRule || opensPerDay > 0))
+        get() = mode == BlockMode.ALLOWANCE ||
+            (mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || hasRowRule || opensPerDay > 0 || caps.isNotEmpty()))
 
     /** I44: a HABIT block that only asks for its habit once the day's free minutes or opens are gone. */
-    val limitComesFirst: Boolean get() = mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || opensPerDay > 0) && !habitFirst
+    val limitComesFirst: Boolean
+        get() = mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || opensPerDay > 0 || caps.isNotEmpty()) && !habitFirst
 
     /** I52, I53: whether opening a target means anything to this block. */
     val hasOpenRule: Boolean get() = hasLimit && (opensPerDay > 0 || openWaitS > 0)
@@ -395,7 +493,7 @@ data class Pause(
     val durationMs: Long,
 )
 
-/** A running [BlockMode.LOCKDOWN]. Counted down on the monotonic clock, like [UnlockSession] (I21). */
+/** A running [BlockMode.LOCKDOWN], or any block held until a time (I69). Counted down on the monotonic clock, like [UnlockSession] (I21). */
 @Serializable
 data class Lockdown(
     val blockId: String,
@@ -459,6 +557,11 @@ data class HabitProgress(
     val limitUsedMs: Long = 0,
     /** I52: opens on this device in this window. */
     val opens: Int = 0,
+    /** I64: this window's use of each target in one of the block's caps, by [TargetCap.keys]. */
+    val targetMs: Map<String, Long> = emptyMap(),
+    /** I66: the blocked hours [windMs] of free minutes were used in, by when they began. Not the day's: kept across it. */
+    val windStartWall: Long = 0,
+    val windMs: Long = 0,
 ) {
     /** I19, I44: this window's use of [block]'s limit. */
     fun limitUsed(block: Block): Long = if (block.mode == BlockMode.HABIT) limitUsedMs else accumulatedMs
@@ -546,7 +649,40 @@ data class RunUse(val ms: Long = 0, val lastActiveWall: Long = 0, val breakUntil
  * with its current run (I32). [atWall]: when that device last counted any of it.
  */
 @Serializable
-data class AllowanceUse(val dayStartWall: Long, val ms: Long, val run: RunUse? = null, val atWall: Long = 0, val opens: Int = 0)
+data class AllowanceUse(
+    val dayStartWall: Long,
+    val ms: Long,
+    val run: RunUse? = null,
+    val atWall: Long = 0,
+    val opens: Int = 0,
+    /** I64: use of each target in one of the block's caps, as [HabitProgress.targetMs]. */
+    val targets: Map<String, Long> = emptyMap(),
+    /** I66, as in [HabitProgress]. */
+    val windStartWall: Long = 0,
+    val windMs: Long = 0,
+)
+
+/** I65: [ms] left over from the day before, added to a block's limit on local day [day]. */
+@Serializable
+data class CarryOver(val day: Long, val ms: Long)
+
+/**
+ * I61: a loosening made here, waiting for [dueWall]: the block and its checklist as they were
+ * ([before], null for a new block) and as they will be ([after], null: deleted).
+ */
+@Serializable
+data class PendingEdit(
+    val before: Block? = null,
+    val after: Block? = null,
+    val itemsBefore: List<ChecklistItem> = emptyList(),
+    val itemsAfter: List<ChecklistItem> = emptyList(),
+    val madeAtWall: Long,
+    val dueWall: Long,
+)
+
+/** I61: a loosening of the settings waiting for [dueWall]. */
+@Serializable
+data class PendingSettings(val before: Settings, val after: Settings, val dueWall: Long)
 
 /** Minutes bought past a block (I34). Counted down on the monotonic clock, like [Lockdown]. */
 @Serializable
@@ -581,6 +717,8 @@ data class Settings(
     val showClock: Boolean = true,
     /** I49: browsers without the extension are blocked while any block has websites. */
     val blockOtherBrowsers: Boolean = true,
+    /** I61: what makes a block easier takes effect the next morning, not after a wait. */
+    val loosenNextDay: Boolean = false,
 )
 
 /**
@@ -696,6 +834,19 @@ data class World(
     val heldCredits: Map<String, EarnedCredit> = emptyMap(),
     /** I55: unlocks from elsewhere this phone can't back yet, by block: shared on as they came, opening nothing here. */
     val heldSessions: Map<String, HeldSession> = emptyMap(),
+    /** I62: when blocks were made easier lately, "blockId@wall" -> wall; the next time waits longer. */
+    val loosenLog: Map<String, Long> = emptyMap(),
+    /** I65: what's left over from yesterday, by block. */
+    val carry: Map<String, CarryOver> = emptyMap(),
+    /** I61: loosenings made here that wait for the morning, by block. Never shared. */
+    val pendingEdits: Map<String, PendingEdit> = emptyMap(),
+    val pendingSettings: PendingSettings? = null,
+    /** I67: this phone's apps by kind. Never shared. */
+    val categoryApps: Map<String, Set<String>> = emptyMap(),
+    /** I68: the app ringing or in a call here; the shield stands aside for it. Never shared. */
+    val callPkg: String? = null,
+    /** I63: when a block that only watches last would have blocked what's in front here. Never shared. */
+    val wouldRuns: Map<String, Long> = emptyMap(),
 ) {
     fun block(id: String): Block? = blocks.firstOrNull { it.id == id }
     fun habit(id: String): Habit? = habits.firstOrNull { it.id == id }
@@ -711,9 +862,19 @@ data class World(
         blocks.filter { b -> items(b.id).any { it.habitId == habitId } }
     fun items(blockId: String): List<ChecklistItem> = checklist[blockId].orEmpty()
 
-    /** Starts (or restarts, once ended) a [BlockMode.LOCKDOWN] block's lockdown (I21). */
-    fun withLockdownStarted(blockId: String, clock: Clock): World {
+    /**
+     * Starts (or restarts, once ended) a [BlockMode.LOCKDOWN] block's lockdown (I21). With
+     * [untilWall], any block in force is held until then (I69): only ever for longer than it is, and
+     * [Defaults.HOLD_MAX_MS] at most, so a caller's mistake can't shut something for a year.
+     */
+    fun withLockdownStarted(blockId: String, clock: Clock, untilWall: Long? = null): World {
         val block = block(blockId) ?: return this
+        if (untilWall != null) {
+            val length = untilWall - clock.nowWallMs()
+            val left = lockdowns[blockId]?.let { it.durationMs - (clock.nowMonotonicMs() - it.startedAtMonotonic) } ?: 0
+            if (!block.inForce || length <= left || length !in 1..Defaults.HOLD_MAX_MS) return this
+            return copy(lockdowns = lockdowns + (blockId to Lockdown(blockId, clock.nowMonotonicMs(), clock.nowWallMs(), length)))
+        }
         if (block.mode != BlockMode.LOCKDOWN || block.lockdownMs <= 0) return this
         val running = lockdowns[blockId]?.let { clock.nowMonotonicMs() - it.startedAtMonotonic < it.durationMs } == true
         if (running) return this
