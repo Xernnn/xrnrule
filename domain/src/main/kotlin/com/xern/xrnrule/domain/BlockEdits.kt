@@ -83,35 +83,27 @@ object BlockEdits {
      * on them, so one sharing a target with another is a second way past that one: made, given
      * one of its targets or another device, or made easier ([loosened]: its settings, checklist or
      * habit) while sharing one. The save goes through their guard too, and a lock refuses it (I39).
-     * Where [world] doesn't know which app is of which kind (I67: only the phone does), a kind and an
-     * app count as shared, or, with [guess] off, as apart.
      */
-    fun opens(world: World, old: Block?, new: Block, loosened: Boolean = old != null && loosens(old, new), guess: Boolean = true): List<Block> {
+    fun opens(world: World, old: Block?, new: Block, loosened: Boolean = old != null && loosens(old, new)): List<Block> {
         if (new.mode != BlockMode.HABIT) return emptyList()
-        val kinds = world.categoryApps
         val was = old?.takeIf { it.mode == BlockMode.HABIT && !loosened && it.devices.covers(new.devices) }
         return world.blocks.filter { other ->
             if (other.id == new.id || other.mode != BlockMode.HABIT) return@filter false
-            val reach = reach(new, other, kinds, guess)
-            reach.isNotEmpty() && (was == null || !reach(was, other, kinds, guess).containsAll(reach))
+            val reach = reach(new, other)
+            reach.isNotEmpty() && (was == null || !reach(was, other).containsAll(reach))
         }
     }
 
     /**
      * I6: what of [other]'s targets [block]'s unlock opens: the phone packages and the laptop apps
-     * both block (each device's apart, I29), and its sites one of [block]'s is on or under. A kind
-     * of app (I67) is its apps in [kinds]; with none known, "maybe:" whatever it could be when
-     * [guess]ing, apart from what is sure, so that an app named beside its kind still counts as new.
+     * both name (each device's apart, I29), the kinds both name (I67: a kind never opens what
+     * another block names as an app, [World.opensFor]), and its sites one of [block]'s is on or under.
      */
-    private fun reach(block: Block, other: Block, kinds: Map<String, Set<String>>, guess: Boolean): Set<String> {
+    private fun reach(block: Block, other: Block): Set<String> {
         val anywhere = block.devices == Devices.BOTH || other.devices == Devices.BOTH || block.devices == other.devices // I42
         if (!anywhere) return emptySet()
         val sites = other.targetSites.filter { site -> block.targetSites.any { Sites.matches(it, site) || Sites.matches(site, it) } }
-        fun apps(b: Block) = b.targetPackages + b.targetCategories.flatMap { kinds[it].orEmpty() }
-        val maybe = if (kinds.isNotEmpty() || !guess) emptyList() else
-            (if (block.targetCategories.isEmpty()) emptyList() else other.targetPackages.map { "maybe:app:$it" }) +
-                (if (block.targetPackages.isEmpty()) emptyList() else other.targetCategories.map { "maybe:kind:$it" })
-        return (apps(block) intersect apps(other)).mapTo(mutableSetOf()) { "app:$it" } + maybe +
+        return (block.targetPackages intersect other.targetPackages).mapTo(mutableSetOf()) { "app:$it" } +
             (block.targetCategories intersect other.targetCategories).map { "kind:$it" } +
             (block.targetDesktopApps intersect other.targetDesktopApps).map { "desk:$it" } + sites.map { "site:$it" }
     }
@@ -123,11 +115,10 @@ object BlockEdits {
      * I55: whether an unlock of [block] from another device has to be backed on the phone: the block
      * is HARDCORE or locked, or its unlock opens one that is (I6) among [blocks]. Anywhere else a
      * forged unlock is no easier than the plain way past the block, turning it off after the wait.
-     * [kinds]: the phone's apps by kind ([World.categoryApps], I67).
      */
-    fun guarded(blocks: List<Block>, block: Block, nowWall: Long, kinds: Map<String, Set<String>> = emptyMap()): Boolean {
+    fun guarded(blocks: List<Block>, block: Block, nowWall: Long): Boolean {
         fun firm(b: Block) = b.enforcementTier == EnforcementTier.HARDCORE || locked(b, nowWall)
-        return firm(block) || opens(World(blocks = blocks, categoryApps = kinds), null, block).any(::firm)
+        return firm(block) || opens(World(blocks = blocks), null, block).any(::firm)
     }
 
     /** I39: the longest lock still running among [blockIds] in [world], or null if none is. */
@@ -195,13 +186,21 @@ object BlockEdits {
         )
     }
 
-    /** I64: [now]'s limits with what [made] changed of [was]: each by its targets, so one set meanwhile stays. */
+    /**
+     * I64: [now]'s limits with what [made] changed of [was]: each by its targets, so one set
+     * meanwhile stays. One whose targets the form changed, but not its minutes, has the minutes it
+     * has by now.
+     */
     private fun rebasedCaps(was: List<TargetCap>, made: List<TargetCap>, now: List<TargetCap>): List<TargetCap> {
         if (made == was || now == was) return if (made == was) now else made
         fun List<TargetCap>.byTargets() = groupBy { it.keys }.mapValues { (_, same) -> same.minBy { it.ms } }
         val (before, form, current) = listOf(was.byTargets(), made.byTargets(), now.byTargets())
         val kept = current.mapNotNull { (keys, cap) -> if (form[keys] == before[keys]) cap else form[keys] }
-        return kept + form.filter { (keys, cap) -> keys !in current && cap != before[keys] }.values
+        val regrouped = before.filterKeys { it !in form }
+        return kept + form.filter { (keys, cap) -> keys !in current && cap != before[keys] }.map { (keys, cap) ->
+            val same = regrouped.filter { (was, old) -> old.ms == cap.ms && was.any { it in keys } }.keys.mapNotNull { current[it]?.ms }
+            same.minOrNull()?.let { cap.copy(ms = it) } ?: cap
+        }
     }
 
     /**

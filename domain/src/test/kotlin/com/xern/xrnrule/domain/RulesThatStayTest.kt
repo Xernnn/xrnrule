@@ -492,6 +492,35 @@ class RulesThatStayTest {
     }
 
     @Test
+    fun i61_aLimitGivenAnotherSiteKeepsTheMinutesItHasByTheMorning() {
+        val reddit = TargetCap(10 * min, sites = setOf("reddit.com"))
+        val b = limited(60, sites = setOf("reddit.com", "youtube.com")).copy(caps = listOf(reddit))
+        val both = reddit.copy(sites = setOf("reddit.com", "youtube.com"))
+        fun later(made: TargetCap): List<TargetCap> {
+            val one = One(listOf(b), clockAt(22), settings = morning)
+            one.editLater { w -> w.copy(blocks = w.blocks.map { it.copy(dailyAllowanceMs = 90 * min, caps = listOf(made)) }) }
+            one.editBlock("b") { it.copy(caps = listOf(reddit.copy(ms = 5 * min))) }
+            one.skip(9 * hour)
+            assertEquals(90 * min, one.block().dailyAllowanceMs)
+            return one.block().caps
+        }
+        assertEquals(listOf(both.copy(ms = 5 * min)), later(both))
+        assertEquals("the minutes the form did change are the form's", listOf(both.copy(ms = 20 * min)), later(both.copy(ms = 20 * min)))
+    }
+
+    @Test
+    fun i61_aShorterChecklistDoesNotOpenABlockLockedMeanwhile() {
+        val one = One(listOf(checklistBlock("a"), checklistBlock("b")), clockAt(22), settings = morning)
+        one.world = one.world.copy(checklist = mapOf("a" to items("a", 5), "b" to items("b", 5)))
+        one.editLater { w -> w.copy(checklist = w.checklist + ("a" to w.items("a").take(1))) }
+        assertEquals(setOf("a"), one.world.pendingEdits.keys)
+        one.editBlock("b") { it.copy(lock = BlockLock(at(0, day = 9), one.clock.nowWallMs())) }
+        one.skip(9 * hour)
+        assertEquals("its one item would open the locked one", 5, one.world.items("a").size)
+        assertTrue(one.world.pendingEdits.isEmpty())
+    }
+
+    @Test
     fun i61_lockHoursNobodySawBeginStillHoldAChangeBack() {
         val b = always().copy(lockHours = everyDay(22 * 60, 8 * 60))
         val one = One(listOf(b), clockAt(21, 40), settings = morning)
@@ -1053,42 +1082,24 @@ class RulesThatStayTest {
     }
 
     @Test
-    fun i67_aHabitBlockOnAKindIsAWayPastOneOnItsApp() {
+    fun i67_aKindOpensNothingAnotherBlockNamesAsAnApp() {
         val chess = checklistBlock("b", target = "com.chess")
         val games = checklistBlock("g").copy(targetPackages = emptySet(), targetCategories = setOf("game"))
-        val kinds = mapOf("game" to setOf("com.chess"), "news" to setOf("com.paper"))
-        fun opened(there: Block, old: Block?, new: Block, kinds: Map<String, Set<String>>) =
-            BlockEdits.opens(World(blocks = listOf(there), categoryApps = kinds), old, new).map { it.id }
+        val clock = FakeClock(wall = at(10))
+        fun blocks(open: String, vararg all: Block): List<String> {
+            val w = World(blocks = all.map { if (it.id == open) it.copy(state = BlockState.UNLOCKED) else it }, deviceKind = DeviceKind.PHONE, categoryApps = mapOf("game" to setOf("com.chess", "com.go")))
+            return engine.blockersOf(w, "com.chess", null, clock).map { it.id }
+        }
+        assertEquals(listOf("b"), blocks("g", chess, games))
+        assertEquals("nor the other way round", listOf("g"), blocks("b", chess, games))
+        assertEquals("two on one kind open for each other", emptyList<String>(), blocks("g", games, games.copy(id = "h")))
+        assertEquals("as do two that name the app", emptyList<String>(), blocks("b", chess, games.copy(targetPackages = setOf("com.chess"))))
 
-        assertEquals(listOf("b"), opened(chess, null, games, kinds))
-        assertEquals("and the other way round", listOf("g"), opened(games, null, chess, kinds))
-        assertEquals(emptyList<String>(), opened(chess, null, games.copy(targetCategories = setOf("news")), kinds))
-        assertEquals("a new name opens nothing", emptyList<String>(), opened(chess, games, games.copy(name = "Play"), kinds))
-
-        // The laptop doesn't know the phone's kinds, so it asks.
-        assertEquals(listOf("b"), opened(chess, null, games, emptyMap()))
-        assertEquals(listOf("g"), opened(games, null, chess, emptyMap()))
-        assertEquals(emptyList<String>(), opened(chess, games, games.copy(name = "Play"), emptyMap()))
-        assertEquals("the app itself, beside its kind", listOf("b"), opened(chess, games, games.copy(targetPackages = setOf("com.chess")), emptyMap()))
-
-        // I55: an unlock heard of from elsewhere needs the phone's own evidence when it opens a locked one this way.
-        val locked = chess.copy(lock = BlockLock(at(0, day = 9), at(9)))
-        assertTrue(BlockEdits.guarded(listOf(locked, games), games, at(10), kinds))
-        assertFalse(BlockEdits.guarded(listOf(locked, games), games, at(10), mapOf("game" to setOf("com.go"))))
-    }
-
-    @Test
-    fun i67_aMergeRefusesAKindThatOpensALockedBlockWhereKindsAreKnown() {
-        val now = at(10)
-        val locked = checklistBlock("b", target = "com.chess").copy(lock = BlockLock(at(0, day = 9), at(9)))
-        val games = checklistBlock("g").copy(targetPackages = emptySet(), targetCategories = setOf("game"), editedAtWall = now)
-        val base = SharedState(blocks = mapOf("b" to locked))
-        val with = base.copy(blocks = base.blocks + ("g" to games))
-        val chess = mapOf("game" to setOf("com.chess"))
-        val others = mapOf("game" to setOf("com.go"))
-        assertEquals("written by hand: the phone refuses it", setOf("b"), SharedState.merge(base, base, with, now, DeviceKind.PHONE, chess).blocks.keys)
-        assertEquals("made on the phone, which has no such game", setOf("b", "g"), SharedState.merge(base, with, base, now, DeviceKind.PHONE, others).blocks.keys)
-        assertEquals("the laptop takes what the phone let through", setOf("b", "g"), SharedState.merge(base, base, with, now, DeviceKind.LAPTOP).blocks.keys)
+        // So the form asks only about what both name alike, on either device, whatever is installed.
+        fun opened(there: Block, old: Block?, new: Block) = BlockEdits.opens(World(blocks = listOf(there)), old, new).map { it.id }
+        assertEquals(emptyList<String>(), opened(chess, null, games))
+        assertEquals("the app itself, beside its kind", listOf("b"), opened(chess, games, games.copy(targetPackages = setOf("com.chess"))))
+        assertEquals(listOf("h"), opened(games.copy(id = "h"), null, games))
     }
 
     @Test
@@ -1102,6 +1113,47 @@ class RulesThatStayTest {
             assertEquals(d.id, 60 * min, d.block("b").dailyAllowanceMs)
             assertEquals("${d.id}: one that blocks is the phone's to ease", 30 * min, d.block("c").dailyAllowanceMs)
         }
+    }
+
+    @Test
+    fun i63_aHardcoreBlockTurnedOnByThePhoneIsNotEasedByALaptopThatHasNotHeard() {
+        val watching = limited(30).copy(enforcementTier = EnforcementTier.HARDCORE, watchSinceWall = at(9))
+        val (phone, laptop, server) = pair(watching)
+        phone.editBlock("b") { it.copy(watchSinceWall = 0) }
+        phone.clock.advance(min); laptop.clock.advance(min)
+        laptop.editBlock("b") { it.copy(dailyAllowanceMs = 60 * min) }
+        settle(server, laptop, phone)
+        for (d in listOf(phone, laptop)) {
+            assertEquals(d.id, 30 * min, d.block("b").dailyAllowanceMs)
+            assertEquals(d.id, 0, d.block("b").watchSinceWall)
+        }
+    }
+
+    // ---- I39: what only the phone may take back ----------------------------------------------
+
+    @Test
+    fun i39_aBlockThePhoneMadeBeforeItHeardOfALockSettles() {
+        for (made in listOf(
+            checklistBlock("n").copy(enforcementTier = EnforcementTier.HARDCORE),
+            checklistBlock("n").copy(lock = BlockLock(at(0, day = 9), at(21, 50))),
+            checklistBlock("n"),
+        )) {
+            val (phone, laptop, server) = pair(checklistBlock("b").copy(lockHours = everyDay(22 * 60, 8 * 60)), at = at(21, 50))
+            phone.edit { it.withBlock(made, items("n", 1)) } // offline
+            for (d in listOf(phone, laptop)) { d.clock.advance(15 * min); d.on(BlockEvent.Tick) }
+            laptop.sync(server)
+            settle(server, phone, laptop)
+            assertEquals(made.toString(), phone.world.block("n"), laptop.world.block("n"))
+        }
+    }
+
+    @Test
+    fun i39_oneWrittenByHandIsStillRefusedByThePhone() {
+        val (phone, laptop, server) = pair(checklistBlock("b").copy(lock = BlockLock(at(0, day = 99), at(9))))
+        val forged = checklistBlock("n").copy(enforcementTier = EnforcementTier.HARDCORE)
+        server.write(server.state.copy(blocks = server.state.blocks + ("n" to forged)))
+        settle(server, laptop, phone)
+        for (d in listOf(phone, laptop)) assertEquals(d.id, null, d.world.block("n"))
     }
 
     // ---- I68: calls --------------------------------------------------------------------------
@@ -1292,6 +1344,87 @@ class RulesThatStayTest {
         assertEquals(Hours.week(late) + Hours.week(workdays), Hours.week(Hours.both(late, workdays)))
         assertEquals(Hours.week(Schedule.ALWAYS.copy(activeDays = setOf(1))) + Hours.week(late), Hours.week(Hours.both(late, Schedule(setOf(1)))))
     }
+
+    /**
+     * Two devices whose habit blocks, locks and lock hours are edited while apart, each by what its
+     * own forms let through; with [forging], the server's copy is written by hand too. They always
+     * settle, and nothing the phone held when both agreed on it comes out of a sync easier.
+     */
+    private fun apart(seed: Int, forging: Boolean) {
+        val random = Random(seed)
+        fun now(d: Device) = d.clock.nowWallMs()
+        fun firm(b: Block, now: Long) = BlockEdits.locked(b, now) || (b.enforcementTier == EnforcementTier.HARDCORE && b.watchSinceWall == 0L)
+        fun made(id: String) = checklistBlock(id).copy(
+            targetPackages = setOf("com.chess").filterTo(mutableSetOf()) { random.nextBoolean() },
+            targetCategories = setOf("game").filterTo(mutableSetOf()) { random.nextBoolean() },
+            targetSites = setOf("x.com").filterTo(mutableSetOf()) { random.nextBoolean() },
+            enforcementTier = if (random.nextInt(3) == 0) EnforcementTier.HARDCORE else EnforcementTier.SOFT,
+            watchSinceWall = if (random.nextInt(4) == 0) 1 else 0,
+            lockHours = if (random.nextInt(3) == 0) everyDay(22 * 60, 8 * 60) else null,
+        )
+        fun changed(b: Block, now: Long) = when (random.nextInt(7)) {
+            0 -> b.copy(targetSites = setOf("x.com"), caps = listOf(TargetCap((1L + random.nextInt(9)) * min, sites = setOf("x.com"))))
+            1 -> b.copy(targetPackages = b.targetPackages + "com.chess")
+            2 -> b.copy(targetCategories = if (random.nextBoolean()) setOf("game") else setOf("news"))
+            3 -> b.copy(reward = b.reward.copy(unlockDurationMs = (1L + random.nextInt(9)) * min))
+            4 -> b.copy(watchSinceWall = if (b.watchSinceWall == 0L) now else 0)
+            5 -> b.copy(enabled = !b.enabled)
+            else -> b.copy(lock = BlockLock(now + (1 + random.nextInt(20)) * hour, now))
+        }
+        val (phone, laptop, server) = pair(made("b"), made("c"), made("d"), checklist = listOf("b", "c", "d").associateWith { items(it, 3) })
+        val both = listOf(phone, laptop)
+        phone.on(BlockEvent.AppCategories(mapOf("game" to setOf("com.chess"))))
+        repeat(40) { step ->
+            val d = both.random(random)
+            val b = d.world.blocks.randomOrNull(random)
+            when (random.nextInt(if (forging) 7 else 6)) {
+                0, 1 -> { // what its form lets through: a lock refuses, and the laptop what is hardcore
+                    val new = if (b == null || random.nextInt(4) == 0) made("n$step") else changed(b, now(d))
+                    val was = d.world.block(new.id)
+                    val list = if (was == null) items(new.id, 2) else d.world.items(new.id).let { if (random.nextInt(4) == 0) it.drop(1) else it }
+                    val eased = was != null && (BlockEdits.loosens(was, new) || itemsLoosen(d.world.items(new.id), list))
+                    val asked = listOfNotNull(was.takeIf { eased }) + BlockEdits.opens(d.world, was, new, eased)
+                    if (asked.none { if (d === phone) BlockEdits.locked(it, now(d)) else firm(it, now(d)) }) d.edit { it.withBlock(new, list) }
+                }
+                2 -> if (b != null && !(if (d === phone) BlockEdits.locked(b, now(d)) else firm(b, now(d)))) d.edit { it.deleteBlock(b.id) }
+                3 -> random.nextInt(1, 10).let { h -> both.forEach { it.clock.advance(h * hour); it.on(BlockEvent.Tick) } }
+                6 -> server.state.blocks.values.randomOrNull(random)?.let { x ->
+                    val with = when (random.nextInt(4)) {
+                        0 -> server.state.blocks - x.id
+                        1 -> server.state.blocks + (x.id to x.copy(lock = null, enabled = false, editedAtWall = now(d)))
+                        2 -> server.state.blocks + (x.id to changed(x, now(d)).copy(editedAtWall = now(d)))
+                        else -> server.state.blocks + made("f$step").copy(editedAtWall = x.editedAtWall).let { it.id to it }
+                    }
+                    server.write(server.state.copy(blocks = with))
+                }
+                else -> {
+                    val (agreed, was) = phone.base!! to phone.world
+                    d.sync(server)
+                    fun same(x: Block?, y: Block?) = x?.copy(state = BlockState.ARMED) == y?.copy(state = BlockState.ARMED)
+                    fun sent(id: String) = same(was.block(id), agreed.blocks[id]) &&
+                        agreed.items.values.filter { it.blockId == id }.mapTo(mutableSetOf()) { it.id } == was.items(id).mapTo(mutableSetOf()) { it.id }
+                    if (d === phone) for (held in was.blocks.filter { firm(it, now(phone)) && sent(it.id) }) {
+                        val after = phone.block(held.id)
+                        assertFalse("seed $seed: ${held.id} is easier", BlockEdits.loosens(held, after.copy(lock = held.lock)) || itemsLoosen(was.items(held.id), phone.world.items(held.id)))
+                        for (o in phone.world.blocks.filter { sent(it.id) }) {
+                            val old = was.block(o.id)
+                            val eased = old != null && (BlockEdits.loosens(old, o.copy(lock = old.lock)) || itemsLoosen(was.items(o.id), phone.world.items(o.id)))
+                            assertTrue("seed $seed: ${o.id} opens ${held.id}", BlockEdits.opens(World(blocks = listOf(held)), old, o, eased).isEmpty())
+                        }
+                    }
+                }
+            }
+        }
+        both.forEach { it.on(BlockEvent.Tick) }
+        try { settle(server, phone, laptop) } catch (e: AssertionError) { throw AssertionError("seed $seed: ${e.message}") }
+        assertEquals("seed $seed", SharedState.of(phone.world).blocks, SharedState.of(laptop.world).blocks)
+    }
+
+    @Test
+    fun i39_devicesEditedApartSettleWhateverWasLockedMeanwhile() = repeat(1500) { apart(it, forging = false) }
+
+    @Test
+    fun i39_aCopyWrittenByHandEasesNothingThePhoneHolds() = repeat(1500) { apart(it, forging = true) }
 
     // ---- everything at once, on two devices ----------------------------------------------------
 

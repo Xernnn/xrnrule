@@ -41,7 +41,7 @@ class BlockEngine {
             is BlockEvent.StartPause -> onStartPause(world, event, clock, effects)
             is BlockEvent.EndPause -> world.copy(pause = null)
             is BlockEvent.SharedStateMerged ->
-                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind, world.categoryApps), clock) // I26
+                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind), clock) // I26
             is BlockEvent.SettingsHeldTo -> world.heldTo(event.agreed, event.seen, clock.nowMonotonicMs()) // I57
             is BlockEvent.BeginOverride -> onBeginOverride(world, event, clock)
             is BlockEvent.CancelOverride -> world.copy(pendingOverride = null)
@@ -114,16 +114,17 @@ class BlockEngine {
 
     /**
      * I22: the blocks keeping a target blocked, out of [all] that cover it; empty when it is
-     * free. What [holds] blocks outright; blocks asking for a habit block unless *any* covering
-     * HABIT block is UNLOCKED (I6, I44). During a break (I25) the blocks it covers drop out first.
-     * [target]: which one it is, for blocks whose targets have minutes of their own (I64).
+     * free. What [holds] blocks outright; blocks asking for a habit block unless one that is
+     * UNLOCKED opens it for them (I6, I44). During a break (I25) the blocks it covers drop out first.
+     * [target]: which one it is (I64, I67).
      */
-    fun blockers(world: World, all: List<Block>, clock: Clock, target: Target? = null): List<Block> {
+    fun blockers(world: World, all: List<Block>, clock: Clock, target: Target): List<Block> {
         val here = all.filter { world.appliesHere(it) } // I42
         val covering = here.filterNot { lifted(world, it, clock) }
         val strict = covering.filter { it.inForce && holds(world, it, clock, target) }
         val habit = covering.filter { it.mode == BlockMode.HABIT }
-        val asking = if (habit.any { it.state == BlockState.UNLOCKED }) emptyList() else habit.filter { it.inForce && asksForHabit(world, it, clock, target) }
+        val open = habit.filter { it.state == BlockState.UNLOCKED }
+        val asking = habit.filter { b -> b.inForce && asksForHabit(world, b, clock, target) && open.none { world.opensFor(b, it, target) } }
         return (strict + asking).distinct()
     }
 
@@ -403,7 +404,7 @@ class BlockEngine {
             }
         }
         val pause = pauseRemainingMs(world, clock)
-        if (pause > 0 && blockers(world.copy(pause = null), covering, clock).any { pausable(it, clock) }) left += TimeLeft(pause, ClockKind.BREAK)
+        if (pause > 0 && blockers(world.copy(pause = null), covering, clock, target).any { pausable(it, clock) }) left += TimeLeft(pause, ClockKind.BREAK)
         return left.minByOrNull { it.ms }
     }
 
@@ -1342,17 +1343,18 @@ class BlockEngine {
         for ((id, p) in world.pendingEdits) {
             val current = w.block(id)
             val made = p.after?.let { after -> if (p.before != null && current != null) BlockEdits.rebased(p.before, after, current) else after }
+            val items = if (made != null && current != null) BlockEdits.rebasedItems(p.itemsBefore, p.itemsAfter, w.items(id)) else p.itemsAfter
+            val loosened = made != null && current != null && (BlockEdits.loosens(current, made) || itemsLoosen(w.items(id), items))
             val refused = (p.before != null && current == null) || (p.before == null && current != null) ||
                 (current != null && BlockEdits.locked(current, now)) ||
-                (made != null && BlockEdits.opens(w, current, made).any { BlockEdits.locked(it, now) })
+                (made != null && BlockEdits.opens(w, current, made, loosened).any { BlockEdits.locked(it, now) })
             if (!refused && now < p.dueWall) continue
             w = w.copy(pendingEdits = w.pendingEdits - id)
             if (refused) continue
             val before = w
             val after = when {
                 made == null -> w.deleteBlock(id)
-                current == null -> w.withBlock(made, p.itemsAfter)
-                else -> w.withBlock(made, BlockEdits.rebasedItems(p.itemsBefore, p.itemsAfter, w.items(id)))
+                else -> w.withBlock(made, items)
             }
             w = BlockEdits.stamped(before, after, now)
             BlockEdits.ruleChanges(before, w, now).forEach { effects += Effect.RuleChanged(it) }
@@ -1414,8 +1416,8 @@ class BlockEngine {
         // I55: what this phone's own evidence says, with the blocks and items as they now are.
         val agreed = shared.blocks.values.toList()
         val evidence = world.copy(blocks = agreed, checklist = checklist.filterValues { it.isNotEmpty() })
-        fun guarded(block: Block) = BlockEdits.guarded(agreed, block, nowWall, world.categoryApps) ||
-            world.block(block.id)?.let { BlockEdits.guarded(world.blocks, it, nowWall, world.categoryApps) } == true
+        fun guarded(block: Block) = BlockEdits.guarded(agreed, block, nowWall) ||
+            world.block(block.id)?.let { BlockEdits.guarded(world.blocks, it, nowWall) } == true
 
         val heldSessions = LinkedHashMap<String, HeldSession>()
         val sessions = LinkedHashMap<String, UnlockSession>()
@@ -1619,7 +1621,7 @@ class BlockEngine {
                     val left = w.copy(heldSessions = w.heldSessions - id)
                     if (s.selfPaced && dayOver) left else left.copy(unlockLog = left.unlockLog + (s.key to consumed), dailyUsageEpochDay = clock.epochDay())
                 }
-                !BlockEdits.guarded(w.blocks, block, nowWall, w.categoryApps) || backsSession(w, block, s, h.fresh, clock) -> admit(w, block, h, clock)
+                !BlockEdits.guarded(w.blocks, block, nowWall) || backsSession(w, block, s, h.fresh, clock) -> admit(w, block, h, clock)
                 else -> w
             }
         }
@@ -1627,7 +1629,7 @@ class BlockEngine {
             val block = w.block(id)
             w = when {
                 block == null || id in w.credits || id in w.sessions || nowWall >= c.expiresAtWall -> w.copy(heldCredits = w.heldCredits - id)
-                block.state == BlockState.ARMED && (!BlockEdits.guarded(w.blocks, block, nowWall, w.categoryApps) || backsCredit(w, block, c, clock)) ->
+                block.state == BlockState.ARMED && (!BlockEdits.guarded(w.blocks, block, nowWall) || backsCredit(w, block, c, clock)) ->
                     w.copy(
                         blocks = w.blocks.replace(id) { it.copy(state = BlockState.EARNED) },
                         credits = w.credits + (id to c.copy(earnedAtMonotonic = clock.nowMonotonicMs() - (nowWall - c.earnedAtWall).coerceAtLeast(0))),

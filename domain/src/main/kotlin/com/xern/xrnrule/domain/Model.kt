@@ -84,6 +84,21 @@ private fun World.categoryPackages(block: Block): Set<String> =
     if (block.targetCategories.isEmpty()) emptySet() else block.targetCategories.flatMapTo(mutableSetOf()) { categoryApps[it].orEmpty() }
 
 /**
+ * I6: whether HABIT block [by], unlocked, opens [target] for HABIT block [block], both blocking it:
+ * only where both name it alike. An app both name, or of a kind both name; a site both cover. A
+ * block on a kind of app (I67) opens nothing another names as an app, nor the other way round:
+ * which apps are of a kind changes with what is installed, and only the phone knows it, so no
+ * form or merge could tell that one is a way past the other.
+ */
+internal fun World.opensFor(block: Block, by: Block, target: Target): Boolean {
+    if (by.id == block.id) return true
+    fun named(b: Block) = if (deviceKind == DeviceKind.PHONE) b.targetPackages else if (deviceKind == DeviceKind.LAPTOP) b.targetDesktopApps else b.targetApps
+    val app = target.pkg != null && (target.pkg in named(block) && target.pkg in named(by) ||
+        (block.targetCategories intersect by.targetCategories).any { target.pkg in categoryApps[it].orEmpty() })
+    return app || (target.site != null && block.coversSite(target.site) && by.coversSite(target.site))
+}
+
+/**
  * Which habit day a habit item counts (I23). [YESTERDAY] is for habits ticked at the end of the
  * day: last night's tick pays for today's unlock.
  */
