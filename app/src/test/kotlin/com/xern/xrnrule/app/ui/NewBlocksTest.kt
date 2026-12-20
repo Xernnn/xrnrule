@@ -51,7 +51,7 @@ class NewBlocksTest {
 
     // ---- Blocks made one ----------------------------------------------------------------------------
 
-    private val whole = limited("all", apps = setOf("com.example.a", "com.example.b"), minutes = 35)
+    private val whole = limited("all", apps = setOf("com.example.a", "com.example.b"), minutes = 50)
     private val part = limited("part", apps = setOf("com.example.a"), minutes = 8)
 
     private fun TestStore.combine(ids: Set<String>, change: (BlockDraft) -> BlockDraft = { it }): Pair<LoosenRequest?, () -> Unit> {
@@ -71,7 +71,7 @@ class NewBlocksTest {
         request.apply(0)
         assertEquals(listOf("x", "new"), t.world.blocks.map { it.id })
         val new = t.world.block("new")!!
-        assertEquals(35 * 60_000L, new.dailyAllowanceMs)
+        assertEquals(50 * 60_000L, new.dailyAllowanceMs)
         assertEquals(listOf(8 * 60_000L), new.caps.map { it.ms })
         assertEquals(listOf("delete all", "delete part", "add new"), t.logged)
     }

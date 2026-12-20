@@ -575,11 +575,11 @@ class RulesThatStayTest {
 
     // ---- I64: minutes for some of the targets --------------------------------------------
 
-    private val social = limited(35, apps = setOf("com.gram"), sites = setOf("reddit.com", "x.com", "facebook.com")).copy(
+    private val social = limited(45, apps = setOf("com.gram"), sites = setOf("reddit.com", "x.com", "facebook.com")).copy(
         caps = listOf(
-            TargetCap(8 * min, sites = setOf("reddit.com")),
-            TargetCap(8 * min, sites = setOf("x.com")),
-            TargetCap(15 * min, apps = setOf("com.gram"), sites = setOf("facebook.com")),
+            TargetCap(6 * min, sites = setOf("reddit.com")),
+            TargetCap(6 * min, sites = setOf("x.com")),
+            TargetCap(20 * min, apps = setOf("com.gram"), sites = setOf("facebook.com")),
         ),
     )
 
@@ -587,22 +587,22 @@ class RulesThatStayTest {
     fun i64_oneSitesMinutesRunOutAndTheOthersStayOpen() {
         val one = One(listOf(social), kind = DeviceKind.LAPTOP)
         one.open("browser", "old.reddit.com")
-        one.pass(8 * min)
+        one.pass(6 * min)
         assertTrue(one.siteBlocked("reddit.com"))
         assertFalse(one.siteBlocked("x.com"))
-        assertEquals(8 * min, one.used())
+        assertEquals(6 * min, one.used())
         assertNull("the block as a whole isn't blocking", one.reason())
         assertEquals(BlockReason.LIMIT, engine.blockReason(one.world, one.block(), one.clock, Target(site = "reddit.com")))
         val back = BlockTexts.back(engine, one.world, one.block(), one.clock, Target(site = "reddit.com"))!!
-        assertTrue(back.why, back.why.startsWith("Today's 8 min here is used up"))
+        assertTrue(back.why, back.why.startsWith("Today's 6 min here is used up"))
 
         one.open("browser", "x.com")
-        assertEquals(8 * min, engine.timeLeft(one.world, "browser", "x.com", one.clock)!!.ms)
-        one.pass(8 * min)
+        assertEquals(6 * min, engine.timeLeft(one.world, "browser", "x.com", one.clock)!!.ms)
+        one.pass(6 * min)
         one.open("browser", "facebook.com")
-        one.pass(15 * min)
+        one.pass(20 * min)
         assertTrue(one.siteBlocked("facebook.com") && one.siteBlocked("x.com"))
-        assertEquals(31 * min, one.used())
+        assertEquals(32 * min, one.used())
     }
 
     @Test
@@ -619,14 +619,14 @@ class RulesThatStayTest {
     @Test
     fun i64_devicesAddUpTheirShareOfACap() {
         val (phone, laptop, server) = pair(social)
-        phone.use("browser", "reddit.com", 5)
-        laptop.clock.advance(5 * min)
+        phone.use("browser", "reddit.com", 4)
+        laptop.clock.advance(4 * min)
         settle(server, phone, laptop)
-        laptop.use("browser", "reddit.com", 3)
+        laptop.use("browser", "reddit.com", 2)
         settle(server, laptop, phone)
         phone.on(BlockEvent.Tick)
         for (d in listOf(phone, laptop)) {
-            assertEquals(8 * min, engine.capUsedMs(d.world, d.block("b"), d.block("b").caps[0], d.clock))
+            assertEquals(6 * min, engine.capUsedMs(d.world, d.block("b"), d.block("b").caps[0], d.clock))
             assertTrue(d.id, d.world.appliedShield.siteBlocked("reddit.com"))
             assertFalse(d.id, d.world.appliedShield.siteBlocked("x.com"))
         }
@@ -636,7 +636,7 @@ class RulesThatStayTest {
     fun i64_takingACapOffAndPuttingItBackGivesNothingBack() {
         val one = One(listOf(social), kind = DeviceKind.LAPTOP)
         one.open("browser", "reddit.com")
-        one.pass(8 * min)
+        one.pass(6 * min)
         one.editBlock("b") { it.copy(caps = it.caps.drop(1)) }
         assertFalse(one.siteBlocked("reddit.com"))
         one.editBlock("b") { it.copy(caps = social.caps) }
@@ -649,9 +649,9 @@ class RulesThatStayTest {
         val (reddit, x, face) = social.caps
         assertTrue("gone", BlockEdits.loosens(social, with(x, face)))
         assertTrue("more", BlockEdits.loosens(social, with(reddit.copy(ms = 9 * min), x, face)))
-        assertTrue("split", BlockEdits.loosens(social, with(reddit, x, face.copy(apps = emptySet()), TargetCap(15 * min, apps = setOf("com.gram")))))
+        assertTrue("split", BlockEdits.loosens(social, with(reddit, x, face.copy(apps = emptySet()), TargetCap(20 * min, apps = setOf("com.gram")))))
         assertFalse("less", BlockEdits.loosens(social, with(reddit.copy(ms = 5 * min), x, face)))
-        assertFalse("two under one", BlockEdits.loosens(social, with(TargetCap(8 * min, sites = setOf("reddit.com", "x.com")), face)))
+        assertFalse("two under one", BlockEdits.loosens(social, with(TargetCap(6 * min, sites = setOf("reddit.com", "x.com")), face)))
         assertFalse("another", BlockEdits.loosens(with(reddit), social.copy(caps = listOf(reddit, x))))
         assertTrue("the limit gone", BlockEdits.loosens(social, social.copy(dailyAllowanceMs = 0)))
     }
@@ -674,7 +674,7 @@ class RulesThatStayTest {
     fun i64_minutesBoughtOpenACapToo() {
         val one = One(listOf(social), kind = DeviceKind.LAPTOP)
         one.open("browser", "reddit.com")
-        one.pass(8 * min)
+        one.pass(6 * min)
         one.buy("b")
         assertFalse(one.siteBlocked("reddit.com"))
         one.pass(one.world.settings.overrideGrantMs + 1_000)
@@ -685,23 +685,23 @@ class RulesThatStayTest {
 
     @Test
     fun i64_combiningKeepsEveryRuleAndWhatWasUsed() {
-        val evenings = Schedule((1..7).toSet(), TimeWindow(18 * 60, 0), listOf(DayWindow((1..7).toSet(), TimeWindow(0, 14 * 60))))
-        val whole = limited(35, "all", setOf("com.gram"), setOf("reddit.com", "x.com", "instagram.com", "facebook.com"))
-        val reddit = limited(8, "r", emptySet(), setOf("reddit.com")).copy(blockedHours = evenings)
-        val x = limited(8, "x", emptySet(), setOf("x.com")).copy(blockedHours = evenings)
-        val face = limited(15, "f", emptySet(), setOf("facebook.com")).copy(blockedHours = evenings)
+        val evenings = Schedule((1..7).toSet(), TimeWindow(17 * 60, 0), listOf(DayWindow((1..7).toSet(), TimeWindow(0, 11 * 60))))
+        val whole = limited(45, "all", setOf("com.gram"), setOf("reddit.com", "x.com", "instagram.com", "facebook.com"))
+        val reddit = limited(6, "r", emptySet(), setOf("reddit.com")).copy(blockedHours = evenings)
+        val x = limited(6, "x", emptySet(), setOf("x.com")).copy(blockedHours = evenings)
+        val face = limited(20, "f", emptySet(), setOf("facebook.com")).copy(blockedHours = evenings)
         val other = limited(60, "o", setOf("com.other"))
         val clock = clockAt(15)
         val one = One(listOf(other, whole, reddit, x, face), clock, DeviceKind.LAPTOP)
         one.open("browser", "reddit.com")
-        one.pass(8 * min)
+        one.pass(6 * min)
         one.open("browser", "facebook.com")
         one.pass(5 * min)
         one.leave()
 
         val draft = BlockDraft.combining(listOf(whole, reddit, x, face), emptyList(), clock.epochDay())
-        assertEquals(35L, draft.dailyMinutes)
-        assertEquals(listOf(8L, 8L, 15L), draft.caps.map { it.minutes })
+        assertEquals(45L, draft.dailyMinutes)
+        assertEquals(listOf(6L, 6L, 20L), draft.caps.map { it.minutes })
         assertEquals(setOf("all", "r", "x", "f"), draft.replaces)
         assertNull(draft.hint(60))
         val block = draft.toBlock("new", "Social")
@@ -711,8 +711,8 @@ class RulesThatStayTest {
 
         one.edit { it.withCombined(engine, block, draft.replaces, clock) }
         assertEquals(listOf("o", "new"), one.world.blocks.map { it.id })
-        assertEquals("the minutes of today go with it", 13 * min, one.used("new"))
-        assertEquals(8 * min, engine.capUsedMs(one.world, one.block("new"), one.block("new").caps[0], clock))
+        assertEquals("the minutes of today go with it", 11 * min, one.used("new"))
+        assertEquals(6 * min, engine.capUsedMs(one.world, one.block("new"), one.block("new").caps[0], clock))
         assertEquals(5 * min, engine.capUsedMs(one.world, one.block("new"), one.block("new").caps[2], clock))
         assertTrue(one.siteBlocked("reddit.com"))
         assertFalse(one.siteBlocked("facebook.com"))
@@ -764,14 +764,14 @@ class RulesThatStayTest {
     @Test
     fun i64_ofTwoLimitsForTheSameSiteCombiningKeepsTheFewer() {
         val whole = limited(60, "all", setOf("com.gram"), setOf("reddit.com", "x.com")).copy(caps = listOf(TargetCap(10 * min, sites = setOf("reddit.com")), TargetCap(5 * min, sites = setOf("x.com"))))
-        val reddit = limited(8, "r", emptySet(), setOf("reddit.com"))
+        val reddit = limited(7, "r", emptySet(), setOf("reddit.com"))
         val clock = clockAt(15)
         val one = One(listOf(whole, reddit), clock, DeviceKind.LAPTOP)
         one.open("browser", "reddit.com")
         one.pass(6 * min)
         one.leave()
         val draft = BlockDraft.combining(listOf(whole, reddit), emptyList(), clock.epochDay())
-        assertEquals(listOf(8L, 5L), draft.caps.map { it.minutes })
+        assertEquals(listOf(7L, 5L), draft.caps.map { it.minutes })
         one.edit { it.withCombined(engine, draft.toBlock("new", "Social"), draft.replaces, clock) }
         assertEquals("the same six minutes, not twice", 6 * min, engine.capUsedMs(one.world, one.block("new"), one.block("new").caps[0], clock))
         assertEquals(6 * min, one.used("new"))
@@ -955,9 +955,9 @@ class RulesThatStayTest {
 
     @Test
     fun i66_hoursThatFollowOnAreOneEvening() {
-        // 18:00-00:00, then 00:00-14:00: midnight begins no new first hour.
+        // 21:00-00:00, then 00:00-09:00: midnight begins no new first hour.
         val b = limited(60).copy(
-            blockedHours = Schedule((1..7).toSet(), TimeWindow(18 * 60, 0), listOf(DayWindow((1..7).toSet(), TimeWindow(0, 14 * 60)))),
+            blockedHours = Schedule((1..7).toSet(), TimeWindow(21 * 60, 0), listOf(DayWindow((1..7).toSet(), TimeWindow(0, 9 * 60)))),
             windDownMs = 20 * min,
         )
         val one = One(listOf(b), clockAt(23, 50))
@@ -965,7 +965,7 @@ class RulesThatStayTest {
         assertTrue(one.blocked())
         one.skip(20 * min)
         assertTrue(one.blocked())
-        assertEquals(at(18) to at(14, day = 1), Hours.around(b.blockedHours!!, clockAt(23, 50)))
+        assertEquals(at(21) to at(9, day = 1), Hours.around(b.blockedHours!!, clockAt(23, 50)))
     }
 
     // ---- I67: kinds of app --------------------------------------------------------------------
@@ -1311,7 +1311,7 @@ class RulesThatStayTest {
     /** Random edits, use and time on two devices that sync now and then: they end up the same, and quiet. */
     private fun mixed(seed: Int) {
         val random = Random(seed)
-        val hours = listOf(null, everyDay(22 * 60, 6 * 60), everyDay(0, 14 * 60), workdays)
+        val hours = listOf(null, everyDay(22 * 60, 6 * 60), everyDay(0, 11 * 60), workdays)
         fun block(id: String): Block {
             val sites = listOf("reddit.com", "x.com", "facebook.com").shuffled(random).take(1 + random.nextInt(3)).toSet()
             return limited(5L * (1 + random.nextInt(8)), id, setOf("com.$id"), sites).copy(

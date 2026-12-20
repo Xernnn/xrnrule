@@ -9,8 +9,8 @@ object Hours {
 
     /**
      * The stretch of [schedule]'s hours that is on now, from when it began to when it ends (wall ms),
-     * or null outside them. Windows that overlap or follow one another are one stretch: 18:00-00:00
-     * and then 00:00-14:00 the next day began at 18:00, not at midnight.
+     * or null outside them. Windows that overlap or follow one another are one stretch: 21:00-00:00
+     * and then 00:00-09:00 the next day began at 21:00, not at midnight.
      */
     fun around(schedule: Schedule, clock: Clock): Pair<Long, Long>? {
         val now = clock.nowWallMs()

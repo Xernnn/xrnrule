@@ -513,9 +513,9 @@ private val previewLabels = mapOf("com.google.android.youtube" to "YouTube", "co
 private val previewApps = previewLabels.map { (pkg, label) -> InstalledApp(pkg, label) }
 private val previewKinds = mapOf("game" to setOf("com.example.chess", "com.example.racer", "com.example.words"), "video" to setOf("com.google.android.youtube"), "social" to setOf("com.instagram.android", "com.reddit.frontpage"))
 
-private val capped = block("feeds", "Feeds", BlockMode.ALLOWANCE, apps = setOf("com.instagram.android", "com.reddit.frontpage"), sites = setOf("reddit.com", "x.com"), allowanceMin = 35).copy(
-    caps = listOf(TargetCap(8 * MIN, apps = setOf("com.reddit.frontpage"), sites = setOf("reddit.com")), TargetCap(15 * MIN, sites = setOf("x.com"))),
-    blockedHours = Schedule((1..7).toSet(), TimeWindow(0, 14 * 60), listOf(DayWindow((1..7).toSet(), TimeWindow(23 * 60, 0)))),
+private val capped = block("feeds", "Feeds", BlockMode.ALLOWANCE, apps = setOf("com.instagram.android", "com.reddit.frontpage"), sites = setOf("reddit.com", "x.com"), allowanceMin = 45).copy(
+    caps = listOf(TargetCap(10 * MIN, apps = setOf("com.reddit.frontpage"), sites = setOf("reddit.com")), TargetCap(20 * MIN, sites = setOf("x.com"))),
+    blockedHours = Schedule((1..7).toSet(), TimeWindow(0, 9 * 60), listOf(DayWindow((1..7).toSet(), TimeWindow(23 * 60, 0)))),
 )
 
 private val cards: World = run {
