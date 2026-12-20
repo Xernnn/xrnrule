@@ -64,13 +64,14 @@ class IconUpload(
             for (p in passes) {
                 val named = named(world.value)
                 val last = lastPassWall
-                if (last != null && now() - last in 0 until PASS_MS && named == lastNamed) continue
+                val began = now()
+                if (last != null && began - last in 0 until PASS_MS && named == lastNamed) continue
                 try {
                     pass()
                 } catch (_: Throwable) {
                     // Offline, a server without /icons yet, a strange answer: the next pass tries again.
                 }
-                lastPassWall = now()
+                lastPassWall = began
                 lastNamed = named
             }
         }
