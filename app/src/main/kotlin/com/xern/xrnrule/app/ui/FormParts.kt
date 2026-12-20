@@ -409,7 +409,7 @@ internal fun TimeRange(start: Int, end: Int, onStart: (Int) -> Unit, onEnd: (Int
         TimeTile("From", start, Modifier.weight(1f)) { editing = "start" }
         TimeTile("To", end, Modifier.weight(1f)) { editing = "end" }
     }
-    if (end <= start && end != start) {
+    if (end in 1 until start) { // 00:00 is midnight itself
         Text("Runs past midnight.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
     }
     editing?.let { which ->

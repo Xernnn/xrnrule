@@ -287,7 +287,7 @@ internal fun LoosenWait(
             Gap(4)
             Text(startsAt.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (chips.isNotEmpty()) {
+        if (chips.size > 1 || chips.any { it.first !in title }) { // one block the title names already isn't named twice
             Gap(10)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
                 chips.take(3).forEach { (name, c) -> BlockChip(name, c, onClick = null, small = true, modifier = Modifier.widthIn(max = 140.dp)) }
