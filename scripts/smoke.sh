@@ -367,8 +367,11 @@ in_call() { a shell dumpsys telephony.registry | grep -q "mCallState=$1"; }
 a emu gsm call 5551234 >/dev/null
 for _ in $(seq 20); do in_call 1 && break; sleep 1; done
 in_call 1 || die "the emulator's call didn't ring"
-a shell input keyevent KEYCODE_CALL # answers it
-for _ in $(seq 10); do in_call 2 && break; sleep 1; done
+for _ in $(seq 10); do # answers it, once the phone app takes the key
+  sleep 2
+  in_call 2 && break
+  a shell input keyevent KEYCODE_CALL
+done
 in_call 2 || die "the emulator's call wasn't answered"
 sleep 1
 open_app "$phone_app"
