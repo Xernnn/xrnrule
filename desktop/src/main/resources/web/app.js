@@ -91,6 +91,8 @@ window.addEventListener("pointerdown", () => (pressing = true), true);
 for (const end of ["pointerup", "pointercancel"]) {
   window.addEventListener(end, () => setTimeout(() => (pressing = false)), true); // after the click it causes
 }
+// The click ends the press before its button acts on it: what the button changes is drawn at once, not with the next second.
+window.addEventListener("click", () => (pressing = false), true);
 
 async function refresh() {
   try {
@@ -191,7 +193,7 @@ const coverOf = (b) => coverText({ sites: b.shownSites, phoneApps: b.phoneApps, 
 function targetName(key) {
   const name = key.slice(key.indexOf(":") + 1);
   if (key.startsWith("desk:")) return appName(name);
-  return key.startsWith("app:") ? historyData?.usageNames?.[name] ?? name : name;
+  return key.startsWith("app:") ? historyData?.usageNames?.[name] ?? (historyData ? name : "an app") : name; // the names come with the history
 }
 
 /** The engine's words for how a block stands: the same sentence as the phone's card. */
@@ -976,7 +978,7 @@ function buildForm(b) {
         h("div", { class: "checks" }, picked.map((key) => h("label", { class: "check" },
           h("input", { type: "checkbox", class: "pick", checked: c.targets.has(key), onchange: (e) => (e.target.checked ? c.targets.add(key) : c.targets.delete(key)) }),
           logo(key, 24), targetName(key)))))),
-      h("button", { class: "btn outline", type: "button", onclick: () => { d.caps.push({ min: 15, targets: new Set() }); drawCaps(); } }, icon("add"), "More minutes"));
+      h("button", { class: "btn outline", type: "button", onclick: () => { d.caps.push({ min: 15, targets: new Set() }); drawCaps(); } }, icon("add"), "Another limit"));
   };
   drawCaps();
   const moreLimits = () => [
@@ -1304,7 +1306,7 @@ function drawInsights(force) {
     toggleDay: (day, open) => setInsights({ openDays: { ...insights.openDays, [day]: open } }),
   });
   const suggested = suggestionsCard();
-  if (suggested) insightsNode.append(suggested);
+  if (suggested) insightsNode.insertBefore(suggested, insightsNode.querySelector(":scope > .card.history")); // above the long list, as on the phone
   if (historyData.reached === false) {
     insightsNode.querySelector(".ins-controls")?.append(h("span", { class: "offline", title: "This laptop's history only" }, icon("cloudOff"), "Phone not reached"));
   }

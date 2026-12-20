@@ -15,12 +15,12 @@ function source() {
   return [read("../../../../server/web/ui.js"), read("../../../../server/web/insights.js"), read("../../main/resources/web/app.js")].join("\n;\n");
 }
 
-function load(href) {
+function load(href, window = {}) {
   const url = new URL(href);
   const noop = () => {};
   const page = {
     location: { search: url.search, pathname: url.pathname, hash: url.hash, replace: noop },
-    window: { addEventListener: noop, scrollTo: noop },
+    window: { addEventListener: noop, scrollTo: noop, ...window },
     document: { addEventListener: noop, getElementById: () => null, hasFocus: () => false, visibilityState: "hidden", documentElement: { dataset: {} } },
     fetch: () => new Promise(noop),
     setInterval: noop,
@@ -30,7 +30,7 @@ function load(href) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil });", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil });", page);
   return page;
 }
 
@@ -158,4 +158,18 @@ test("lock hours that are on now say when they'd end", () => {
   assert.match(weekend, /21/);
   assert.equal(weekend.slice(-5), "00:00");
   assert.equal(locksUntil({ days: [1, 2, 3, 4, 5, 6, 7], moreWindows: [] }, true, at(19, 12)), null); // never ends: the daemon refuses it
+});
+
+test("a click's own change is drawn at once, and nothing is drawn between its press and release", () => {
+  // The listeners on the window in the order the browser calls them for one click; the timer the release sets comes after.
+  const listeners = {};
+  const page = load("http://127.0.0.1:47321/", { addEventListener: (type, f) => (listeners[type] ??= []).push(f) });
+  const fire = (type) => (listeners[type] ?? []).forEach((f) => f({ type }));
+  assert.equal(page.held(), false);
+  fire("pointerdown");
+  assert.equal(page.held(), true);
+  fire("pointerup");
+  assert.equal(page.held(), true, "the click is still to come");
+  fire("click");
+  assert.equal(page.held(), false, "the button draws what it changed");
 });
