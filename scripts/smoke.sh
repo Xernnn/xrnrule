@@ -115,6 +115,7 @@ done
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   a shell settings put global "$scale" 0
 done
+a shell cmd connectivity airplane-mode disable # left on by an earlier run, no call would come in
 
 # ---- the apps to block, none of them a browser, which has rules of its own ---------------------
 
@@ -362,10 +363,14 @@ open_app "$phone_app"
 wait_shield up 30 || failed "the phone app opened though it's blocked"
 home
 wait_shield down 10 || failed "the shield came up at home"
+in_call() { a shell dumpsys telephony.registry | grep -q "mCallState=$1"; }
 a emu gsm call 5551234 >/dev/null
-sleep 4
+for _ in $(seq 20); do in_call 1 && break; sleep 1; done
+in_call 1 || die "the emulator's call didn't ring"
 a shell input keyevent KEYCODE_CALL # answers it
-sleep 3
+for _ in $(seq 10); do in_call 2 && break; sleep 1; done
+in_call 2 || die "the emulator's call wasn't answered"
+sleep 1
 open_app "$phone_app"
 stays down 8 || failed "a call in a blocked phone app was blocked"
 a emu gsm cancel 5551234 >/dev/null
