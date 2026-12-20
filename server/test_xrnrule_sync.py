@@ -609,6 +609,43 @@ class SyncServerTest(unittest.TestCase):
         self.assertNotIn("", seen)  # the status page itself sends no X-Device
         self.assertTrue(os.path.isfile(srv.devices_path("alex")))
 
+    def test_devices_say_which_version_they_run(self):
+        self.call("GET", "/state", headers={"X-Device": "phone", "X-Version": "0.12.0"})
+        self.call("GET", "/state", headers={"X-Device": "old-laptop"})
+        for odd in ("0.12.0 (beta)", "-1", "x" * 33, "<b>"):
+            self.call("GET", "/state", headers={"X-Device": "odd", "X-Version": odd})
+        status, body, _ = self.call("GET", "/devices?versions=1")
+        self.assertEqual(200, status)
+        got = json.loads(body)
+        self.assertEqual("0.12.0", got["versions"]["phone"])
+        self.assertTrue({"phone", "old-laptop", "odd"} <= set(got["devices"]))
+        self.assertNotIn("old-laptop", got["versions"])
+        self.assertNotIn("odd", got["versions"])
+        # As it was for what asks as before: the laptop, and the health report, which reads the file.
+        with open(srv.devices_path("alex")) as f:
+            for seen in (json.loads(self.call("GET", "/devices")[1]), json.load(f)):
+                self.assertTrue(all(type(at) is int for at in seen.values()), seen)
+
+    def test_a_devices_version_is_on_disk_and_follows_it(self):
+        path = srv.versions_path("versioned")
+        srv.note_device("versioned", "phone", "0.11.3")
+        with open(path) as f:
+            self.assertEqual({"phone": "0.11.3"}, json.load(f))
+        srv.note_device("versioned", "phone", "0.12.0")  # held back, as a check-in is
+        srv.note_device("versioned", "phone")  # a request that names none changes nothing
+        with srv.seen_lock:
+            srv.seen_written["versioned"] -= srv.SEEN_WRITE_S
+        srv.note_device("versioned", "phone")
+        with open(path) as f:
+            self.assertEqual({"phone": "0.12.0"}, json.load(f))
+        with srv.seen_lock:
+            srv.versions.pop("versioned")
+        self.assertEqual({"phone": "0.12.0"}, srv.versions_of("versioned"))
+        with unittest.mock.patch.object(srv, "VERSIONS_MAX", 2):
+            for n in range(5):
+                srv.note_device("versioned", f"d{n}", "1.0")
+        self.assertEqual(["phone", "d0"], list(srv.versions_of("versioned")))
+
     def test_check_ins_are_on_disk_before_they_count_as_written(self):
         # devices.json was moved over the old one with no fsync, so a power cut soon after could
         # leave an empty file in its place: every device's last check-in gone.
@@ -717,6 +754,11 @@ class SyncServerTest(unittest.TestCase):
         got = json.loads(body)["limits"]["yt"]
         self.assertEqual({str(day1): 900000, str(day2): 120000}, got["phone-1"])
         self.assertEqual({str(day1): 60000}, got["laptop-1"], "a day's use only grows: the largest stays")
+        # A block with nothing but caps or a wind-down has its use apart (moreUse).
+        self.call("PUT", "/state", {**state({}), "moreUse": {"caps": {"phone-1": use(day2, 180000)}}}, {"If-Match": "*"})
+        got = json.loads(self.call("GET", "/limits")[1])["limits"]
+        self.assertEqual({str(day2): 180000}, got["caps"]["phone-1"])
+        self.assertIn("yt", got)
 
     def test_limit_use_that_makes_no_sense_is_skipped_and_the_write_still_goes(self):
         now = int(time.time() * 1000)
@@ -853,6 +895,212 @@ class SyncServerTest(unittest.TestCase):
         with open(path) as f:
             self.assertEqual(2000, json.load(f)["days"]["laptop"][today]["apps"]["zen"])
 
+    def user_file(self, user, name):
+        return os.path.join(srv.args.data, "users", user, name)
+
+    def restart_usage(self, user):
+        """The server started again: what it knew is only what's on the disk."""
+        with srv.usage_lock:
+            for kept in (srv.usage, srv.months, srv.usage_written):
+                kept.pop(user, None)
+            srv.usage_dirty.discard(user)
+            srv.months_dirty.discard(user)
+
+    def at_noon(self, back=0):
+        """Noon UTC of the day so many days back, in ms."""
+        return int(srv.datetime.fromisoformat(self.day(back) + "T12:00:00+00:00").timestamp() * 1000)
+
+    def test_a_days_hours_pickups_and_first_and_last_use_are_kept(self):
+        today, noon = self.day(), self.at_noon()
+        first = {"days": {today: {"apps": {"com.example.reader": 900000}, "hours": {"9": 600000, "13": 300000},
+                                  "day": {"pickups": 12, "first": noon - 3000, "last": noon}}}}
+        self.assertEqual(6, json.loads(self.call("POST", "/usage", first, {"X-Device": "phone-h"})[1])["grew"])
+        # Later: one hour more, one less (a phone that lost its count), a first use later and one earlier.
+        later = {"days": {today: {"hours": {"13": 900000, "9": 1000}, "day": {"pickups": 10, "first": noon - 1000, "last": noon + 5000}}}}
+        self.assertEqual(2, json.loads(self.call("POST", "/usage", later, {"X-Device": "phone-h"})[1])["grew"])
+        earlier = {"days": {today: {"day": {"first": noon - 9000}}}}
+        self.assertEqual(1, json.loads(self.call("POST", "/usage", earlier, {"X-Device": "phone-h"})[1])["grew"])
+        got = json.loads(self.call("GET", f"/usage?since={today}")[1])["usage"]["phone-h"][today]
+        self.assertEqual({"apps": {"com.example.reader": 900000}, "sites": {}, "hours": {"9": 600000, "13": 900000},
+                          "day": {"pickups": 12, "first": noon - 9000, "last": noon + 5000}}, got)
+        # An older laptop's day has neither, as before.
+        self.call("POST", "/usage", {"days": {today: {"apps": {"zen": 5000}}}}, {"X-Device": "laptop-h"})
+        got = json.loads(self.call("GET", f"/usage?since={today}")[1])["usage"]["laptop-h"][today]
+        self.assertEqual({"apps": {"zen": 5000}, "sites": {}}, got)
+
+    def test_hours_and_figures_that_make_no_sense_are_skipped(self):
+        today, noon = self.day(), self.at_noon()
+        day_ms = 86400 * 1000
+        most = srv.USAGE_HOUR_MAX_MS
+        hours = {"24": 1000, "-1": 1000, "07": 1000, "7.0": 1000, "": 1000, "1": True, "2": -1, "3": most + 1, "4": 1.5,
+                 "5": "1000", "6": float("nan"), "0": 1000, "23": most}
+        weird = {"days": {today: {"hours": hours, "day": {"pickups": True, "first": noon - 3 * day_ms, "last": noon + 3 * day_ms, "more": 5}},
+                          self.day(1): {"hours": [1000], "day": "busy"},
+                          self.day(2): {"day": {"pickups": srv.USAGE_MAX_PICKUPS + 1, "first": float("nan"), "last": 1.5}},
+                          self.day(srv.EVENTS_KEEP_DAYS + 1): {"hours": {"1": 1000}}}}
+        self.assertEqual(2, srv.add_usage("oddhours", "phone", weird))
+        with srv.usage_lock:
+            self.assertEqual({today: {"apps": {}, "sites": {}, "hours": {"0": 1000, "23": most}}}, srv.load_usage("oddhours")["days"]["phone"])
+
+    def test_hours_are_on_disk_where_a_server_from_before_them_leaves_them(self):
+        # That server reads apps, sites and names out of usage.json and writes just those back, so
+        # hours in it would have been gone five minutes after going back to it.
+        today = self.day()
+        srv.add_usage("back", "phone", {"days": {today: {"apps": {"com.example.reader": 1000}, "hours": {"9": 1000}, "day": {"pickups": 3}}}})
+        with open(self.user_file("back", "usage.json")) as f:
+            self.assertEqual({"days": {"phone": {today: {"apps": {"com.example.reader": 1000}, "sites": {}}}}, "names": {}}, json.load(f))
+        with open(self.user_file("back", "hours.json")) as f:
+            self.assertEqual({"days": {"phone": {today: {"hours": {"9": 1000}, "day": {"pickups": 3}}}}}, json.load(f))
+        self.restart_usage("back")
+        self.assertEqual({"apps": {"com.example.reader": 1000}, "sites": {}, "hours": {"9": 1000}, "day": {"pickups": 3}},
+                         srv.usage_since("back", srv.date.min)["usage"]["phone"][today])
+
+    def aged(self, user, days, names=None):
+        """A usage.json from before months, with these days back from today in it: {back: use}."""
+        os.makedirs(os.path.dirname(self.user_file(user, "x")), exist_ok=True)
+        with open(self.user_file(user, "usage.json"), "w") as f:
+            json.dump({"days": {"phone": {self.day(back): use for back, use in days.items()}}, "names": names or {}}, f)
+
+    def test_a_day_that_ages_out_is_added_to_its_month(self):
+        old = srv.EVENTS_KEEP_DAYS + 5
+        self.aged("monthly", {old: {"apps": {"reader": 1000, "chat": 50}, "sites": {"example.org": 300}},
+                              old + 1: {"apps": {"reader": 2000}, "sites": {}}}, {"reader": "Reader"})
+        srv.add_usage("monthly", "phone", {"days": {self.day(): {"apps": {"reader": 42}}}})
+        self.assertEqual([self.day()], list(srv.usage_since("monthly", srv.date.min)["usage"]["phone"]), "the days themselves are gone")
+        self.restart_usage("monthly")
+        got = srv.months_of("monthly")
+        self.assertEqual({"reader": "Reader"}, got["names"])
+        total = {}
+        for month in got["months"]["phone"].values():
+            for app, ms in month["apps"].items():
+                total[app] = total.get(app, 0) + ms
+        self.assertEqual({"reader": 3042, "chat": 50}, total, "those that aged out, and the day still kept")
+        self.assertEqual(3, sum(m["days"] for m in got["months"]["phone"].values()))
+        self.assertEqual(300, got["months"]["phone"][self.day(old)[:7]]["sites"]["example.org"])
+
+    def test_months_are_given_whole(self):
+        # A month part aged out and part still kept is one month, with nothing twice.
+        day = srv.date.fromisoformat(self.day()).replace(day=1) - srv.timedelta(days=1)  # the last of a month
+        name = f"{day:%Y-%m}"
+        os.makedirs(os.path.dirname(self.user_file("whole", "x")), exist_ok=True)
+        with open(self.user_file("whole", "months.json"), "w") as f:
+            json.dump({"months": {"phone": {name: {"apps": {"reader": 100}, "sites": {}, "days": [1, 2]}}}}, f)
+        with open(self.user_file("whole", "usage.json"), "w") as f:
+            json.dump({"days": {"phone": {f"{name}-02": {"apps": {"reader": 7}, "sites": {}},  # added before, and still here
+                                          f"{day}": {"apps": {"reader": 20, "chat": 5}, "sites": {}}}}, "names": {}}, f)
+        self.assertEqual({name: {"apps": {"reader": 120, "chat": 5}, "sites": {}, "days": 3}}, srv.months_of("whole")["months"]["phone"])
+        with srv.usage_lock:
+            self.assertEqual([1, 2], srv.load_months("whole")["phone"][name]["days"], "a read adds nothing")
+
+    def test_a_day_counts_once_in_its_month_whatever_breaks_in_between(self):
+        old = srv.EVENTS_KEEP_DAYS + 5
+        name = self.day(old)[:7]
+        self.aged("once", {old: {"apps": {"reader": 1000}, "sites": {}}})
+        today = {"days": {self.day(): {"apps": {"reader": 42}}}}
+        real = os.replace
+
+        def power_cut(src, dst):  # the month is on the disk, and usage.json never gets there
+            if os.path.basename(dst) == "usage.json":
+                raise OSError(5, "Input/output error")
+            return real(src, dst)
+        with unittest.mock.patch.object(srv.os, "replace", side_effect=power_cut):
+            srv.add_usage("once", "phone", today)
+        with open(self.user_file("once", "usage.json")) as f:
+            self.assertIn(self.day(old), json.load(f)["days"]["phone"], "the day is still in the file")
+        for _ in range(2):
+            self.restart_usage("once")
+            srv.add_usage("once", "phone", today)
+            month = srv.months_of("once")["months"]["phone"][name]
+            self.assertEqual(({"reader": 1000}, 1), (month["apps"], month["days"]))
+
+    def test_a_day_stays_until_its_month_is_written(self):
+        old = srv.EVENTS_KEEP_DAYS + 5
+        name = self.day(old)[:7]
+        self.aged("stuck", {old: {"apps": {"reader": 1000}, "sites": {}}})
+        today = {"days": {self.day(): {"apps": {"reader": 42}}}}
+        with unittest.mock.patch.object(srv.os, "replace", side_effect=OSError(28, "No space left on device")):
+            srv.add_usage("stuck", "phone", today)
+            self.assertIn(self.day(old), srv.usage_since("stuck", srv.date.min)["usage"]["phone"])
+        srv.add_usage("stuck", "phone", today)
+        self.assertEqual([self.day()], list(srv.usage_since("stuck", srv.date.min)["usage"]["phone"]))
+        self.assertEqual({"apps": {"reader": 1000}, "sites": {}, "days": 1}, srv.months_of("stuck")["months"]["phone"][name])
+
+    def test_a_month_keeps_its_largest_and_old_months_go_in_the_end(self):
+        record = {}
+        with unittest.mock.patch.object(srv, "MONTH_MAX_KEYS", 2), unittest.mock.patch.object(srv, "MONTHS_MAX", 3):
+            for day in ("2026-01-01", "2026-01-02", "2026-02-01", "2026-03-01", "2026-04-01"):
+                srv.add_to_months(record, "phone", day, {"apps": {"a": 5, "b": 9, "c": 7}, "sites": {}})
+            srv.add_to_months(record, "gone", "2025-12-01", {"apps": {"a": 5}, "sites": {}})
+            srv.trim_months(record)
+        self.assertEqual({"phone": ["2026-02", "2026-03", "2026-04"]}, {d: list(m) for d, m in record.items()})
+        self.assertEqual({"b": 9, "c": 7}, record["phone"]["2026-02"]["apps"])
+
+    def test_months_over_the_network(self):
+        today = self.day()
+        self.call("POST", "/usage", {"days": {today: {"apps": {"zen": 5000}, "hours": {"1": 5000}}}, "names": {"zen": "Zen"}}, {"X-Device": "laptop-m"})
+        self.call("POST", "/usage", {"days": {today: {"hours": {"1": 5000}}}}, {"X-Device": "laptop-n"})
+        status, body, _ = self.call("GET", "/xrnrule/usage/months")
+        self.assertEqual(200, status)
+        self.assertEqual({today[:7]: {"apps": {"zen": 5000}, "sites": {}, "days": 1}}, json.loads(body)["months"]["laptop-m"])
+        self.assertNotIn("laptop-n", json.loads(body)["months"], "hours alone are no month")
+        self.assertEqual("Zen", json.loads(body)["names"]["zen"])
+        self.assertEqual(401, self.call("GET", "/usage/months", password=WRONG)[0])
+
+    def test_months_that_make_no_sense_are_left_out(self):
+        os.makedirs(os.path.dirname(self.user_file("oddmonths", "x")), exist_ok=True)
+        good = {"apps": {"a": 5, "b": True, "c": -1, "d": "5"}, "sites": [], "days": [3, 1, 3, 0, 32, True, "2"]}
+        with open(self.user_file("oddmonths", "months.json"), "w") as f:
+            json.dump({"months": {"phone": {"2026-01": good, "2026-13": good, "x": good, "2026-02": {"apps": {}}, "2026-03": 5}, "laptop": []}}, f)
+        self.assertEqual({"phone": {"2026-01": {"apps": {"a": 5}, "sites": {}, "days": 2}}}, srv.months_of("oddmonths")["months"])
+
+    def copies_of(self, user):
+        folder = self.user_file(user, "copies")
+        return {n: gzip.open(os.path.join(folder, n)).read().decode() for n in sorted(os.listdir(folder))}
+
+    def test_the_first_write_of_a_day_keeps_a_copy_of_the_other_files_too(self):
+        now, today = int(time.time() * 1000), self.day()
+        stamp = f"{srv.datetime.now(srv.timezone.utc):%Y-%m-%d}"
+        with unittest.mock.patch.object(srv, "USAGE_WRITE_S", 0), unittest.mock.patch.object(srv, "LIMITS_WRITE_S", 0):
+            for n in (1, 2, 3):
+                srv.add_events("copied", "phone", [{"t": "blocked", "at": now + n, "target": f"t{n}"}])
+                srv.add_usage("copied", "phone", {"days": {today: {"apps": {"reader": n * 1000}, "hours": {"9": n * 1000}}}})
+                srv.note_limits("copied", {"allowance": {"b1": {"phone": {"dayStartWall": now, "ms": n * 1000}}}})
+        copies = self.copies_of("copied")
+        self.assertEqual([f"{k}-{stamp}.{ext}.gz" for k, ext in (("events", "jsonl"), ("hours", "json"), ("limits", "json"), ("usage", "json"))],
+                         list(copies))
+        # What was there before the day's second write: there was nothing to keep before the first.
+        self.assertEqual(["t1"], [json.loads(line)["target"] for line in copies[f"events-{stamp}.jsonl.gz"].splitlines()])
+        self.assertEqual(1000, json.loads(copies[f"usage-{stamp}.json.gz"])["days"]["phone"][today]["apps"]["reader"])
+        self.assertEqual({"9": 1000}, json.loads(copies[f"hours-{stamp}.json.gz"])["days"]["phone"][today]["hours"])
+        self.assertEqual({str(now): 1000}, json.loads(copies[f"limits-{stamp}.json.gz"])["b1"]["phone"])
+
+    def test_old_copies_go_by_kind_and_the_states_stay(self):
+        folder = self.user_file("pruned", "copies")
+        os.makedirs(folder)
+        days = [f"2020-01-{d:02d}" for d in range(1, srv.BACKUP_DAYS + 5)]
+        for day in days:
+            open(os.path.join(folder, f"events-{day}.jsonl.gz"), "w").close()
+        for name in ("usage-2020-01-01.json.gz", "events-2020-01-30.jsonl.gz.tmp", "note.txt"):
+            open(os.path.join(folder, name), "w").close()
+        for at in (1, 2):
+            srv.add_events("pruned", "phone", [{"t": "blocked", "at": int(time.time() * 1000) + at, "target": "t"}])
+        left = os.listdir(folder)
+        self.assertEqual(srv.BACKUP_DAYS, len([n for n in left if n.startswith("events-")]))
+        self.assertNotIn("events-2020-01-01.jsonl.gz", left)
+        self.assertNotIn("events-2020-01-30.jsonl.gz.tmp", left, "a copy cut short by a power cut")
+        self.assertIn("usage-2020-01-01.json.gz", left)
+        self.assertIn("note.txt", left)
+        # A server from before these keeps the last 14 names in backups/, whatever they are.
+        self.assertFalse(os.path.exists(self.user_file("pruned", "backups")))
+
+    def test_a_copy_that_cant_be_made_doesnt_stop_the_write(self):
+        now = int(time.time() * 1000)
+        srv.add_events("nocopy", "phone", [{"t": "blocked", "at": now, "target": "t1"}])
+        with unittest.mock.patch.object(srv.gzip, "GzipFile", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(1, srv.add_events("nocopy", "phone", [{"t": "blocked", "at": now + 1, "target": "t2"}]))
+        with open(self.user_file("nocopy", "events.jsonl")) as f:
+            self.assertEqual(2, len(f.readlines()))
+
     def test_an_unreadable_usage_file_is_kept_aside(self):
         today = self.day()
         folder = os.path.join(srv.args.data, "users", "garbled")
@@ -920,6 +1168,30 @@ class SyncServerTest(unittest.TestCase):
         _, body, _ = self.call("GET", f"/events?since={now - 1000}")
         self.assertNotIn("laptop-9", body)
         self.assertEqual(200, self.call("GET", "/state")[0])
+
+    def test_a_rule_changed_and_a_try_while_watching_are_kept_as_events(self):
+        now = int(time.time() * 1000) - 40 * 86400 * 1000  # days the other tests don't look at
+        sent = [{"t": "rule", "at": now, "block": "b1", "name": "Social", "what": what} for what in sorted(srv.RULE_CHANGES)]
+        sent[0]["ms"] = 86400000
+        sent.append({"t": "would", "at": now, "block": "b1", "target": "example.org"})
+        status, body, _ = self.call("POST", "/events", {"events": sent}, {"X-Device": "phone-r"})
+        # Nine changes of one block in one moment are nine events, and a resend adds none.
+        self.assertEqual((200, 10), (status, json.loads(body)["added"]))
+        self.assertEqual(0, json.loads(self.call("POST", "/events", {"events": sent}, {"X-Device": "phone-r"})[1])["added"])
+        got = [e for e in json.loads(self.call("GET", f"/events?since={now}")[1])["events"] if e["d"] == "phone-r"]
+        self.assertEqual([{"d": "phone-r", **e} for e in sent], got)
+
+    def test_a_rule_event_that_says_nothing_known_is_dropped(self):
+        now = int(time.time() * 1000)
+        good = {"t": "rule", "at": now, "block": "b1", "what": "off"}
+        bad = [{**good, "what": "vanish"}, {**good, "what": ["off"]}, {**good, "what": None}, {**good, "block": ""}, {**good, "block": 5},
+               {"t": "would", "at": now, "block": "b1"}, {"t": "would", "at": now, "target": "example.org"}, {**good, "at": True}]
+        self.assertEqual(0, srv.add_events("oddrules", "phone", bad))
+        self.assertEqual(1, srv.add_events("oddrules", "phone", [{**good, "ms": True, "start": float("nan"), "extra": 1}]))
+        # What isn't a rule change carries no "what".
+        self.assertEqual(1, srv.add_events("oddrules", "phone", [{"t": "habit", "at": now, "block": "b1", "what": "off"}]))
+        with srv.events_lock:
+            self.assertEqual([{"d": "phone", **good}, {"d": "phone", "t": "habit", "at": now, "block": "b1"}], srv.load_events("oddrules"))
 
     def test_an_event_whose_type_is_no_string_is_dropped_not_a_dropped_connection(self):
         # A list or an object can't be looked up in the set of types: TypeError, no answer at all.
@@ -1028,7 +1300,7 @@ class SyncServerTest(unittest.TestCase):
                 with srv.events_lock:
                     srv.load_events("aging")
             self.assertEqual(1, rewrites.call_count)
-            self.assertEqual(1, synced.call_count, "on disk before it replaces the old log")
+            self.assertEqual(2, synced.call_count, "the day's copy, and the log before it replaces the old one")
 
     def test_a_batch_doesnt_go_over_the_whole_log_again(self):
         # The set of every stored event's key, up to 50,000, was built anew for each POST /events.

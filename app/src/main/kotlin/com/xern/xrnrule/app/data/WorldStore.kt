@@ -78,19 +78,31 @@ class WorldStore(
      * Structural edits (create a block, add a to-do item) that are not [BlockEvent]s. A block
      * whose settings or checklist change is stamped with the time, so the later edit wins when two
      * devices change it at once and a lock can refuse one made without it (contract §2.4,
-     * [BlockEdits.stamped]).
+     * [BlockEdits.stamped]). What it did to the rules goes into the log (I59); a change that
+     * arrives by sync is logged by the device that made it.
      */
     fun edit(transform: (World) -> World) {
         scope.launch {
             mutex.withLock {
-                val edited = BlockEdits.stamped(_world.value, transform(_world.value), clock.nowWallMs())
+                val before = _world.value
+                val now = clock.nowWallMs()
+                val edited = BlockEdits.stamped(before, transform(before), now)
                 val plan = engine.shieldPlan(edited, clock)
                 val next = edited.copy(appliedShield = plan)
                 persist.save(next)
                 shield.apply(plan)
                 _world.value = next
+                BlockEdits.ruleChanges(before, next, now).forEach { telemetry.onRuleChanged(it, now) }
             }
         }
+    }
+
+    /**
+     * An edit that makes a block or a setting easier, its guard passed. With the next-morning
+     * switch on (I61) the looser part waits until 06:00 instead, the stricter part holding at once.
+     */
+    fun editGuarded(transform: (World) -> World) = edit { w ->
+        if (w.settings.loosenNextDay) BlockEdits.postponed(w, transform(w), clock) else transform(w)
     }
 }
 

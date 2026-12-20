@@ -99,7 +99,7 @@ class Notifications(private val context: Context) {
                 return Status("${block.name}: habit done", "Open it from its block screen", launch = block.targetPackages.sorted())
             }
 
-            val active = world.blocks.count { engine.isBlocking(world, it, clock) }
+            val active = world.blocks.count { engine.isBlockingAny(world, it, clock) }
             val text = when (active) {
                 0 -> if (world.blocks.isEmpty()) "No blocks yet" else "Nothing is blocked right now"
                 1 -> "1 block active"

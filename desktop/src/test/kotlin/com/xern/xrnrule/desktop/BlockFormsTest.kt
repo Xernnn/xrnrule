@@ -3,6 +3,7 @@ package com.xern.xrnrule.desktop
 import com.xern.xrnrule.desktop.BlockForms.Form
 import com.xern.xrnrule.desktop.BlockForms.LinkedHabit
 import com.xern.xrnrule.desktop.BlockForms.Result
+import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
@@ -13,9 +14,14 @@ import com.xern.xrnrule.domain.Devices
 import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.LinkedDay
 import com.xern.xrnrule.domain.Schedule
+import com.xern.xrnrule.domain.StepDown
+import com.xern.xrnrule.domain.TargetCap
 import com.xern.xrnrule.domain.TimeWindow
+import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
+import com.xern.xrnrule.domain.TriggerUnit
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.epochDay
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,7 +92,7 @@ class BlockFormsTest {
             "Laptop apps aren't blocked on the phone: add a website, or phone apps on the phone",
             reason(BlockForms.create(World(), Form(name = "y", desktopApps = listOf("steam"), items = listOf("a"), devices = Devices.PHONE), clock)),
         )
-        val both = ok(BlockForms.edit(phoneOnly.world, Form(id = phoneOnly.block.id, name = "x", sites = listOf("a.com"), items = listOf("a"))))
+        val both = ok(BlockForms.edit(phoneOnly.world, Form(id = phoneOnly.block.id, name = "x", sites = listOf("a.com"), items = listOf("a")), clock))
         assertEquals(Devices.BOTH, both.block.devices)
     }
 
@@ -96,7 +102,7 @@ class BlockFormsTest {
         assertTrue(habit.block.selfPaced)
         val limit = ok(BlockForms.create(World(), Form(name = "y", sites = listOf("b.com"), mode = BlockMode.ALLOWANCE, selfPaced = true), clock))
         assertFalse(limit.block.selfPaced)
-        val back = ok(BlockForms.edit(habit.world, Form(id = habit.block.id, name = "x", sites = listOf("a.com"), items = listOf("a"), selfPaced = false)))
+        val back = ok(BlockForms.edit(habit.world, Form(id = habit.block.id, name = "x", sites = listOf("a.com"), items = listOf("a"), selfPaced = false), clock))
         assertFalse(back.block.selfPaced)
     }
 
@@ -117,7 +123,7 @@ class BlockFormsTest {
         val world = made.world.copy(
             blocks = made.world.blocks.map { it.copy(targetPackages = setOf("com.game"), state = BlockState.EARNED) },
         )
-        val edited = ok(BlockForms.edit(world, Form(id = made.block.id, name = "Games", mode = BlockMode.LOCKDOWN, timer = true, sites = listOf("a.com"))))
+        val edited = ok(BlockForms.edit(world, Form(id = made.block.id, name = "Games", mode = BlockMode.LOCKDOWN, timer = true, sites = listOf("a.com")), clock))
         assertEquals(BlockMode.HABIT, edited.block.mode)
         assertEquals(TriggerType.CHECKLIST, edited.block.trigger.type)
         assertEquals(setOf("com.game"), edited.block.targetPackages)
@@ -132,9 +138,9 @@ class BlockFormsTest {
         // Times 60 000 this wraps around a Long to a limit below zero, which the engine reads as no
         // limit and BlockEdits.loosens doesn't take for a bigger one: it was saved at once, lock or not.
         val huge = Form(id = made.block.id, name = "Feeds", mode = BlockMode.ALLOWANCE, sites = listOf("a.com"), allowanceMin = 200_000_000_000_000)
-        assertEquals("That's more minutes than there are in a year", reason(BlockForms.edit(made.world, huge)))
+        assertEquals("That's more minutes than there are in a year", reason(BlockForms.edit(made.world, huge, clock)))
         assertEquals("That's more minutes than there are in a year", reason(BlockForms.create(World(), huge.copy(id = null), clock)))
-        ok(BlockForms.edit(made.world, huge.copy(allowanceMin = 24 * 60)))
+        ok(BlockForms.edit(made.world, huge.copy(allowanceMin = 24 * 60), clock))
     }
 
     @Test
@@ -193,7 +199,7 @@ class BlockFormsTest {
         assertEquals("Set minutes a day, minutes in a row, or opens a day", reason(BlockForms.create(World(), Form(name = "X", mode = BlockMode.ALLOWANCE, sites = listOf("x.com"), dailyOn = false), clock)))
 
         // Turning the row rule off loosens the block.
-        val edited = ok(BlockForms.edit(r.world, Form(id = r.block.id, name = "YouTube", sites = listOf("youtube.com"), exceptSites = listOf("music.youtube.com"), allowanceMin = 30, rowMin = 0, perDevice = true)))
+        val edited = ok(BlockForms.edit(r.world, Form(id = r.block.id, name = "YouTube", sites = listOf("youtube.com"), exceptSites = listOf("music.youtube.com"), allowanceMin = 30, rowMin = 0, perDevice = true), clock))
         assertEquals(0L, edited.block.sessionMs)
         assertTrue(BlockEdits.loosens(r.block, edited.block))
     }
@@ -208,7 +214,7 @@ class BlockFormsTest {
 
         val nothing = form.copy(opensPerDay = 0, openWaitS = 0)
         assertTrue(reason(BlockForms.create(World(), nothing, clock)).startsWith("Set minutes a day"))
-        val edited = ok(BlockForms.edit(r.world, form.copy(id = r.block.id, openWaitS = 0)))
+        val edited = ok(BlockForms.edit(r.world, form.copy(id = r.block.id, openWaitS = 0), clock))
         assertTrue(BlockEdits.loosens(r.block, edited.block))
     }
 
@@ -232,20 +238,20 @@ class BlockFormsTest {
         assertEquals(hours, block.blockedHours)
         assertEquals(Schedule.ALWAYS, block.schedule)
 
-        val same = ok(BlockForms.edit(made.world, form.copy(id = block.id))).block
+        val same = ok(BlockForms.edit(made.world, form.copy(id = block.id), clock)).block
         assertEquals("nothing lost in an edit", block, same)
         assertFalse(BlockEdits.loosens(block, same))
 
-        val fewer = ok(BlockForms.edit(made.world, form.copy(id = block.id, hoursOn = false))).block
+        val fewer = ok(BlockForms.edit(made.world, form.copy(id = block.id, hoursOn = false), clock)).block
         assertEquals(null, fewer.blockedHours)
         assertTrue("dropping the hours loosens", BlockEdits.loosens(block, fewer))
 
-        val noLimit = ok(BlockForms.edit(made.world, form.copy(id = block.id, limitOn = false))).block
+        val noLimit = ok(BlockForms.edit(made.world, form.copy(id = block.id, limitOn = false), clock)).block
         assertFalse(noLimit.hasLimit)
         assertFalse(noLimit.habitFirst)
         assertTrue("dropping the limit loosens", BlockEdits.loosens(block, noLimit))
 
-        val limitFirst = ok(BlockForms.edit(made.world, form.copy(id = block.id, habitFirst = false))).block
+        val limitFirst = ok(BlockForms.edit(made.world, form.copy(id = block.id, habitFirst = false), clock)).block
         assertTrue("so does putting the limit first", BlockEdits.loosens(block, limitFirst))
     }
 
@@ -293,5 +299,77 @@ class BlockFormsTest {
             "Pick at least one day for each time",
             reason(BlockForms.create(World(), Form(name = "S", mode = BlockMode.SCHEDULE, sites = listOf("reddit.com"), moreWindows = listOf(BlockForms.Window(emptySet()))), clock)),
         )
+    }
+
+    /** A daily limit with every new setting on. */
+    private val full = Form(
+        name = "Video", mode = BlockMode.ALLOWANCE, desktopApps = listOf("vlc"), sites = listOf("youtube.com", "twitch.tv"), allowanceMin = 60,
+        byDay = mapOf(6 to 120, 9 to 5), stepTo = 30, stepBy = 5, carryHalf = true,
+        caps = listOf(BlockForms.Cap(15, listOf("site:https://www.twitch.tv/", "desk:vlc", "site:elsewhere.example")), BlockForms.Cap(0)),
+        hoursOn = true, hoursStartMin = 22 * 60, hoursEndMin = 6 * 60, windDownMin = 10,
+        lockOn = true, lockDays = setOf(7, 1), lockStartMin = 21 * 60, lockEndMin = 7 * 60,
+    )
+
+    @Test
+    fun everyLimitSettingGoesOntoTheBlock() {
+        val b = ok(BlockForms.create(World(), full, clock)).block
+        assertEquals(60 * 60_000L, b.dailyAllowanceMs)
+        assertEquals("a Saturday of its own; there is no ninth day", mapOf(6 to 120 * 60_000L), b.limitByDay)
+        assertEquals(StepDown(30 * 60_000L, 5 * 60_000L, fromDay = clock.epochDay()), b.stepDown)
+        assertTrue(b.carryHalf)
+        assertEquals("only what the block blocks, named as it names it", listOf(TargetCap(15 * 60_000L, desktopApps = setOf("vlc"), sites = setOf("twitch.tv"))), b.caps)
+        assertEquals(10 * 60_000L, b.windDownMs)
+        assertEquals(Schedule(setOf(7, 1), TimeWindow(21 * 60, 7 * 60)), b.lockHours)
+        assertEquals(0L, b.watchSinceWall)
+        // A limit each has nothing to carry between, and without hours there is nothing to ease into.
+        val plain = ok(BlockForms.create(World(), full.copy(perDevice = true, hoursOn = false, watch = true), clock)).block
+        assertFalse(plain.carryHalf)
+        assertEquals(0L, plain.windDownMs)
+        assertEquals(clock.nowWallMs(), plain.watchSinceWall)
+    }
+
+    @Test
+    fun aFormThatDoesntSayLeavesTheNewSettingsAlone() {
+        // A page still open from before an update sends none of them.
+        val made = ok(BlockForms.create(World(), full, clock))
+        val old = Form(
+            id = made.block.id, name = "Video", desktopApps = listOf("vlc"), sites = listOf("youtube.com", "twitch.tv"), allowanceMin = 60,
+            hoursOn = true, hoursStartMin = 22 * 60, hoursEndMin = 6 * 60,
+        )
+        assertEquals(made.block, ok(BlockForms.edit(made.world, old, clock)).block)
+        // Each off when it says so, which loosens.
+        val off = ok(BlockForms.edit(made.world, old.copy(byDay = emptyMap(), stepTo = 0, carryHalf = false, caps = emptyList(), windDownMin = 0, lockOn = false), clock)).block
+        assertEquals(Block(off.id, off.name, trigger = off.trigger).let { listOf(it.limitByDay, it.stepDown, it.carryHalf, it.caps, it.windDownMs, it.lockHours) },
+            listOf(off.limitByDay, off.stepDown, off.carryHalf, off.caps, off.windDownMs, off.lockHours))
+        assertTrue(BlockEdits.loosens(made.block, off))
+        // A site taken off goes from its group too.
+        val fewer = ok(BlockForms.edit(made.world, old.copy(sites = listOf("youtube.com"), desktopApps = emptyList()), clock)).block
+        assertEquals(emptyList<TargetCap>(), fewer.caps)
+    }
+
+    @Test
+    fun theNewSettingsSayWhatsMissingToo() {
+        fun why(f: Form) = reason(BlockForms.create(World(), f, clock))
+        val limit = full.copy(dailyOn = false)
+        ok(BlockForms.create(World(), limit, clock)) // minutes of some of it are a limit
+        assertEquals("Set minutes a day, minutes in a row, or opens a day", why(limit.copy(caps = null)))
+        assertEquals("Set how many minutes each of those gets", why(limit.copy(caps = listOf(BlockForms.Cap(0, listOf("desk:vlc")), BlockForms.Cap(5, listOf("desk:vlc"))))))
+        assertEquals("That's more minutes than there are in a year", why(full.copy(byDay = mapOf(1 to Long.MAX_VALUE / 10))))
+        assertEquals("That's more minutes than there are in a year", why(full.copy(caps = listOf(BlockForms.Cap(Long.MAX_VALUE / 10, listOf("desk:vlc"))))))
+        assertEquals("Locked hours can't start and end at the same time", why(full.copy(lockStartMin = 60, lockEndMin = 60)))
+        // Around the clock would be a lock only an emergency unlock ends.
+        assertEquals("Leave some time unlocked", why(full.copy(lockAllDay = true, lockDays = (1..7).toSet())))
+        val halves = full.copy(lockDays = (1..7).toSet(), lockStartMin = 0, lockEndMin = 720, lockMore = listOf(BlockForms.Window((1..7).toSet(), 720, 0)))
+        assertEquals("Leave some time unlocked", why(halves))
+        ok(BlockForms.create(World(), full.copy(lockAllDay = true, lockDays = (1..6).toSet()), clock))
+        assertEquals("Pick at least one day for each of the locked hours", why(full.copy(lockDays = emptySet())))
+    }
+
+    /** The phone's "always" and whole days: saved here, such a schedule became 9 to 5. */
+    @Test
+    fun aScheduleOfWholeDaysStaysOne() {
+        val whole = Block("b", "B", targetSites = setOf("reddit.com"), mode = BlockMode.SCHEDULE, schedule = Schedule(setOf(6, 7), null), trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS))
+        val form = Form(id = "b", name = "B", sites = listOf("reddit.com"), days = setOf(6, 7), allDay = true)
+        assertEquals(whole.schedule, ok(BlockForms.edit(World(blocks = listOf(whole)), form, clock)).block.schedule)
     }
 }

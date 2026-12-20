@@ -29,6 +29,7 @@ import java.util.zip.GZIPInputStream
 class UsageUploadTest {
     private val posts = CopyOnWriteArrayList<String>()
     private val devices = CopyOnWriteArrayList<String?>()
+    private val versions = CopyOnWriteArrayList<String?>()
 
     /** What the server answers a good login with. */
     @Volatile
@@ -46,6 +47,7 @@ class UsageUploadTest {
             if (code == 200) {
                 posts += body
                 devices += ex.requestHeaders.getFirst("X-Device")
+                versions += ex.requestHeaders.getFirst("X-Version")
             }
             val out = """{"ok": true}""".toByteArray()
             ex.sendResponseHeaders(code, out.size.toLong())
@@ -56,7 +58,7 @@ class UsageUploadTest {
     }
     private fun login(user: String) = "Basic " + Base64.getEncoder().encodeToString("$user:pw".toByteArray())
     private val url = "http://127.0.0.1:${http.address.port}/xrnrule"
-    private var server: IconUpload.Server? = IconUpload.Server(url, "alex", "pw")
+    private var server: IconUpload.Server? = IconUpload.Server(url, "alex", "pw", appVersion = "1.2.3")
 
     private val zone = ZoneId.of("Asia/Tokyo")
     private var today = LocalDate.of(2026, 11, 26)
@@ -108,6 +110,23 @@ class UsageUploadTest {
         )
         // The first pass goes as far back as Insights does.
         assertEquals(listOf(day(UsageUpload.BACK_DAYS - 1L) to day(0)), source.asked)
+    }
+
+    /** The hours and the day's marks, for late use and pickups; the version, for the server to see who is behind. */
+    @Test
+    fun aDaysHoursAndPickupsGoWithIt() {
+        val hours = List(24) { h -> if (h == 2) 3 * 60 * 60_000L else if (h == 22) 600_000L else 0L } // an hour the clocks repeat
+        val marks = DayMarks(pickups = 41, firstMs = 1_000, lastMs = 9_000)
+        source.use[day(0)] = UsageDay(mapOf("com.example.chat" to 600_000L), hours = hours, marks = marks)
+        source.use[day(1)] = UsageDay(mapOf("com.example.chat" to 1_000L), marks = DayMarks(pickups = 2))
+        upload.pass()
+        assertEquals(
+            """{"days":{"2026-11-25":{"apps":{"com.example.chat":1000},"sites":{},"day":{"pickups":2}},""" +
+                """"2026-11-26":{"apps":{"com.example.chat":600000},"sites":{},"hours":{"2":7200000,"22":600000},""" +
+                """"day":{"pickups":41,"first":1000,"last":9000}}},"names":{"com.example.chat":"Chat"}}""",
+            posts.single(),
+        )
+        assertEquals(listOf("1.2.3"), versions)
     }
 
     @Test

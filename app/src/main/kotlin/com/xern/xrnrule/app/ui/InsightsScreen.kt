@@ -2,6 +2,7 @@
 
 package com.xern.xrnrule.app.ui
 
+import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,17 +36,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FreeBreakfast
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreTime
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -95,6 +104,7 @@ import com.xern.xrnrule.app.data.LocalTelemetry
 import com.xern.xrnrule.app.data.ScreenTime
 import com.xern.xrnrule.app.data.SharedSync
 import com.xern.xrnrule.app.data.SiteUsageLog
+import com.xern.xrnrule.app.data.SystemApps
 import com.xern.xrnrule.app.data.TelemetryEvent
 import com.xern.xrnrule.app.data.UsageElsewhere
 import com.xern.xrnrule.app.data.WorldStore
@@ -102,13 +112,19 @@ import com.xern.xrnrule.app.data.isGranted
 import com.xern.xrnrule.app.data.settingsIntent
 import com.xern.xrnrule.app.ui.theme.DataColor
 import com.xern.xrnrule.app.ui.theme.TABULAR
+import com.xern.xrnrule.app.web.Browsers
 import com.xern.xrnrule.app.web.WebsiteMonitor
 import com.xern.xrnrule.app.web.WebsiteTracking
 import com.xern.xrnrule.app.web.tracking
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.BlockTexts
+import com.xern.xrnrule.domain.RuleChange
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.Suggestions
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.epochDay
 import com.xern.xrnrule.domain.startOfLocalDayMs
 import java.time.DayOfWeek
 import java.time.Instant
@@ -131,6 +147,8 @@ private const val DAY_MS = 86_400_000L
 private const val TOP_COLLAPSED = 6
 private const val TRIED_COLLAPSED = 5
 private const val HISTORY_DAYS = 10
+private const val CHANGES_COLLAPSED = 5
+private const val DISMISSED = "dismissed"
 
 /** Whether the laptop's log could be read. */
 enum class LaptopLog { OFF, OK, UNREACHABLE }
@@ -151,6 +169,8 @@ data class InsightsUi(
     val appLabel: (String) -> String = { it },
     /** Each day's time on the phone and on the laptop. */
     val screen: ScreenTimeSummary? = null,
+    /** Apps and sites that take a good part of the day, with no rule. */
+    val suggestions: List<Suggestions.Suggestion> = emptyList(),
 )
 
 /**
@@ -158,8 +178,19 @@ data class InsightsUi(
  * server), for today, a week or a month, each figure beside the stretch before it.
  */
 @Composable
-fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, siteUsage: SiteUsageLog, telemetry: LocalTelemetry, shared: SharedSync) {
+fun InsightsScreen(
+    world: World,
+    store: WorldStore,
+    websites: WebsiteMonitor,
+    siteUsage: SiteUsageLog,
+    telemetry: LocalTelemetry,
+    shared: SharedSync,
+    /** Opens the new-block form filled in. */
+    onDraft: (BlockDraft) -> Unit = {},
+) {
     val context = LocalContext.current
+    // What blocks an app of a kind (I67) has it among its apps here.
+    val blocks = remember(world.blocks, world.categoryApps) { InsightsModel.withKinds(world.blocks, world.categoryApps) }
     val resume = rememberResumeSignal()
     val hasAccess = remember(resume) { AppPermission.USAGE_ACCESS.isGranted(context) }
     val tracking = remember(resume) { websites.tracking(context) }
@@ -202,12 +233,34 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
 
     val labels = remember { HashMap<String, String>() }
     val appLabel: (String) -> String = { pkg -> labels.getOrPut(pkg) { InstalledApps.labelFor(context, pkg) } }
-    val merged = remember(local, elsewhere, world.emergencyLog, world.blocks) {
-        InsightsModel.merge(local, elsewhere.orEmpty(), world.emergencyLog, world.blocks)
+    val merged = remember(local, elsewhere, world.emergencyLog, blocks) {
+        InsightsModel.merge(local, elsewhere.orEmpty(), world.emergencyLog, blocks)
     }
     val now = clock.nowWallMs()
-    val summary = remember(merged, device, blockId, range, world.blocks, minute) {
-        InsightsModel.summarize(InsightsModel.select(merged, device, blockId), world.blocks, range, now, zone, logStartMs = merged.firstOrNull()?.atWallMs)
+    val summary = remember(merged, device, blockId, range, blocks, minute) {
+        InsightsModel.summarize(InsightsModel.select(merged, device, blockId), blocks, range, now, zone, logStartMs = merged.firstOrNull()?.atWallMs)
+    }
+    // What to offer a limit on: the last two weeks' whole days, read once a visit.
+    val answers = remember { context.getSharedPreferences("insights", Context.MODE_PRIVATE) }
+    var dismissed by remember { mutableStateOf(answers.getStringSet(DISMISSED, null).orEmpty().toSet()) }
+    var twoWeeks by remember { mutableStateOf<Map<LocalDate, Map<String, Long>>>(emptyMap()) }
+    var never by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var installed by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(hasAccess, resume) {
+        if (!hasAccess) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val here = InstalledApps.launchable(context).mapTo(HashSet()) { it.packageName }
+            val days = ScreenTime.lastDays(context, Suggestions.DAYS + 1, zone, (context.applicationContext as? XrnruleApp)?.container?.shieldSpans)
+            twoWeeks = days.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } }
+            installed = here
+            never = SystemApps.never(context) + here.filter { Browsers.isBrowser(context, it) } // a browser's time is its sites'
+        }
+    }
+    val suggestions = remember(twoWeeks, siteDays, laptopUse, dismissed, world.blocks, world.categoryApps, installed) {
+        val days = InsightsModel.suggestionDays(twoWeeks, siteDays.mapKeys { LocalDate.ofEpochDay(it.key) }, laptopUse.own, laptopUse.days)
+        // An app gone since, or one with nothing to open, isn't offered either.
+        val gone = days.values.flatMapTo(HashSet()) { day -> day.keys.filter { it.startsWith("app:") && it.removePrefix("app:") !in installed } }
+        Suggestions.of(days, world.blocks, InsightsModel.today(now, zone), dismissed, gone + never.map { "app:$it" }, world.categoryApps)
     }
     // Time per app and site: the phone's own, and the laptop's from the server.
     val phoneShown = device != DeviceFilter.LAPTOP
@@ -238,14 +291,14 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
             phoneOwn = laptopUse.own,
             laptop = laptopUse.days,
         )
-        InsightsModel.topTargets(appTime, siteTime, summary.targets, world.blocks, blockId, laptopApps, laptopSites, previous)
+        InsightsModel.topTargets(appTime, siteTime, summary.targets, blocks, blockId, laptopApps, laptopSites, previous)
     }
-    val screen = remember(usage, siteDays, laptopUse, device, blockId, range, world.blocks, minute) {
+    val screen = remember(usage, siteDays, laptopUse, device, blockId, range, blocks, minute) {
         InsightsModel.screenTime(
             phoneApps = usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } },
             phoneSites = siteDays.mapKeys { LocalDate.ofEpochDay(it.key) },
             laptop = laptopUse.days,
-            blocks = world.blocks,
+            blocks = blocks,
             blockId = blockId,
             range = range,
             device = device,
@@ -257,14 +310,14 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
     val limits = world.blocks.filter { it.dailyAllowanceMs > 0 && (it.mode == BlockMode.ALLOWANCE || it.mode == BlockMode.HABIT) }.associate { b ->
         val total = store.engine.allowanceUsedMs(world, b, clock)
         val laptop = if (b.perDevice) 0L else world.otherAllowance[b.id].orEmpty().values.sumOf { if (it.dayStartWall == dayStart) it.ms else 0L }
-        val today = BlockToday((total - laptop).coerceAtLeast(0), laptop, b.dailyAllowanceMs)
+        val today = BlockToday((total - laptop).coerceAtLeast(0), laptop, store.engine.limitTodayMs(world, b, clock))
         b.id to InsightsModel.limitUse(b, limitRecord[b.id].orEmpty(), today, range, device, now, zone)
     }
 
     InsightsContent(
         InsightsUi(
             summary = summary,
-            blocks = world.blocks,
+            blocks = blocks,
             apps = apps,
             sites = sites,
             limits = limits,
@@ -278,6 +331,7 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
             zone = zone,
             appLabel = appLabel,
             screen = screen,
+            suggestions = suggestions,
         ),
         range = range,
         onRange = { range = it },
@@ -287,6 +341,11 @@ fun InsightsScreen(world: World, store: WorldStore, websites: WebsiteMonitor, si
         onBlock = { blockId = it },
         onAllowUsage = { runCatching { context.startActivity(AppPermission.USAGE_ACCESS.settingsIntent(context)) } },
         onSetUpSites = { runCatching { context.startActivity(websites.settingsIntent()) } },
+        onSuggestion = { onDraft(draftOf(it, world, installed, clock.epochDay())) },
+        onDismiss = {
+            dismissed = dismissed + it.target
+            answers.edit().putStringSet(DISMISSED, dismissed).apply()
+        },
     )
 }
 
@@ -307,6 +366,8 @@ internal fun InsightsContent(
     onBlock: (String?) -> Unit,
     onAllowUsage: () -> Unit = {},
     onSetUpSites: () -> Unit = {},
+    onSuggestion: (Suggestions.Suggestion) -> Unit = {},
+    onDismiss: (Suggestions.Suggestion) -> Unit = {},
     scroll: ScrollState = rememberScrollState(),
     /** A bar tapped to begin with (previews). */
     chartPick: Int = -1,
@@ -355,6 +416,8 @@ internal fun InsightsContent(
             ui.screen?.let { ScreenCard(it, range, device, s.today) }
             TopCard("Apps", ui.apps, ui, range, showSetup = device != DeviceFilter.LAPTOP && !ui.usageAccess, setupLabel = "Allow usage access", onSetup = onAllowUsage)
             TopCard("Sites", ui.sites, ui, range, showSetup = device != DeviceFilter.LAPTOP && !ui.sitesOn, setupLabel = "Set up the browser extension", onSetup = onSetUpSites)
+            if (picked == null && ui.suggestions.isNotEmpty()) SuggestedCard(ui, onSuggestion, onDismiss)
+            if (s.changes.isNotEmpty()) ChangesCard(s, ui, onBlock)
             HistoryCard(s, ui, onBlock = onBlock)
             Gap(8)
         }
@@ -585,6 +648,7 @@ private fun TriesChart(s: InsightsSummary, blocks: List<Block>, range: InsightRa
         }
     }
 }
+private val ShortDay = DateTimeFormatter.ofPattern("d MMM")
 
 /** "● YouTube 11": a block's part of a figure. */
 @Composable
@@ -1028,6 +1092,53 @@ private fun TargetIcon(row: TopTarget, size: Dp) {
  * and time open over a strip of its tries by block; the newest day is open, the others open on a
  * tap. A block's name shows only that block.
  */
+/** Limits to start, for what takes a good part of the day with no rule: a tap opens the form with it, filled in. */
+@Composable
+private fun SuggestedCard(ui: InsightsUi, onPick: (Suggestions.Suggestion) -> Unit, onDismiss: (Suggestions.Suggestion) -> Unit) {
+    Panel(padding = PaddingValues(start = 18.dp, end = 8.dp, top = 18.dp, bottom = 10.dp)) {
+        PanelTitle("Suggested limits")
+        Gap(6)
+        ui.suggestions.forEach { s ->
+            val name = s.target.substringAfter(':')
+            val site = s.target.startsWith("site:")
+            val label = if (site) name else ui.appLabel(name)
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (site) SiteIcon(name, size = 26.dp) else AppIcon(name, size = 26.dp)
+                WGap(12)
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Muted("${formatDuration(s.averageMs)} a day")
+                }
+                TextButton(onClick = { onPick(s) }) { Text(formatDuration(s.limitMinutes * 60_000)) }
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Not $label",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(CircleShape).clickable { onDismiss(s) }.padding(10.dp).size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/** What was changed about the rules over the range (I59), on either device, newest first. */
+@Composable
+private fun ChangesCard(s: InsightsSummary, ui: InsightsUi, onBlock: (String?) -> Unit) {
+    var all by remember(s.range) { mutableStateOf(false) }
+    Panel(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp)) {
+        Box(Modifier.padding(horizontal = 2.dp)) {
+            PanelTitle("Changes") { Muted(s.changes.size.toString(), style = MaterialTheme.typography.bodyMedium) }
+        }
+        Gap(6)
+        (if (all) s.changes else s.changes.take(CHANGES_COLLAPSED)).forEach { e ->
+            val at = Instant.ofEpochMilli(e.atWallMs).atZone(ui.zone)
+            val date = at.toLocalDate()
+            HistoryLine(HistoryRow(e), ui, onBlock, time = if (date == s.today) at.format(HourMinute) else date.format(ShortDay), timeWidth = 54.dp)
+        }
+        if (!all && s.changes.size > CHANGES_COLLAPSED) MoreButton("More") { all = true }
+    }
+}
+
 @Composable
 private fun HistoryCard(s: InsightsSummary, ui: InsightsUi, onBlock: (String?) -> Unit) {
     var days by remember(s.range) { mutableIntStateOf(HISTORY_DAYS) }
@@ -1111,11 +1222,18 @@ private fun DayStrip(split: List<Segment>, blocks: List<Block>, share: Float, mo
 }
 
 @Composable
-private fun HistoryLine(row: HistoryRow, ui: InsightsUi, onBlock: (String?) -> Unit) {
+private fun HistoryLine(
+    row: HistoryRow,
+    ui: InsightsUi,
+    onBlock: (String?) -> Unit,
+    time: String = Instant.ofEpochMilli(row.event.atWallMs).atZone(ui.zone).format(HourMinute),
+    timeWidth: Dp = 46.dp,
+) {
     val e = row.event
-    val (icon, tint) = kindLook(e.kind)
+    val (icon, tint) = if (e.kind == EventKind.RULE) ruleLook(e.what) else kindLook(e.kind)
     val what = when (e.kind) {
-        EventKind.BLOCKED -> if (e.isSite) Sites.hostOf(e.target.orEmpty()).removePrefix("www.") else e.label?.takeIf { it != e.target } ?: ui.appLabel(e.target.orEmpty())
+        EventKind.BLOCKED, EventKind.WOULD -> if (e.isSite) Sites.hostOf(e.target.orEmpty()).removePrefix("www.") else e.label?.takeIf { it != e.target } ?: ui.appLabel(e.target.orEmpty())
+        EventKind.RULE -> BlockTexts.ruleChange(e.what.orEmpty(), e.ms)
         EventKind.HABIT -> "Habit done"
         EventKind.UNLOCK -> "Unlocked ${formatDuration(e.ms)}"
         EventKind.BOUGHT -> "Bought ${formatDuration(e.ms)}"
@@ -1124,7 +1242,7 @@ private fun HistoryLine(row: HistoryRow, ui: InsightsUi, onBlock: (String?) -> U
     }
     val block = ui.blocks.firstOrNull { it.id == e.blockId }
     Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Muted(Instant.ofEpochMilli(e.atWallMs).atZone(ui.zone).format(HourMinute), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(46.dp))
+        Muted(time, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(timeWidth))
         Icon(
             when (e.device) {
                 Device.PHONE -> Icons.Outlined.PhoneAndroid
@@ -1140,10 +1258,16 @@ private fun HistoryLine(row: HistoryRow, ui: InsightsUi, onBlock: (String?) -> U
         WGap(8)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(what, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (row.n > 1) {
+            if (row.n > 1 || e.kind == EventKind.WOULD) {
                 WGap(5)
-                Muted("×${row.n}", style = MaterialTheme.typography.bodyMedium)
+                // One a block that only watches let through isn't a try: nothing stopped it.
+                Muted(listOfNotNull("let through".takeIf { e.kind == EventKind.WOULD }, "×${row.n}".takeIf { row.n > 1 }).joinToString(" "), style = MaterialTheme.typography.bodyMedium)
             }
+        }
+        // The block a change was about may be gone: its name is the event's own.
+        if (block == null && e.kind == EventKind.RULE && !e.label.isNullOrBlank()) {
+            WGap(8)
+            Muted(e.label, modifier = Modifier.widthIn(max = 116.dp).padding(end = 4.dp))
         }
         if (block != null) {
             WGap(8)
@@ -1170,6 +1294,25 @@ private fun kindLook(kind: EventKind): Pair<ImageVector, Color> {
         EventKind.BOUGHT -> Icons.Outlined.MoreTime to t.amber
         EventKind.BREAK -> Icons.Outlined.FreeBreakfast to t.blue
         EventKind.EMERGENCY -> Icons.Outlined.LockClock to t.amber
+        EventKind.RULE -> ruleLook(null)
+        EventKind.WOULD -> Icons.Outlined.Visibility to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+/** A change to the rules by what was done: green for one that holds more, amber for one that holds less. */
+@Composable
+private fun ruleLook(what: String?): Pair<ImageVector, Color> {
+    val t = tones()
+    return when (what) {
+        RuleChange.ADD -> Icons.Filled.Add to t.green
+        RuleChange.DELETE -> Icons.Outlined.Delete to t.amber
+        RuleChange.OFF -> Icons.Filled.Pause to t.amber
+        RuleChange.ON -> Icons.Filled.PlayArrow to t.green
+        RuleChange.WATCH -> Icons.Outlined.Visibility to t.amber
+        RuleChange.LOCK -> Icons.Outlined.Lock to t.green
+        RuleChange.UNLOCK -> Icons.Outlined.LockOpen to t.amber
+        RuleChange.EASE -> Icons.Outlined.Edit to t.amber
+        else -> Icons.Outlined.Edit to t.blue
     }
 }
 

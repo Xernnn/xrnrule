@@ -20,8 +20,9 @@ import java.time.LocalDate
 /**
  * Sends the sync server this phone's screen time (`POST /usage`, docs/laptop-screen-time.md), in
  * the laptop's format, as device "phone": each day's time per app as Insights counts it
- * ([ScreenTime]) and per site ([SiteUsageLog]), with the apps' names. Only to the sync server set
- * in Settings, with its login ([server] null: sync is off, and nothing goes).
+ * ([ScreenTime]) and per site ([SiteUsageLog]), with the apps' names, its hours and how often the
+ * phone was picked up ([DayMarks]). Only to the sync server set in Settings, with its login
+ * ([server] null: sync is off, and nothing goes).
  *
  * A pass runs after a sync round that worked, at most every [PASS_MS]. It sends the days from the
  * last one a pass got through (yesterday at the latest, for what came after that pass) to today.
@@ -102,6 +103,7 @@ class UsageUpload(
             setFixedLengthStreamingMode(bytes.size)
             setRequestProperty("Authorization", SyncLogin.authorization(to.user, to.password))
             setRequestProperty("X-Device", DEVICE)
+            setRequestProperty(VERSION_HEADER, to.appVersion)
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Content-Encoding", "gzip")
         }
@@ -125,6 +127,7 @@ class UsageUpload(
         /** Who this is to the server (`X-Device`), as in [SharedSync]. */
         const val DEVICE = "phone"
         private const val TIMEOUT_MS = 15_000
+        private const val HOUR_MAX_MS = 2 * 60 * 60_000L
         private const val KEY_DAY = "sent_day"
         private const val KEY_TO = "sent_to"
 
@@ -134,7 +137,7 @@ class UsageUpload(
          */
         fun body(days: Map<LocalDate, UsageDay>, name: (String) -> String): String? {
             val kept = days.toSortedMap()
-                .mapValues { (_, use) -> UsageDay(use.apps.filterValues { it > 0 }.toSortedMap(), use.sites.filterValues { it > 0 }.toSortedMap()) }
+                .mapValues { (_, use) -> use.copy(apps = use.apps.filterValues { it > 0 }.toSortedMap(), sites = use.sites.filterValues { it > 0 }.toSortedMap()) }
                 .filterValues { it.apps.isNotEmpty() || it.sites.isNotEmpty() }
             if (kept.isEmpty()) return null
             return buildJsonObject {
@@ -147,6 +150,20 @@ class UsageUpload(
                                 buildJsonObject {
                                     put("apps", buildJsonObject { for ((pkg, ms) in use.apps) put(pkg, ms) })
                                     put("sites", buildJsonObject { for ((host, ms) in use.sites) put(host, ms) })
+                                    if (use.hours.any { it > 0 }) {
+                                        // An hour comes twice on the day the clocks go back.
+                                        put("hours", buildJsonObject { use.hours.forEachIndexed { h, ms -> if (ms > 0) put(h.toString(), minOf(ms, HOUR_MAX_MS)) } })
+                                    }
+                                    use.marks?.let { m ->
+                                        put(
+                                            "day",
+                                            buildJsonObject {
+                                                put("pickups", m.pickups)
+                                                if (m.firstMs > 0) put("first", m.firstMs)
+                                                if (m.lastMs > 0) put("last", m.lastMs)
+                                            },
+                                        )
+                                    }
                                 },
                             )
                         }
@@ -176,13 +193,15 @@ class PhoneUsage(
     override fun days(first: LocalDate, last: LocalDate): Map<LocalDate, UsageDay> {
         val count = (last.toEpochDay() - first.toEpochDay() + 1).toInt().coerceAtLeast(1)
         val apps = if (AppPermission.USAGE_ACCESS.isGranted(context)) {
-            ScreenTime.lastDays(context, count, clock.zone(), shieldSpans).associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } }
+            ScreenTime.lastDays(context, count, clock.zone(), shieldSpans).associate { d ->
+                d.date to UsageDay(d.apps.associate { it.packageName to it.foregroundMs }, hours = d.hourlyMs, marks = d.marks)
+            }
         } else {
             emptyMap()
         }
         val siteDays = sites.days.value.mapKeys { LocalDate.ofEpochDay(it.key) }
         return (apps.keys + siteDays.keys).filter { !it.isBefore(first) && !it.isAfter(last) }
-            .associateWith { UsageDay(apps[it].orEmpty(), siteDays[it].orEmpty()) }
+            .associateWith { (apps[it] ?: UsageDay()).copy(sites = siteDays[it].orEmpty()) }
     }
 
     override fun name(pkg: String): String = InstalledApps.labelFor(context, pkg)

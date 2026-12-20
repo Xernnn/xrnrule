@@ -6,8 +6,8 @@
 // Insights are shared with the laptop's local page (the desktop build copies them). The real icons
 // of what blocks cover come from this server too (/icons, which the phone and the laptop fill).
 
-import { blockStatus, minutes, timeFmt, today, sharedZone, rulesOf, useToday, isLocked, windows } from "./blocks.js";
-import { h, icon, coverText, checkIn, daySpans, dayStrip, limitTone, row, tag, joinTag, statePill, cluster, blockLogos, iconSource } from "./ui.js";
+import { blockStatus, minutes, timeFmt, today, sharedZone, rulesOf, useToday, limitToday, limitNotes, capsToday, inForce, isOn, isLocked, windows, dayTime } from "./blocks.js";
+import { h, icon, coverText, kindNames, checkIn, daySpans, dayStrip, limitTone, row, tag, joinTag, statePill, cluster, blockLogos, logo, iconSource } from "./ui.js";
 import { normalizeBlocks, mergeShared, renderInsights, dayByBlock, dayLine, clockAt } from "./insights.js";
 
 const KEY_SIGNED_IN = "xrn.signedIn"; // a hint only: whether to try the cookie or show the form
@@ -25,6 +25,7 @@ let etag = "";
 let online = true;
 let updated = { at: "", by: "" };
 let devices = {}; // device -> epoch ms of its last check-in
+let versions = {}; // device -> the app version it runs, once it has said
 let todayLog = null; // { events (today's, merged), at }: each block's day so far, on its card
 let tab = location.hash === "#insights" ? "insights" : "blocks";
 
@@ -111,12 +112,12 @@ async function fetchIcons() {
   }
 }
 
-/** When the phone and the laptop last checked in; refreshed with each redraw. */
+/** When the phone and the laptop last checked in, and their versions; refreshed with each redraw. */
 async function fetchDevices() {
   try {
-    const res = await fetch(new URL("devices", location.href), { headers: HEADERS, cache: "no-store" });
+    const res = await fetch(new URL("devices?versions=1", location.href), { headers: HEADERS, cache: "no-store" });
     check(res);
-    if (res.ok) devices = await res.json();
+    if (res.ok) ({ devices = {}, versions = {} } = await res.json());
   } catch {
     /* the state still shows; the next redraw tries again */
   }
@@ -208,12 +209,14 @@ const doneRing = (done) => h("input", { type: "checkbox", class: "tick", checked
  */
 function blockCard(block, items, now, day) {
   const [cls, text] = blockStatus(doc, block, now);
-  const { mode, daily, opens, row: inRow, hasLimit } = rulesOf(block);
-  const on = block.enabled !== false;
+  const { mode, opens, row: inRow, hasLimit } = rulesOf(block);
+  const on = isOn(block, now.getTime()); // one that only watches counts as ever (I63), so its figures stay
   const rows = [];
   if (hasLimit && on) {
     const use = useToday(doc, block, now);
-    if (daily > 0) rows.push(row({ ic: "hourglass", label: "Daily limit", value: `${minutes(use.ms)} / ${minutes(daily)} min`, fraction: use.ms / daily, tone: limitTone(use.ms / daily) }));
+    const daily = limitToday(doc, block, now);
+    if (daily > 0) rows.push(row({ ic: "hourglass", label: "Daily limit", value: `${minutes(use.ms)} / ${minutes(daily)} min`, fraction: use.ms / daily, tone: limitTone(use.ms / daily), note: limitNotes(doc, block, now).join(" · ") }));
+    for (const c of capsToday(doc, block, now)) rows.push(capRow(c));
     if (inRow) rows.push(row({ ic: "timer", label: "Time in a row", value: `${minutes(block.sessionMs)} min · ${minutes(block.sessionBreakMs)} off`, tone: "plain" }));
     if (opens > 0) rows.push(row({ ic: "lockOpen", label: "Opens today", value: `${use.opens} / ${opens}`, fraction: use.opens / opens, tone: limitTone(use.opens / opens) }));
   }
@@ -223,9 +226,11 @@ function blockCard(block, items, now, day) {
     const blockedNow = cls === "blocked" && /hours|schedule/.test(text);
     rows.push(row({
       ic: "calendar", label: "Blocked hours", value: windows(hours).join(", ") || "All day", dim: cls !== "blocked", tone: "plain",
+      note: block.windDownMs > 0 && `${minutes(block.windDownMs)} min to wind down`,
       strip: dayStrip(daySpans(hours, clock.iso), clock.minute, blockedNow),
     }));
   }
+  if (block.lockHours) rows.push(row({ ic: "lockClock", label: "Lock hours", value: windows(block.lockHours).join(", ") || "All day", dim: !isLocked(block, now.getTime()), tone: "plain" }));
   if (mode === "LOCKDOWN") rows.push(row({ ic: "lock", label: `${minutes(block.lockdownMs ?? 0)} min lockdown`, dim: cls !== "blocked", tone: "plain" }));
   if (mode === "HABIT" && on) {
     const t = block.trigger ?? {};
@@ -244,19 +249,31 @@ function blockCard(block, items, now, day) {
   }
   const sub = [
     day && dayLine(day),
+    block.targetCategories?.length > 0 && kindNames(block.targetCategories),
     block.devices === "PHONE" && "Phone only",
     block.devices === "LAPTOP" && "Laptop only",
-    isLocked(block, now.getTime()) && `Locked until ${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(block.lock.untilWall)}`,
+    isLocked(block, now.getTime()) && `Locked until ${dayTime(doc, block.lock.untilWall, now)}`,
     (block.enforcementTier ?? "SOFT") === "HARDCORE" && "Hardcore",
   ].filter(Boolean);
-  const covered = coverText({ sites: block.targetSites ?? [], phoneApps: (block.targetPackages ?? []).length, laptopApps: block.targetDesktopApps ?? [], except: block.exceptSites ?? [] });
+  const covered = coverText({ sites: block.targetSites ?? [], phoneApps: (block.targetPackages ?? []).length, laptopApps: block.targetDesktopApps ?? [], kinds: block.targetCategories ?? [], except: block.exceptSites ?? [] });
   const tone = TONE[cls] ?? "idle";
-  return h("section", { class: `card bcard${on ? "" : " off"}` },
+  return h("section", { class: `card bcard${inForce(block, now) ? "" : " off"}` },
     h("div", { class: "head" },
       cluster(blockLogos(block), 46, covered),
       h("div", { class: "name" }, h("h3", {}, h("span", {}, block.name)), h("div", { class: `headline ${tone}` }, text), sub.length > 0 && h("div", { class: "sub" }, sub.join(" · "))),
       h("div", { class: "side" }, statePill(tone, text))),
     rows.filter(Boolean).length > 0 && h("div", { class: "rows" }, rows));
+}
+
+/** A cap (I64): its targets, their minutes today of its own, and a padlock once they're shut. */
+function capRow({ cap, ms, usedMs, shut }) {
+  const its = { targetPackages: cap.apps ?? [], targetDesktopApps: cap.desktopApps ?? [], targetSites: cap.sites ?? [] };
+  const { items } = blockLogos(its);
+  return row({
+    ic: items.length === 1 ? logo(items[0].key, 20) : "timer", tone: shut ? "over" : limitTone(Math.min(0.99, usedMs / ms)),
+    label: coverText({ sites: its.targetSites, phoneApps: its.targetPackages.length, laptopApps: its.targetDesktopApps }),
+    value: `${minutes(usedMs)} / ${minutes(ms)} min`, fraction: usedMs / ms, action: shut && h("span", { class: "shut", title: "Used up" }, icon("lock")),
+  });
 }
 
 /** A figure at the right of the page's title, as the laptop's page has it. */
@@ -277,7 +294,7 @@ function blocksView() {
   const statuses = blocks.map((b) => blockStatus(doc, b, now)[0]);
   const summary = [["blocked", "blocked"], ["earned", "ready"], ["open", "open"]].map(([c, w]) => [statuses.filter((x) => x === c).length, w]).filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join(" · ");
   // When each device last checked in, beside the title: green while fresh, amber after half an hour.
-  const seen = Object.entries(devices).sort(([a], [b]) => a.localeCompare(b)).map(([device, at]) => checkIn(DEVICE_NAME[device] ?? device, now.getTime() - at));
+  const seen = Object.entries(devices).sort(([a], [b]) => a.localeCompare(b)).map(([device, at]) => checkIn(DEVICE_NAME[device] ?? device, now.getTime() - at, versions[device]));
   const days = todayLog ? dayByBlock({ events: todayLog.events, blocks: normalizeBlocks(blocks), now: now.getTime(), zone: sharedZone(doc) }) : null;
   return h("div", {},
     h("div", { class: "page-title" },
@@ -351,6 +368,7 @@ function drawInsights(force) {
     // Today's limit use, for a limit the server has kept no day of.
     usedToday: Object.fromEntries(Object.values(doc.blocks ?? {}).filter((b) => (b.dailyAllowanceMs ?? 0) > 0)
       .map((b) => [b.id, useToday(doc, b, new Date()).ms])),
+    limitToday: Object.fromEntries(Object.values(doc.blocks ?? {}).map((b) => [b.id, limitToday(doc, b, new Date())])),
   };
   renderInsights(insightsNode, input, insights, {
     setRange: (range) => setInsights({ range, historyDays: 7, topAll: false, screenAll: false }),

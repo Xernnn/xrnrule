@@ -5,14 +5,18 @@ import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.CarryOver
 import com.xern.xrnrule.domain.ChecklistItem
 import com.xern.xrnrule.domain.DayWindow
 import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.Devices
+import com.xern.xrnrule.domain.PendingEdit
 import com.xern.xrnrule.domain.PersistPort
 import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.Schedule
 import com.xern.xrnrule.domain.SiteIcons
+import com.xern.xrnrule.domain.StepDown
+import com.xern.xrnrule.domain.TargetCap
 import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
@@ -65,6 +69,7 @@ fun main(args: Array<String>) {
     val telemetryFile = File(dir, "telemetry.log")
     if (!empty) telemetryFile.writeText(Demo.laptopLog(clock.nowWallMs(), clock.zone()).joinToString("") { it + "\n" })
     if (!empty) File(dir, "usage.json").writeText(Demo.usage(clock.nowWallMs(), clock.zone()))
+    val telemetry = FileTelemetry(telemetryFile)
     val store = Store(
         BlockEngine(),
         object : PersistPort {
@@ -73,11 +78,11 @@ fun main(args: Array<String>) {
         },
         clock,
         scope,
+        telemetry, // edits made in the demo are in its history
     )
     runBlocking { store.dispatchAndGet(BlockEvent.BootOrColdStart) }
     val foreground = Foreground(store, File(dir, "browsers.txt"))
     foreground.heardExtension(true)
-    val telemetry = FileTelemetry(telemetryFile)
     val quiet = object : Notifier(config) {
         override fun notify(title: String, body: String, urgent: Boolean) = Unit
         override fun blocked(appId: String) = Unit
@@ -114,6 +119,7 @@ object Demo {
 
     fun world(now: Long, dayStart: Long, empty: Boolean): World {
         val every = (1..7).toSet()
+        val today = Instant.ofEpochMilli(dayStart).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
         val blocks = listOf(
             Block(
                 "social", "Social", targetPackages = setOf("com.instagram.android", "com.zhiliaoapp.musically"),
@@ -139,19 +145,45 @@ object Demo {
                 "chat", "Chat", targetDesktopApps = setOf("discord"), targetSites = setOf("discord.com"), mode = BlockMode.LOCKDOWN,
                 lockdownMs = 90 * MIN, trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
             ),
+            Block(
+                "video", "Video", targetPackages = setOf("com.netflix.mediaclient"), targetSites = setOf("twitch.tv", "netflix.com"), targetDesktopApps = setOf("vlc"),
+                mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 60 * MIN, limitByDay = mapOf(6 to 120 * MIN, 7 to 120 * MIN),
+                stepDown = StepDown(30 * MIN, 5 * MIN, fromDay = today - 9), carryHalf = true,
+                caps = listOf(TargetCap(15 * MIN, sites = setOf("twitch.tv")), TargetCap(30 * MIN, apps = setOf("com.netflix.mediaclient"), sites = setOf("netflix.com"))),
+                trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
+            ),
+            Block(
+                "bedtime", "Bedtime", targetSites = setOf("tumblr.com"), targetCategories = setOf("game", "video"), mode = BlockMode.SCHEDULE,
+                schedule = Schedule(every, TimeWindow(22 * 60, 7 * 60)), windDownMs = 10 * MIN, lockHours = Schedule(setOf(7, 1, 2, 3, 4), TimeWindow(21 * 60, 7 * 60)),
+                trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
+            ),
+            Block(
+                "shopping", "Shopping", targetSites = setOf("shop.example.com"), mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 10 * MIN,
+                trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS), watchSinceWall = now - 8 * DAY,
+            ),
+            Block(
+                "forum", "Forums", targetSites = setOf("forum.example.com"), mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 20 * MIN,
+                trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS), enabled = false, offUntilWall = dayStart + 3 * DAY, offAtWall = now - HOUR,
+            ),
         ).let { if (empty) it.take(2) else it }
         val items = listOf(
             ChecklistItem("t1", "social", "Stretch for 5 minutes", 0, done = true),
             ChecklistItem("t2", "social", "Inbox zero", 1),
             ChecklistItem("t3", "social", "Read 10 pages", 2),
         )
+        val games = blocks.firstOrNull { it.id == "games" }
         return World(
+            pendingEdits = if (games == null) emptyMap() else mapOf(
+                "games" to PendingEdit(games, games.copy(schedule = Schedule(setOf(1, 2, 3), TimeWindow(9 * 60, 12 * 60))), madeAtWall = now - HOUR, dueWall = dayStart + DAY + 6 * HOUR),
+            ),
+            carry = if (empty) emptyMap() else mapOf("video" to CarryOver(today, 8 * MIN)),
             blocks = blocks,
             checklist = mapOf("social" to items),
             deviceId = "laptop-demo",
             deviceKind = DeviceKind.LAPTOP,
             otherAllowance = if (empty) emptyMap() else mapOf(
                 "youtube" to mapOf("phone-demo" to AllowanceUse(dayStartWall = dayStart, ms = 19 * MIN, atWall = now - 5 * MIN)),
+                "video" to mapOf("phone-demo" to AllowanceUse(dayStartWall = dayStart, ms = 26 * MIN, atWall = now - 20 * MIN, targets = mapOf("site:twitch.tv" to 15 * MIN, "app:com.netflix.mediaclient" to 11 * MIN))),
                 "news" to mapOf("phone-demo" to AllowanceUse(dayStartWall = dayStart, ms = 6 * MIN, atWall = now - 50 * MIN)),
             ),
         )
@@ -257,6 +289,15 @@ object Demo {
 
         override fun events(sinceMs: Long) = events.filter { it["at"]!!.jsonPrimitive.long >= sinceMs }
         override fun limits() = limits
+
+        /** The phone's apps by name, as its uploads have them. */
+        override fun usage(sinceDay: String) = buildJsonObject {
+            put("usage", buildJsonObject {})
+            put("names", buildJsonObject {
+                put("com.netflix.mediaclient", "Netflix")
+                put("com.google.android.youtube", "YouTube")
+            })
+        }
     }
 
     /** A month of made-up screen time on this laptop, as usage.json keeps it. */
@@ -285,14 +326,29 @@ object Demo {
         }.toString()
     }
 
+    /** What changed of the blocks' rules, and what the one that only watches would have blocked, [FileTelemetry]'s lines. */
+    private fun rules(now: Long): List<Pair<Long, String>> {
+        val r = Random(3)
+        fun rule(at: Long, block: String, what: String, name: String, ms: Long = 0) = at to "rule;$block;$what;$ms;$at;$name"
+        return listOf(
+            rule(now - 30 * DAY, "social", "add", "Social"),
+            rule(now - 12 * DAY, "video", "ease", "Video"),
+            rule(now - 8 * DAY, "shopping", "watch", "Shopping"),
+            rule(now - 2 * DAY - 3 * HOUR, "news", "lock", "News", 7 * DAY),
+            rule(now - DAY - 2 * HOUR, "old", "delete", "Old games"),
+            rule(now - 2 * HOUR, "youtube", "edit", "YouTube"),
+            rule(now - HOUR, "forum", "off", "Forums", 3 * DAY),
+        ) + List(23) { (now - r.nextLong(8 * DAY)).let { at -> at to "would;shopping;shop.example.com;$at" } }
+    }
+
     fun laptopLog(now: Long, zone: ZoneId): List<String> =
-        log(now, zone, 7, listOf("steam", "discord"), listOf("reddit.com", "www.youtube.com", "x.com", "news.ycombinator.com", "theverge.com")).map { it.second }
+        (rules(now) + log(now, zone, 7, listOf("steam", "discord"), listOf("reddit.com", "www.youtube.com", "x.com", "news.ycombinator.com", "theverge.com"))).sortedBy { it.first }.map { it.second }
 
     /** A coloured tile with the site's first letter, as the site's own icon. */
     private val iconColours = mapOf(
         "reddit.com" to Color(0xFF4500), "youtube.com" to Color(0xE62117), "x.com" to Color(0x111111),
         "instagram.com" to Color(0xC13584), "news.ycombinator.com" to Color(0xFF6600), "theverge.com" to Color(0x5200FF),
-        "discord.com" to Color(0x5865F2), "music.youtube.com" to Color(0xE62117),
+        "twitch.tv" to Color(0x9146FF), "netflix.com" to Color(0xB20710), "discord.com" to Color(0x5865F2), "music.youtube.com" to Color(0xE62117),
     )
 
     fun fetchIcon(url: String, @Suppress("UNUSED_PARAMETER") maxBytes: Int): SiteIcons.Fetched? {

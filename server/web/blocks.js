@@ -5,6 +5,8 @@
 // is read as it holds on the devices it names (I42), and a per-device limit by the device that
 // has used the most of it (I33).
 
+import { limitOn } from "./ui.js";
+
 const DAY_MS = 86400000;
 const ISO_DAY = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 
@@ -85,37 +87,202 @@ function hhmm(minuteOfDay) {
   return `${String(Math.floor(minuteOfDay / 60)).padStart(2, "0")}:${String(minuteOfDay % 60).padStart(2, "0")}`;
 }
 
-/** I39: locked until its lock's time. */
-export const isLocked = (block, wall) => !!block.lock && wall < block.lock.untilWall;
-
-/** Model.Block's derived rules (I32, I44). */
-export function rulesOf(block) {
-  const mode = block.mode ?? "HABIT";
-  const daily = block.dailyAllowanceMs ?? 0;
-  const opens = block.opensPerDay ?? 0;
-  const row = (mode === "ALLOWANCE" || mode === "HABIT") && (block.sessionMs ?? 0) > 0 && (block.sessionBreakMs ?? 0) > 0;
-  const hasLimit = mode === "ALLOWANCE" || (mode === "HABIT" && (daily > 0 || row || opens > 0));
-  const limitFirst = mode === "HABIT" && (daily > 0 || opens > 0) && !block.habitFirst;
-  return { mode, daily, opens, row, hasLimit, limitFirst };
+/** The moment local day [epochDay] is [minute] minutes old where the devices are, as java.time's atZone has it. */
+function wallAt(zone, epochDay, minute) {
+  const local = epochDay * DAY_MS + minute * 60_000;
+  const offset = (ms) => {
+    const q = partsIn(zone, ms);
+    return Date.UTC(q.y, q.m - 1, q.d, q.hour, q.minute, q.second) - ms;
+  };
+  // The clocks' offset before and after a change near it: a time that comes twice is the first of
+  // the two, one that never comes is as far past the change.
+  const before = offset(local - DAY_MS);
+  const after = offset(local + DAY_MS);
+  return before !== after && offset(local - before) !== before && offset(local - after) === after ? local - after : local - before;
 }
 
 /**
- * Today's use of [block] by the devices (I19, I52): minutes and opens, all of them together, or,
- * each device its own (I33), the one that has used the most.
+ * Hours.around (I60, I66): when the stretch of [schedule]'s hours that is on now began (wall ms),
+ * or null outside them. Windows that overlap or follow one another are one stretch.
  */
-export function useToday(doc, block, now) {
+function hoursBegan(doc, schedule, now) {
+  const wall = now.getTime();
+  const zone = sharedZone(doc);
+  const { epochDay } = today(doc, now);
+  const all = [{ days: schedule.activeDays ?? [1, 2, 3, 4, 5, 6, 7], window: schedule.activeWindow }, ...(schedule.moreWindows ?? [])];
+  const stretches = [];
+  for (let day = epochDay - 8; day <= epochDay + 8; day++) {
+    const iso = ((((day + 3) % 7) + 7) % 7) + 1; // day 0 was a Thursday
+    for (const { days, window } of all) {
+      const from = window?.startMinuteOfDay ?? 0;
+      const to = window?.endMinuteOfDay ?? 1440;
+      if (from !== to && days.includes(iso)) stretches.push([wallAt(zone, day, from), wallAt(zone, day, from < to ? to : to + 1440)]);
+    }
+  }
+  stretches.sort((a, b) => a[0] - b[0]);
+  let [began, ends] = [0, -Infinity];
+  for (const [from, to] of stretches) {
+    if (from > ends) {
+      if (began <= wall && wall < ends) break;
+      [began, ends] = [from, to];
+    } else if (to > ends) {
+      ends = to;
+    }
+  }
+  return began <= wall && wall < ends ? began : null;
+}
+
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** BlockTexts.dayTime: "14:00" today; a later midnight as the day it begins, "tomorrow", "Mon", "Mon 4 Jan" a week or more away. */
+export function dayTime(doc, ms, now) {
+  const p = partsIn(sharedZone(doc), ms);
+  const ahead = dayOf(doc, ms) - today(doc, now).epochDay;
+  const time = hhmm(p.hour * 60 + p.minute);
+  if (ahead === 0) return time;
+  const name = DAY_NAMES[p.iso - 1];
+  const day = ahead === 1 ? "tomorrow" : ahead < 7 ? name : `${name} ${p.d} ${MONTH_NAMES[p.m - 1]}`;
+  return time === "00:00" ? day : `${day} ${time}`;
+}
+
+/** "14:00", "Mon 14:00" on another day: when something running now ends. */
+function until(doc, ms, now) {
+  return dayOf(doc, ms) === today(doc, now).epochDay ? timeFmt.format(ms) : `${DAY_NAMES[partsIn(sharedZone(doc), ms).iso - 1]} ${timeFmt.format(ms)}`;
+}
+
+/** "Every day", "Weekdays", "Mon–Thu", "Mon, Wed" (BlockTexts.days). */
+function dayNames(days) {
+  const key = [...days].sort().join("");
+  if (key === "1234567") return "Every day";
+  if (key === "12345") return "Weekdays";
+  if (key === "67") return "Weekends";
+  const runs = [];
+  for (const d of [...days].sort()) {
+    if (runs.length && runs.at(-1).at(-1) === d - 1) runs.at(-1).push(d);
+    else runs.push([d]);
+  }
+  return runs.map((r) => (r.length >= 3 ? `${DAY_NAMES[r[0] - 1]}–${DAY_NAMES[r.at(-1) - 1]}` : r.map((d) => DAY_NAMES[d - 1]).join(", "))).join(", ");
+}
+
+/** "45 min", "1 h", "1 h 30 min" (BlockTexts.duration). */
+function length(ms) {
+  const m = Math.ceil(ms / 60_000);
+  return m < 60 ? `${m} min` : m % 60 === 0 ? `${m / 60} h` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** I39: locked until its lock's time. A block's lock hours (I60) come as an ordinary lock, which the devices set. */
+export const isLocked = (block, wall) => !!block.lock && wall < block.lock.untilWall;
+
+/** I58: on, or off until a time that has come: a device turns it on again as soon as it looks. */
+export const isOn = (block, wall) => block.enabled !== false || (block.offUntilWall > 0 && block.offUntilWall <= wall);
+
+/** Block.inForce (I58, I63): on, and not only watching. One that isn't blocks nothing. */
+export const inForce = (block, now) => isOn(block, now.getTime()) && !(block.watchSinceWall > 0);
+
+/** Model.Block's derived rules (I32, I44, I64). What its minutes are today is limitToday's to say. */
+export function rulesOf(block) {
+  const mode = block.mode ?? "HABIT";
+  const daily = (block.dailyAllowanceMs ?? 0) > 0;
+  const opens = block.opensPerDay ?? 0;
+  const caps = mode === "ALLOWANCE" || mode === "HABIT" ? (block.caps ?? []).filter((c) => c.ms > 0) : [];
+  const row = (mode === "ALLOWANCE" || mode === "HABIT") && (block.sessionMs ?? 0) > 0 && (block.sessionBreakMs ?? 0) > 0;
+  const hasLimit = mode === "ALLOWANCE" || (mode === "HABIT" && (daily || row || opens > 0 || caps.length > 0));
+  const limitFirst = mode === "HABIT" && (daily || opens > 0 || caps.length > 0) && !block.habitFirst;
+  return { mode, daily, opens, caps, row, hasLimit, limitFirst };
+}
+
+/** I65: what yesterday left of [block]'s limit, added to today's: not once its day is over, and never with a limit each. */
+function carried(doc, block, now) {
+  const c = doc.carry?.[block.id];
+  const { daily, hasLimit } = rulesOf(block);
+  return c && block.carryHalf && !block.perDevice && hasLimit && daily && c.day === today(doc, now).epochDay ? c.ms : 0;
+}
+
+/** BlockEngine.limitTodayMs (I65): today's daily limit, with what yesterday left; 0 when it has none. */
+export function limitToday(doc, block, now) {
+  const base = limitOn(block, today(doc, now).epochDay);
+  return base > 0 ? base + carried(doc, block, now) : 0;
+}
+
+/** What makes the limit other than the same minutes every day: "Weekends 1 h", "5 min less each week, to 15 min", "5 min left over". */
+export function limitNotes(doc, block, now) {
+  if (!rulesOf(block).daily) return [];
+  const byMs = new Map();
+  for (const [day, ms] of Object.entries(block.limitByDay ?? {})) if (ms > 0) byMs.set(ms, [...(byMs.get(ms) ?? []), Number(day)]);
+  const days = [...byMs].sort(([, a], [, b]) => Math.min(...a) - Math.min(...b)).map(([ms, on]) => `${dayNames(on)} ${length(ms)}`);
+  const step = block.stepDown?.stepMs > 0 && `${length(block.stepDown.stepMs)} less each week, to ${length(Math.max(block.stepDown.toMs, 60_000))}`;
+  const left = carried(doc, block, now);
+  return [...days, step, left >= 60_000 && `${minutes(left)} min left over`].filter(Boolean);
+}
+
+/** The devices' records of [block]'s use: apart for a block with caps or a wind-down alone (§2.4). */
+const recordsOf = (doc, block) => Object.values(doc.allowance?.[block.id] ?? doc.moreUse?.[block.id] ?? {});
+
+/** The devices' records of [block]'s use on their today. */
+function usesToday(doc, block, now) {
   const day = today(doc, now).epochDay;
-  const uses = Object.values(doc.allowance?.[block.id] ?? {}).filter((u) => dayOf(doc, u.dayStartWall) === day);
-  const add = block.perDevice ? Math.max : (a, b) => a + b;
-  return {
-    ms: uses.reduce((sum, u) => add(sum, u.ms ?? 0), 0),
-    opens: uses.reduce((sum, u) => add(sum, u.opens ?? 0), 0),
-  };
+  return recordsOf(doc, block).filter((u) => dayOf(doc, u.dayStartWall) === day);
+}
+
+/** [figures] of the devices together, or, each device its own (I33), the one that has used the most. */
+const together = (block, figures) => figures.reduce((a, b) => (block.perDevice ? Math.max(a, b) : a + b), 0);
+
+/** Today's use of [block] by the devices (I19, I52): minutes and opens. */
+export function useToday(doc, block, now) {
+  const uses = usesToday(doc, block, now);
+  return { ms: together(block, uses.map((u) => u.ms ?? 0)), opens: together(block, uses.map((u) => u.opens ?? 0)) };
+}
+
+/** TargetCap.keys (I64): its targets as the devices' records name them. */
+const capKeys = (cap) => [...(cap.apps ?? []).map((x) => `app:${x}`), ...(cap.desktopApps ?? []).map((x) => `desk:${x}`), ...(cap.sites ?? []).map((x) => `site:${x}`)];
+
+/**
+ * I64: each of [block]'s caps with today's use of its targets, and whether that shuts them now:
+ * [{cap, ms, usedMs, shut}]. As the daily limit, but for those targets alone: a habit with its limit
+ * first opens them again, and so do bought minutes.
+ */
+export function capsToday(doc, block, now) {
+  const { mode, caps, limitFirst } = rulesOf(block);
+  const uses = usesToday(doc, block, now);
+  const wall = now.getTime();
+  const lifted = paused(doc, block, wall) || (mode === "ALLOWANCE" && bought(doc, block, wall) > 0) || (limitFirst && openSession(doc, block, now) != null);
+  const holds = inForce(block, now) && !lifted && scheduleActive(block.schedule, clockOf(doc, now));
+  return caps.map((cap) => {
+    const usedMs = together(block, uses.map((u) => capKeys(cap).reduce((a, key) => a + (u.targets?.[key] ?? 0), 0)));
+    return { cap, ms: cap.ms, usedMs, shut: holds && usedMs >= cap.ms };
+  });
+}
+
+/** I66: how long a block's blocked hours can be eased into, from when they begin. */
+const WIND_DOWN_SPAN_MS = 60 * 60_000;
+
+/** BlockEngine.windDownLeftMs (I66): the free minutes left in the first hour of the blocked hours on now. */
+export function windDownLeft(doc, block, now) {
+  const hours = (block.mode ?? "HABIT") === "SCHEDULE" ? block.schedule : block.blockedHours;
+  if (!(block.windDownMs > 0) || !hours || !scheduleActive(hours, clockOf(doc, now))) return 0;
+  const began = hoursBegan(doc, hours, now);
+  if (began == null || now.getTime() - began >= WIND_DOWN_SPAN_MS) return 0;
+  const rows = recordsOf(doc, block).filter((u) => u.windStartWall >= began && u.windStartWall <= now.getTime());
+  return Math.max(0, block.windDownMs - together(block, rows.map((u) => u.windMs ?? 0)));
+}
+
+/** When what holds [block] until a time (I21, I69) ends, or 0: a lockdown, on a block of any kind. */
+function heldUntil(doc, block, wall) {
+  const l = doc.lockdowns?.[block.id] ?? doc.holds?.[block.id];
+  return l && wall < l.startedAtWall + l.durationMs ? l.startedAtWall + l.durationMs : 0;
+}
+
+/** When the daily break that lifts [block] ends, or 0 (I25, I50, I69): only a SOFT block, neither a lockdown, nor locked, nor held. */
+function paused(doc, block, wall) {
+  const ends = doc.pause ? doc.pause.startedAtWall + doc.pause.durationMs : 0;
+  const pausable = (block.enforcementTier ?? "SOFT") === "SOFT" && block.mode !== "LOCKDOWN" && !isLocked(block, wall);
+  return wall < ends && pausable && !heldUntil(doc, block, wall) ? ends : 0;
 }
 
 /** I32: the end of a forced break on any device, or 0. */
 function rowBreakUntil(doc, block) {
-  return Math.max(0, ...Object.values(doc.allowance?.[block.id] ?? {}).map((u) => u.run?.breakUntilWall ?? 0));
+  return Math.max(0, ...recordsOf(doc, block).map((u) => u.run?.breakUntilWall ?? 0));
 }
 
 /** When minutes bought past this block (I34) run out, or 0; none count while it's locked (I50). */
@@ -138,29 +305,27 @@ function openSession(doc, block, now) {
 export function blockStatus(doc, block, now) {
   const wall = now.getTime();
   const clock = clockOf(doc, now);
-  const { mode, daily, opens, row, hasLimit, limitFirst } = rulesOf(block);
-  if (block.enabled === false) return ["idle", "Turned off"];
+  const { mode, opens, row, hasLimit, limitFirst } = rulesOf(block);
+  if (!isOn(block, wall)) return ["idle", block.offUntilWall > 0 ? `Off until ${dayTime(doc, block.offUntilWall, now)}` : "Turned off"];
+  if (!inForce(block, now)) return ["idle", "Watching"]; // I63: it counts, and blocks nothing
 
-  // I25, I50: a break lifts a SOFT block that is neither a lockdown nor locked.
-  const pause = doc.pause;
-  const pauseEnds = pause ? pause.startedAtWall + pause.durationMs : 0;
-  const pausable = (block.enforcementTier ?? "SOFT") === "SOFT" && mode !== "LOCKDOWN" && !isLocked(block, wall);
-  if (pausable && wall < pauseEnds) return ["open", `On a break until ${timeFmt.format(pauseEnds)}`];
-
-  if (mode === "LOCKDOWN") {
-    const l = doc.lockdowns?.[block.id];
-    return l && wall < l.startedAtWall + l.durationMs
-      ? ["blocked", `Locked down until ${timeFmt.format(l.startedAtWall + l.durationMs)}`]
-      : ["idle", "Not running"];
-  }
+  // I21, I69: held until a time, whatever else it allows.
+  const held = heldUntil(doc, block, wall);
+  if (held) return ["blocked", `Locked down until ${until(doc, held, now)}`];
+  const pauseEnds = paused(doc, block, wall);
+  if (pauseEnds) return ["open", `On a break until ${timeFmt.format(pauseEnds)}`];
 
   const scheduleOn = scheduleActive(block.schedule, clock);
   const boughtUntil = bought(doc, block, wall);
-  // I44: blocked hours, or a SCHEDULE block's schedule; only bought minutes lift them.
+  const windDown = windDownLeft(doc, block, now);
+  const winding = `Open · ${Math.ceil(windDown / 60_000)} min to wind down`;
+  // I44, I66: blocked hours, or a SCHEDULE block's schedule; only bought minutes lift them, or
+  // the free ones at their start.
   const inHours = mode === "SCHEDULE" ? scheduleOn : !!block.blockedHours && scheduleActive(block.blockedHours, clock);
-  if (inHours && !boughtUntil) return ["blocked", mode === "SCHEDULE" ? "Blocked by its schedule" : "Blocked by its hours"];
+  if (inHours && !boughtUntil && !windDown) return ["blocked", mode === "SCHEDULE" ? "Blocked by its schedule" : "Blocked by its hours"];
+  if (mode === "LOCKDOWN") return ["idle", "Not running"];
   if (mode === "SCHEDULE") {
-    return boughtUntil ? ["open", `Bought time until ${timeFmt.format(boughtUntil)}`] : ["idle", "Outside its hours"];
+    return boughtUntil ? ["open", `Bought time until ${timeFmt.format(boughtUntil)}`] : windDown ? ["open", winding] : ["idle", "Outside its hours"];
   }
 
   // I32: a forced break holds through bought minutes and an unlock alike.
@@ -169,6 +334,7 @@ export function blockStatus(doc, block, now) {
 
   // I19, I52: the day's minutes or opens gone. A habit gets past that only with its limit first.
   const use = useToday(doc, block, now);
+  const daily = limitToday(doc, block, now);
   const minutesGone = daily > 0 && use.ms >= daily;
   const opensGone = opens > 0 && use.opens >= opens;
   const spent = minutesGone || opensGone;
@@ -180,6 +346,7 @@ export function blockStatus(doc, block, now) {
   if (mode === "HABIT" && scheduleOn && (!limitFirst || spent)) {
     const session = openSession(doc, block, now);
     if (session) {
+      if (windDown) return ["open", winding]; // what runs out first
       return session.selfPaced
         ? ["open", `Open · ${minutes(session.durationMs - Object.values(session.usedMs ?? {}).reduce((a, b) => a + b, 0))} min of use left`]
         : ["open", `Open until ${timeFmt.format(session.startedAtWall + session.durationMs)}`];
@@ -191,11 +358,12 @@ export function blockStatus(doc, block, now) {
     return ["blocked", "Blocked until you do the habit"];
   }
 
+  if (boughtUntil && scheduleOn) return ["open", `Bought time until ${timeFmt.format(boughtUntil)}`];
+  if (windDown) return ["open", winding];
   if (!scheduleOn) return ["idle", "Outside its hours"];
-  if (boughtUntil) return ["open", `Bought time until ${timeFmt.format(boughtUntil)}`];
   if (daily > 0) return ["open", `${minutes(daily - use.ms)} of ${minutes(daily)} min left today`];
   if (opens > 0) return ["open", `${opens - use.opens} of ${opens} opens left today`];
-  return ["open", `At most ${minutes(block.sessionMs ?? 0)} min in a row`];
+  return ["open", row ? `At most ${minutes(block.sessionMs)} min in a row` : "Open"]; // only caps: each says its own
 }
 
 /** The card's chips: its mode, and what else holds it (I39, I42). */
@@ -209,38 +377,3 @@ export function chips(block, now) {
 
 export const windows = (s) => [s?.activeWindow, ...(s?.moreWindows ?? []).map((x) => x.window)]
   .filter(Boolean).map((w) => `${hhmm(w.startMinuteOfDay)}–${hhmm(w.endMinuteOfDay)}`);
-
-export function unlockMethod(block, items) {
-  const { mode, daily, opens, row, hasLimit } = rulesOf(block);
-  if (mode === "SCHEDULE") {
-    const w = windows(block.schedule);
-    return w.length ? `Blocked ${w.join(", ")}` : "Blocked all day on its days";
-  }
-  if (mode === "LOCKDOWN") return `${minutes(block.lockdownMs ?? 0)} min lockdown`;
-  const parts = [];
-  if (block.blockedHours) {
-    const w = windows(block.blockedHours);
-    parts.push(w.length ? `Blocked ${w.join(", ")}` : "Blocked all day on its days");
-  }
-  if (hasLimit) {
-    if (daily > 0) parts.push(`${minutes(daily)} min a day`);
-    if (opens > 0) parts.push(`${opens} opens a day`);
-    if (row) parts.push(`${minutes(block.sessionMs)} min in a row, then ${minutes(block.sessionBreakMs)} off`);
-    if (block.perDevice) parts.push("each device its own");
-  }
-  if (mode === "HABIT") {
-    if (hasLimit && block.habitFirst) parts.push("habit first");
-    parts.push(habitMethod(block, items));
-  }
-  return parts.join(" · ");
-}
-
-function habitMethod(block, items) {
-  const t = block.trigger ?? {};
-  const reward = `opens for ${minutes(block.reward?.unlockDurationMs ?? 300000)} min`;
-  const timer = `${minutes(t.requiredAmount ?? 0)} min timer`;
-  if (t.type === "TIMER") return `${timer}, ${reward}`;
-  const count = t.requiredAmount === -1 || t.requiredAmount == null ? "all" : t.requiredAmount;
-  if (t.type === "CHECKLIST") return `${count === "all" ? "Every" : count} item${count === 1 ? "" : "s"} of ${items.length}, ${reward}`;
-  return `${timer} ${t.combineMode === "OR" ? "or" : "and"} every item, ${reward}`;
-}

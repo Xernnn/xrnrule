@@ -12,11 +12,20 @@ sealed interface BlockEvent {
     /** I47: the pages playing sound on this device without being in front; empty when none are. */
     data class BackgroundChanged(val sites: Set<String>) : BlockEvent
 
+    /** I67: this phone's apps by kind ("game", "social", ...): at the start, and when one comes or goes. */
+    data class AppCategories(val byCategory: Map<String, Set<String>>) : BlockEvent
+
+    /** I68: [pkg] is ringing or in a call; null once no app is. */
+    data class CallChanged(val pkg: String?) : BlockEvent
+
     /** Periodic wake (~1s) while any timer, session, or non-HABIT block is live. */
     data object Tick : BlockEvent
 
-    /** Start a [BlockMode.LOCKDOWN] block's lockdown; no-op while one is running (I21). */
-    data class StartLockdown(val blockId: String) : BlockEvent
+    /**
+     * Start a [BlockMode.LOCKDOWN] block's lockdown; no-op while one is running (I21). With
+     * [untilWall], hold any block in force until then, if that's longer than it is held already (I69).
+     */
+    data class StartLockdown(val blockId: String, val untilWall: Long? = null) : BlockEvent
 
     /** User ticked/unticked a to-do item on the block detail or the overlay. No-op unless ARMED (I12). */
     data class ToggleChecklistItem(val itemId: String, val done: Boolean) : BlockEvent

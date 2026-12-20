@@ -228,4 +228,53 @@ class UsageLogTest {
         log.stop()
         assertEquals(min(4.0), UsageLog(file, clock).snapshot().on(day).apps["zen"])
     }
+
+    @Test
+    fun useGoesToTheHoursItFellInAndTheDaysFirstAndLastMomentsAreKept() {
+        val start = day.atTime(23, 50).atZone(zone)
+        val clock = TestClock(start)
+        val log = UsageLog(File(dir(), "usage.json"), clock)
+        log.show("zen", null)
+        clock.pass(log, 80.0) // to 01:10
+        log.show(null, null)
+        clock.pass(log, 5 * 60.0) // to 06:10
+        log.show("steam", null)
+        clock.pass(log, 65.0) // to 07:15
+        log.show(null, null)
+        clock.pass(log, 10.0)
+        val (late, next) = log.snapshot().on(day) to log.snapshot().on(day.plusDays(1))
+        assertEquals(mapOf(23 to min(10.0)), late.hours)
+        assertEquals(mapOf(0 to min(60.0), 1 to min(10.0), 6 to min(50.0), 7 to min(15.0)), next.hours)
+        val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals("the day's own last moment, not the next one's first", midnight - 1, late.last)
+        assertEquals(start.toInstant().toEpochMilli(), late.first)
+        // Up past midnight is the night before: the day began at ten past six.
+        assertEquals(midnight + min(6 * 60 + 10.0), next.first)
+        assertEquals(midnight + min(7 * 60 + 15.0), next.last)
+        assertEquals(
+            """{"apps":{"zen":600000},"sites":{},"hours":{"23":600000},"day":{"first":${late.first},"last":${late.last}}}""",
+            UsageLog.dayJson(late).toString(),
+        )
+        assertEquals(late, UsageLog.dayOf(UsageLog.dayJson(late)))
+    }
+
+    @Test
+    fun theHourTheClocksGoBackHoldsTwice() {
+        // Sydney, 4 April 2027: 03:00 is 02:00 again.
+        val clock = TestClock(LocalDate.of(2027, 4, 4).atTime(1, 30).atZone(zone))
+        val log = UsageLog(File(dir(), "usage.json"), clock)
+        log.show("zen", null)
+        clock.pass(log, 180.0)
+        log.show(null, null)
+        clock.pass(log, 10.0)
+        assertEquals(mapOf(1 to min(30.0), 2 to min(120.0), 3 to min(30.0)), log.snapshot().on(LocalDate.of(2027, 4, 4)).hours)
+    }
+
+    /** A usage.json from before there were hours loads, and goes on. */
+    @Test
+    fun anOldFileHasNoHours() {
+        val file = File(dir(), "usage.json")
+        file.writeText("""{"days":{"${day.toEpochDay()}":{"apps":{"zen":60000},"sites":{}}}}""")
+        assertEquals(UsageLog.Day(mapOf("zen" to 60_000L)), UsageLog(file, TestClock(noon)).snapshot().on(day))
+    }
 }

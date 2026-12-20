@@ -4,6 +4,7 @@ import com.xern.xrnrule.app.data.TelemetryEvent
 import com.xern.xrnrule.app.data.UsageDay
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.RuleChange
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
@@ -565,5 +566,87 @@ class InsightsModelTest {
         // A month's before reaches past the phone's 31-day site log: its sites aren't known then.
         val month = InsightsModel.previousTime(InsightRange.MONTH, DeviceFilter.PHONE, now, zone, mapOf(day(40) to mapOf("a" to min)), emptyMap(), emptyMap(), emptyMap())!!
         assertEquals(false, month.sitesKnown)
+    }
+
+    // ---- Rules that stay --------------------------------------------------------------------------
+
+    private fun rule(what: String, at: Long, block: String = "yt", ms: Long = 0) = TelemetryEvent.RuleChanged(RuleChange(block, "Was YouTube", what, ms), at)
+
+    @Test
+    fun aRuleThatChangedByItselfIsOneChangeThoughBothDevicesSaidSo() {
+        // An off block back on at midnight: each device turns it on, and each says so.
+        val events = merge(
+            local = listOf(rule(RuleChange.ON, at(0, 0, 0)), rule(RuleChange.ON, at(0, 0, 0), block = "games"), rule(RuleChange.OFF, at(0, 9))),
+            laptop = listOf(rule(RuleChange.ON, at(0, 0, 2)), rule(RuleChange.ON, at(0, 12))),
+        )
+        assertEquals(
+            listOf("yt on PHONE", "games on PHONE", "yt off PHONE", "yt on LAPTOP").sorted(),
+            events.map { "${it.blockId} ${it.what} ${it.device}" }.sorted(),
+        )
+    }
+
+    @Test
+    fun theChangesAreListedNewestFirstAGoneBlocksUnderItsOldName() {
+        val events = merge(local = listOf(rule(RuleChange.DELETE, at(2, 9), block = "gone"), rule(RuleChange.LOCK, at(0, 9), ms = 86_400_000), rule(RuleChange.EDIT, at(9, 9))))
+        val changes = InsightsModel.summarize(events, blocks, InsightRange.WEEK, now, zone).changes
+        assertEquals(listOf("yt" to RuleChange.LOCK, "gone" to RuleChange.DELETE), changes.map { it.blockId to it.what })
+        assertEquals("Was YouTube", changes.last().label)
+        assertEquals(86_400_000L, changes.first().ms)
+    }
+
+    @Test
+    fun aTryLetThroughIsNoTry() {
+        val events = merge(
+            local = listOf(TelemetryEvent.WouldBlock("yt", "com.youtube", at(0, 9)), TelemetryEvent.WouldBlock("yt", "com.youtube", at(0, 9, 10)), TelemetryEvent.Blocked("com.youtube", at(0, 9, 20))),
+            laptop = listOf(TelemetryEvent.WouldBlock("yt", "youtube.com", at(0, 10), "youtube.com")),
+        )
+        val summary = InsightsModel.summarize(events, blocks, InsightRange.TODAY, now, zone)
+        assertEquals(1, summary.tries)
+        assertEquals("one blocked, then a run of two let through, and the laptop's", listOf(1, 1, 2), summary.history.single().rows.map { it.n })
+        assertTrue(events.last().isSite)
+        assertEquals("only what was blocked spoils a clean day", 0, summary.blocks.first { it.blockId == "yt" }.cleanDays)
+    }
+
+    @Test
+    fun aTryGoesToTheBlockThatBlocksNotToOneThatWatches() {
+        val watching = yt.copy(watchSinceWall = 1)
+        assertEquals("social", InsightsModel.blockFor(listOf(watching, social), "com.youtube", isSite = false))
+        assertEquals("with no other, it's that one's", "yt", InsightsModel.blockFor(listOf(watching), "com.youtube", isSite = false))
+    }
+
+    @Test
+    fun aKindsAppsAreItsBlocks() {
+        val news = block("news").copy(targetCategories = setOf("news"))
+        val kinds = InsightsModel.withKinds(listOf(yt, news), mapOf("news" to setOf("com.example.paper"), "game" to setOf("com.example.chess")))
+        assertEquals("news", InsightsModel.blockFor(kinds, "com.example.paper", isSite = false))
+        assertNull(InsightsModel.blockFor(kinds, "com.example.chess", isSite = false))
+    }
+
+    /** I65: 30 minutes on weekdays, an hour at the weekend; 40 on Sunday is under, 40 on Monday over. */
+    @Test
+    fun eachDayGoesAgainstItsOwnLimit() {
+        val min = 60_000L
+        val b = yt.copy(dailyAllowanceMs = 30 * min, limitByDay = mapOf(6 to 60 * min, 7 to 60 * min))
+        val record = mapOf("phone-1" to mapOf(at(4, 0) to 40 * min, at(3, 0) to 40 * min)) // Sun 15, Mon 16
+        val today = BlockToday(20 * min, 0, 45 * min) // 15 carried over
+        val use = InsightsModel.limitUse(b, record, today, InsightRange.WEEK, DeviceFilter.ALL, now, zone)
+        assertEquals(3, use.days)
+        assertEquals(1, use.over)
+        assertEquals("a day's on average: 60, 30 and today's 45", 45 * min, use.dailyMs)
+        assertEquals("today's, when no day is known", 45 * min, InsightsModel.limitUse(b, emptyMap(), today, InsightRange.TODAY, DeviceFilter.ALL, now, zone).dailyMs)
+    }
+
+    @Test
+    fun suggestionsCountThePhonesAppsAndBothDevicesSites() {
+        val d = LocalDate.of(2026, 11, 18)
+        val days = InsightsModel.suggestionDays(
+            phoneApps = mapOf(d to mapOf("com.example.feed" to 10L)),
+            phoneSites = mapOf(d to mapOf("www.example.org" to 3L, "m.example.org" to 4L)),
+            // What Android no longer has is on the server; the larger of the two, not both.
+            phoneOwn = mapOf(d to UsageDay(mapOf("com.example.feed" to 12L), mapOf("example.org" to 5L)), d.minusDays(1) to UsageDay(mapOf("com.example.feed" to 9L))),
+            laptop = mapOf(d to UsageDay(mapOf("zen" to 99L), mapOf("example.org" to 20L))),
+        )
+        assertEquals(mapOf("app:com.example.feed" to 12L, "site:example.org" to 27L), days[d])
+        assertEquals(mapOf("app:com.example.feed" to 9L), days[d.minusDays(1)])
     }
 }

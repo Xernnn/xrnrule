@@ -84,7 +84,7 @@ object ExtensionApi {
      */
     private fun watched(world: World): List<SiteRule> {
         val blocks = world.blocks.filter {
-            it.enabled && world.appliesHere(it) && (it.mode != BlockMode.LOCKDOWN || it.id in world.lockdowns)
+            it.inForce && world.appliesHere(it) && (it.mode != BlockMode.LOCKDOWN || it.id in world.lockdowns)
         }
         return blocks.flatMap { it.targetSites }.toSortedSet().map { site ->
             val covering = blocks.filter { site in it.targetSites }
@@ -99,7 +99,7 @@ object ExtensionApi {
      */
     fun otherBrowsersMatter(world: World, clock: Clock): Boolean =
         world.blocks.any {
-            it.enabled && world.appliesHere(it) && it.targetSites.isNotEmpty() &&
+            it.inForce && world.appliesHere(it) && it.targetSites.isNotEmpty() &&
                 (world.settings.blockOtherBrowsers || BlockEdits.locked(it, clock.nowWallMs()))
         }
 
@@ -111,8 +111,9 @@ object ExtensionApi {
         val left = if (blocked) null else engine.timeLeft(world, null, site, clock)
         val label = left?.blockId?.let { world.block(it)?.name }
             ?: world.blocks.firstOrNull { it.coversSite(site) }?.name
-        val lead = if (blocked) BlockTexts.leading(engine, world, engine.blockersOf(world, null, site, clock), clock) else null
-        val back = lead?.let { BlockTexts.back(engine, world, it, clock) }
+        val target = Target(site = site)
+        val lead = if (blocked) BlockTexts.leading(engine, world, engine.blockersOf(world, null, site, clock), clock, target) else null
+        val back = lead?.let { BlockTexts.back(engine, world, it, clock, target) }
         return SiteVerdict(
             site = site,
             blocked = blocked,

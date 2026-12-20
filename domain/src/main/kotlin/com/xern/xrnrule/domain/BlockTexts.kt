@@ -27,6 +27,44 @@ object BlockTexts {
         }
     }
 
+    /** I58: what turning a block off offers ([BlockEdits.OFF_DAYS]). */
+    fun offFor(days: Int): String = when (days) {
+        0 -> "Until I turn it on"
+        1 -> "Today"
+        7 -> "A week"
+        else -> "$days days"
+    }
+
+    /** I59: a line of the history: what was done to a block's rules. */
+    fun ruleChange(what: String, ms: Long): String = when (what) {
+        RuleChange.ADD -> "Added"
+        RuleChange.DELETE -> "Deleted"
+        RuleChange.OFF -> if (ms > 0) "Off for ${span(ms)}" else "Turned off"
+        RuleChange.ON -> "Turned on"
+        RuleChange.WATCH -> "Watching only"
+        RuleChange.LOCK -> "Locked for ${span(ms)}"
+        RuleChange.UNLOCK -> "Unlocked early"
+        RuleChange.EASE -> "Made easier"
+        else -> "Changed"
+    }
+
+    /** "3 days", "14 h", "20 min": a length of more than a day by the day. */
+    private fun span(ms: Long): String {
+        val hours = (ms + 30 * 60_000) / 3_600_000
+        return if (hours >= 36) "${(hours + 12) / 24} days" else duration(if (hours >= 2) hours * 3_600_000 else ms)
+    }
+
+    /** I65: the weekdays with a limit of their own: "Sat–Sun 1 h", "Fri 45 min · Sun 1 h 30 min"; null without any. */
+    fun byDay(limits: Map<Int, Long>): String? = limits.entries.groupBy({ it.value }, { it.key }).entries
+        .sortedBy { (_, days) -> days.min() }
+        .joinToString(" · ") { (ms, on) -> "${days(on.toSet())} ${duration(ms)}" }
+        .ifEmpty { null }
+
+    /** I65: "5 min less each week, to 15 min". */
+    fun stepDown(step: StepDown): String = "${duration(step.stepMs)} less each week, to ${duration(step.toMs)}"
+
+    private val MONTH_NAMES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
     private fun runs(sorted: List<Int>): List<List<Int>> = sorted.fold(mutableListOf<MutableList<Int>>()) { all, day ->
         if (all.lastOrNull()?.last() == day - 1) all.last() += day else all += mutableListOf(day)
         all
@@ -71,11 +109,32 @@ object BlockTexts {
         return if (at.toLocalDate() == today) text else "${DAY_NAMES[at.dayOfWeek.value - 1]} $text"
     }
 
-    /** For a block held by time alone: when the last of what holds it lets go. Null if a habit could, or it isn't held. */
-    fun freeAtWall(engine: BlockEngine, world: World, block: Block, clock: Clock): Long? {
+    /** [clockTime], with a midnight as the day it begins: "tomorrow", "Mon", "Mon 4 Jan" a week or more away. */
+    fun dayTime(wallMs: Long, clock: Clock): String {
+        val at = Instant.ofEpochMilli(wallMs).atZone(clock.zone())
+        val today = clock.localDate()
+        val date = at.toLocalDate()
+        val day = when {
+            date == today.plusDays(1) -> "tomorrow"
+            date.isBefore(today.plusDays(7)) -> DAY_NAMES[date.dayOfWeek.value - 1]
+            else -> "${DAY_NAMES[date.dayOfWeek.value - 1]} ${date.dayOfMonth} ${MONTH_NAMES[date.monthValue - 1]}"
+        }
+        val time = "%02d:%02d".format(at.hour, at.minute)
+        return when {
+            date == today -> time
+            at.hour == 0 && at.minute == 0 -> day
+            else -> "$day $time"
+        }
+    }
+
+    /**
+     * For a block held by time alone: when the last of what holds it lets go. Null if a habit could,
+     * or it isn't held. [target]: the app or site asked about, which may have minutes of its own (I64).
+     */
+    fun freeAtWall(engine: BlockEngine, world: World, block: Block, clock: Clock, target: Target? = null): Long? {
         val zone = clock.zone()
         val now = Instant.ofEpochMilli(clock.nowWallMs()).atZone(zone)
-        when (engine.blockReason(world, block, clock)) {
+        when (engine.blockReason(world, block, clock, target)) {
             null, BlockReason.HABIT -> return null
             BlockReason.LOCKDOWN -> return clock.nowWallMs() + engine.lockdownRemainingMs(world, block.id, clock)
             BlockReason.WAIT -> return clock.nowWallMs() + engine.openWaitRemainingMs(world, block.id, clock)
@@ -83,7 +142,7 @@ object BlockTexts {
         }
         val breakEnd = engine.rowBreakRemainingMs(world, block, clock).takeIf { it > 0 }?.let { clock.nowWallMs() + it }
         val limitEnd = now.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            .takeIf { engine.limitHolds(world, block, clock) && engine.overrideRemainingMs(world, block.id, clock) == 0L }
+            .takeIf { engine.limitHolds(world, block, clock, target) && engine.overrideRemainingMs(world, block.id, clock) == 0L }
         // Hours are asked about from when the rest lets go: a limit over at midnight frees nothing if hours start then.
         val after = listOfNotNull(breakEnd, limitEnd).maxOrNull() ?: clock.nowWallMs()
         val hoursEnd = if (engine.inBlockedHours(block, FixedClock(after, zone))) hoursOverAt(engine, block, after, zone) else null
@@ -128,25 +187,25 @@ object BlockTexts {
     data class Back(val at: String, val why: String)
 
     /** Null while a habit could open [block] or nothing holds it: the screen shows the habits then. */
-    fun back(engine: BlockEngine, world: World, block: Block, clock: Clock): Back? {
-        val why = when (engine.blockReason(world, block, clock)) {
+    fun back(engine: BlockEngine, world: World, block: Block, clock: Clock, target: Target? = null): Back? {
+        val why = when (engine.blockReason(world, block, clock, target)) {
             null, BlockReason.HABIT -> return null
             BlockReason.LOCKDOWN -> "Locked down"
             // A block with no hours of its own isn't in any: it's the same words it was set with.
             BlockReason.HOURS -> if ((block.blockedHours ?: block.schedule) == Schedule.ALWAYS) schedule(Schedule.ALWAYS) else "Blocked hours"
             BlockReason.BREAK -> "A break after ${duration(block.sessionMs)} in a row"
             BlockReason.LIMIT -> when {
-                engine.dailyLimitReached(world, block, clock) -> "Today's ${duration(block.dailyAllowanceMs)} is used up"
+                engine.dailyLimitReached(world, block, clock) -> "Today's ${duration(engine.limitTodayMs(world, block, clock))} is used up"
                 engine.opensReached(world, block, clock) ->
                     if (block.opensPerDay == 1) "Today's open is used up" else "Today's ${block.opensPerDay} opens are used up"
-                else -> "Today's limit is used up"
+                else -> engine.capReached(world, block, target, clock)?.let { "Today's ${duration(it.ms)} here is used up" } ?: "Today's limit is used up"
             }
             BlockReason.WAIT -> return Back(
                 "Opens in ${waitSeconds(engine, world, block, clock)} s",
                 limitLeft(engine, world, block, clock) ?: "A moment to change your mind",
             )
         }
-        val freeAt = freeAtWall(engine, world, block, clock) ?: return Back("Blocked for now", why)
+        val freeAt = freeAtWall(engine, world, block, clock, target) ?: return Back("Blocked for now", why)
         return Back(backAt(freeAt, clock), "$why · ${duration(freeAt - clock.nowWallMs())} to go")
     }
 
@@ -174,7 +233,7 @@ object BlockTexts {
 
     /** What's left of [block]'s limit today, or null if it counts neither minutes nor opens. */
     fun limitLeft(engine: BlockEngine, world: World, block: Block, clock: Clock): String? = listOfNotNull(
-        block.dailyAllowanceMs.takeIf { it > 0 }?.let {
+        engine.limitTodayMs(world, block, clock).takeIf { it > 0 }?.let {
             "${duration((it - engine.allowanceUsedMs(world, block, clock)).coerceAtLeast(0))} left today"
         },
         block.opensPerDay.takeIf { it > 0 }?.let {
@@ -199,9 +258,9 @@ object BlockTexts {
     }
 
     /** Which of [blockers] a block screen speaks for: what no habit lifts (I22, I44), the longest first. */
-    fun leading(engine: BlockEngine, world: World, blockers: List<Block>, clock: Clock): Block? =
-        blockers.filter { engine.blockReason(world, it, clock).let { why -> why != null && why != BlockReason.HABIT } }
-            .maxByOrNull { freeAtWall(engine, world, it, clock) ?: Long.MAX_VALUE }
+    fun leading(engine: BlockEngine, world: World, blockers: List<Block>, clock: Clock, target: Target? = null): Block? =
+        blockers.filter { engine.blockReason(world, it, clock, target).let { why -> why != null && why != BlockReason.HABIT } }
+            .maxByOrNull { freeAtWall(engine, world, it, clock, target) ?: Long.MAX_VALUE }
             ?: blockers.firstOrNull { it.mode == BlockMode.HABIT && it.state != BlockState.UNLOCKED }
 
     /** When a block's hours next begin, from the windows themselves: this runs on every redraw of a card. */
@@ -221,7 +280,8 @@ object BlockTexts {
 
     /** How [block] stands right now, the first thing its card says. */
     fun headline(engine: BlockEngine, world: World, block: Block, clock: Clock): Headline {
-        if (!block.enabled) return Headline("Off", Tone.OFF)
+        if (!block.enabled) return Headline(block.offUntilWall.takeIf { it > 0 }?.let { "Off until ${dayTime(it, clock)}" } ?: "Off", Tone.OFF)
+        if (block.watchSinceWall > 0) return Headline("Watching", Tone.OFF) // I63
         val blocked = { text: String -> Headline(text, Tone.BLOCKED) }
         val open = { text: String -> Headline(text, Tone.OPEN) }
         val until = { freeAtWall(engine, world, block, clock)?.let { clockTime(it, clock) } }
@@ -252,13 +312,14 @@ object BlockTexts {
         val hoursIn = engine.hoursBeginInMs(world, block, clock)
         val runsOutIn = listOfNotNull(
             session?.leftMs(clock),
-            block.dailyAllowanceMs.takeIf { block.hasLimit && it > 0 }?.let { (it - engine.allowanceUsedMs(world, block, clock)).coerceAtLeast(0) },
+            engine.limitTodayMs(world, block, clock).takeIf { block.hasLimit && it > 0 }?.let { (it - engine.allowanceUsedMs(world, block, clock)).coerceAtLeast(0) },
             block.sessionMs.takeIf { block.hasRowRule }?.let { (it - engine.rowUsedMs(world, block, clock)).coerceAtLeast(0) },
         ).minOrNull()
         return when {
             block.mode == BlockMode.LOCKDOWN -> Headline("Lockdown over", Tone.OFF)
             pause > 0 -> open("Open · break ends in ${duration(pause)}")
             bought > 0 -> open("Open · ${duration(bought)} bought")
+            engine.windDownLeftMs(world, block, clock) > 0 -> open("Open · ${duration(engine.windDownLeftMs(world, block, clock))} to wind down")
             hoursIn != null && (runsOutIn == null || hoursIn <= runsOutIn) -> open("Open · blocks at ${clockTime(clock.nowWallMs() + hoursIn, clock)}")
             session != null && session.selfPaced -> open("Open · ${duration(session.leftMs(clock))} of use left")
             session != null -> open("Open · ${duration(session.leftMs(clock))} left")
@@ -270,7 +331,7 @@ object BlockTexts {
 
     /** "5 blocked · 1 ready · 2 open", across the blocks that hold here; null with none. */
     fun summary(engine: BlockEngine, world: World, clock: Clock): String? {
-        val tones = world.blocks.filter { it.enabled && world.appliesHere(it) }.map { headline(engine, world, it, clock).tone }
+        val tones = world.blocks.filter { it.inForce && world.appliesHere(it) }.map { headline(engine, world, it, clock).tone }
         val parts = listOf(Tone.BLOCKED to "blocked", Tone.READY to "ready", Tone.OPEN to "open").mapNotNull { (tone, word) ->
             tones.count { it == tone }.takeIf { it > 0 }?.let { "$it $word" }
         }

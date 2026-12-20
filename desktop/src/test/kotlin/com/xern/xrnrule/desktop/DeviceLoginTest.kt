@@ -56,8 +56,10 @@ class DeviceLoginTest {
     @Test
     fun aDeviceLoginGoesAsBearerAndAPasswordAsBasic() {
         val seen = ConcurrentLinkedQueue<Pair<String?, String?>>()
+        val versions = ConcurrentLinkedQueue<String?>()
         server.createContext("/") { ex ->
             seen += ex.requestHeaders.getFirst("Authorization") to ex.requestHeaders.getFirst("X-Device")
+            versions += ex.requestHeaders.getFirst("X-Version")
             ex.sendResponseHeaders(200, -1)
             ex.close()
         }
@@ -67,6 +69,8 @@ class DeviceLoginTest {
         Http("alex", "hunter2").send(url)
         val basic = "Basic " + Base64.getEncoder().encodeToString("alex:hunter2".toByteArray())
         assertEquals(listOf("Bearer $token" to "laptop", basic to "laptop"), seen.toList())
+        assertEquals("each request says which version is asking", List(2) { LocalServer.DAEMON_VERSION }, versions.toList())
+        assertTrue(Regex("""\d+\.\d+\.\d+""").matches(LocalServer.DAEMON_VERSION.orEmpty()))
         assertEquals("Bearer $token", DeviceLogin.authorization("alex", token))
     }
 

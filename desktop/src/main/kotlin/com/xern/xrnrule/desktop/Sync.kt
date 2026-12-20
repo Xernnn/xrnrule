@@ -83,11 +83,15 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
         if (status == 403 && token) throw AuthException(deviceLogin = true, why = body().trim().take(200))
     }
 
+    /** A request to one of the servers: who asks, and which version of this daemon, for the status page to show. */
+    private fun request(url: String, timeoutS: Long): HttpRequest.Builder = HttpRequest.newBuilder(URI(url))
+        .timeout(Duration.ofSeconds(timeoutS))
+        .header("Authorization", auth)
+        .header("X-Device", "laptop")
+        .apply { LocalServer.DAEMON_VERSION?.let { header("X-Version", it) } }
+
     fun send(url: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap(), timeoutS: Long = 20): HttpResponse<String> {
-        val builder = HttpRequest.newBuilder(URI(url))
-            .timeout(Duration.ofSeconds(timeoutS))
-            .header("Authorization", auth)
-            .header("X-Device", "laptop")
+        val builder = request(url, timeoutS)
         headers.forEach { (k, v) -> builder.header(k, v) }
         val publisher = if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofString(body)
         if (body != null) builder.header("Content-Type", "application/json; charset=utf-8")
@@ -104,10 +108,7 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
      * megabytes over 120 days: its text and status.
      */
     fun getText(url: String, timeoutS: Long = 30): Pair<Int, String> {
-        val request = HttpRequest.newBuilder(URI(url))
-            .timeout(Duration.ofSeconds(timeoutS))
-            .header("Authorization", auth)
-            .header("X-Device", "laptop")
+        val request = request(url, timeoutS)
             .header("Accept-Encoding", "gzip")
             .GET()
             .build()
@@ -123,10 +124,7 @@ class Http(user: String, password: String, private val onServerTime: (dateMs: Lo
 
     /** A request whose body and answer are bytes, an icon's: the status and the answer. */
     fun bytes(url: String, method: String = "GET", body: ByteArray? = null, timeoutS: Long = 20): Pair<Int, ByteArray> {
-        val builder = HttpRequest.newBuilder(URI(url))
-            .timeout(Duration.ofSeconds(timeoutS))
-            .header("Authorization", auth)
-            .header("X-Device", "laptop")
+        val builder = request(url, timeoutS)
         val publisher = if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofByteArray(body)
         if (body != null) builder.header("Content-Type", "application/octet-stream")
         val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
@@ -363,9 +361,9 @@ class SharedSyncClient(
             saveBase(Base(etag, remote, world.seenSettings)) // it's all in here now; a retry mustn't undo the other side
             val merged = SharedState.of(world)
             // Compared with the copy as it is, so the server gets back what such a device left out.
-            if (merged == json.decodeFromString(SharedState.serializer(), got.body())) return "Up to date"
+            if (merged == SharedState.asSent(got.body(), json)) return "Up to date"
             val put = withContext(Dispatchers.IO) {
-                http.send("${config.ruleUrl}/state", "PUT", json.encodeToString(SharedState.serializer(), merged), mapOf("If-Match" to etag))
+                http.send("${config.ruleUrl}/state", "PUT", SharedState.toServer(merged, json), mapOf("If-Match" to etag))
             }
             if (put.statusCode() == 412) return@repeat
             check(put.statusCode() == 200) { "server answered ${put.statusCode()}" }

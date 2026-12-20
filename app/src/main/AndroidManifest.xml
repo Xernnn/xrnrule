@@ -28,6 +28,11 @@
         android:protectionLevel="signature" />
     <uses-permission android:name="com.xern.xrnrule.permission.HABITS" />
 
+    <!-- Link to xrntool, our clock app, which declares the same permission: either can be installed first. -->
+    <permission
+        android:name="com.xern.xrnrule.permission.TOOLS"
+        android:protectionLevel="signature" />
+
     <application
         android:name=".XrnruleApp"
         android:allowBackup="false"
@@ -55,6 +60,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="xrnrule" android:host="open" />
+            </intent-filter>
+            <!-- "Limit this site" in its toolbar popup: the form, filled in and unsaved. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="xrnrule" android:host="new" />
             </intent-filter>
         </activity>
 
@@ -112,12 +124,31 @@
             </intent-filter>
         </service>
 
+        <!-- Quick Settings: the day's break, through the app's own wait. -->
+        <service
+            android:name=".block.BreakTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_break"
+            android:label="Take a break"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- xrnloop reads which of its habits unlock which block (loop/LoopLinks.kt); only our Loop build can. -->
         <provider
             android:name=".loop.LoopLinksProvider"
             android:authorities="com.xern.xrnrule.links"
             android:exported="true"
             android:readPermission="com.xern.xrnrule.permission.HABITS" />
+
+        <!-- xrntool, our clock app, has blocks held until a time and counts focus rounds here (tools/ToolsProvider.kt). -->
+        <provider
+            android:name=".tools.ToolsProvider"
+            android:authorities="com.xern.xrnrule.tools"
+            android:exported="true"
+            android:permission="com.xern.xrnrule.permission.TOOLS" />
 
         <!-- Loop pushes this after every habit change; only our Loop build can send it. -->
         <receiver

@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.11.3 (build 39), browser extension 2.3.16.
+Phone app 0.12.0 (build 40), laptop app 0.12.0, browser extension 2.4.0.
 
 ## Screenshots
 
@@ -103,10 +103,13 @@ or more of these:
 2. **Limit.** N minutes a day, N opens a day, and/or "at most N minutes in a row, then a break".
    Coming back within a minute is the same open. Optionally a few seconds' pause before each
    open, showing what's left; it opens by itself, and leaving first costs nothing. Phone and
-   laptop share one limit, or each gets its own (a choice per block).
+   laptop share one limit, or each gets its own (a choice per block). Behind **More**: other
+   minutes on some weekdays, a little less each week, half of what a day leaves carried into the
+   next, and minutes of their own for some of its apps and sites, inside the block's.
 3. **Set time.** Blocked on a weekly schedule (as many time windows as you like), or locked
    down right now for N minutes. A Quick Settings tile starts every lockdown block without
-   opening the app, then shows the time left; it can't stop one.
+   opening the app, then shows the time left; it can't stop one. Blocked hours can **wind down**:
+   a few free minutes in their first hour.
 
 A habit block can also have a daily limit and blocked hours of its own, and a limit block can
 have blocked hours; whichever rule is holding wins, and a habit only opens its own part. With a
@@ -115,7 +118,11 @@ then the habit opens it again) or **Habit first** (blocked until the habit is do
 stays on top). A lockdown stands alone.
 
 A thing can be in several blocks; whichever is strictest right now wins. A block can leave
-parts of a site alone (music.youtube.com under youtube.com).
+parts of a site alone (music.youtube.com under youtube.com). It can name a **kind of app** (games,
+social, video, audio, news) as the phone's apps name themselves, so one installed tomorrow is in it
+too. Several limits can be made one (**Combine blocks**), each keeping its minutes inside the new
+one. And a block can **only watch**: it counts what it would have blocked, and offers to start after
+a week.
 
 **Ways through a block**, the same on the phone and the laptop:
 
@@ -123,7 +130,9 @@ parts of a site alone (music.youtube.com under youtube.com).
 - **Buy a few minutes** (Limit and Set-time blocks): start, wait 45 s, type "I choose to keep
   scrolling", get a few minutes. Twice a day per block by default, counted across both devices.
   Never past a lockdown, a hardcore block, a lock or a forced break.
-- **The daily break**: 15 minutes off every soft block, once a day.
+- **The daily break**: 15 minutes off every soft block, once a day, also from a Quick Settings
+  tile that opens the app at the break's wait.
+- **A call**: an app in one gets through its block, if it's an app that makes calls.
 
 ## What else it does
 
@@ -132,7 +141,10 @@ parts of a site alone (music.youtube.com under youtube.com).
   phone can make a hardcore block easier, or raise the daily unlock limit: the same change
   written into the laptop's files or the server's copy is put back.
 - **Hard to talk yourself out of.** Deleting a block or making one easier (including the
-  buy-minutes settings) takes a 60-second wait, or the hardcore password. Easier buy-minutes
+  buy-minutes settings) takes a 60-second wait, or the hardcore password; the same block again
+  within a week waits 2 minutes, then 5, then 10. Settings can put such a change off until 06:00 the
+  next morning instead. Turning a block off asks for how long (today, 3 days, a week), and one left
+  off for a week is asked about. Every change to a rule is listed in Insights. Easier buy-minutes
   settings, or **Block other browsers** off, wait again on the other device when they reach it,
   so writing them into the server's copy skips nothing; tighter ones hold at once. Changing the clock or
   time zone by hand, on the phone or the laptop, doesn't reset limits, move schedules or end a
@@ -149,7 +161,8 @@ parts of a site alone (music.youtube.com under youtube.com).
   phone opens a locked or hardcore block only for an unlock it can check against its own habit
   entries, tag reads and timer, and an unlock redeemed on the laptop carries the habit it spent
   (a timer run on the laptop opens a locked block on the laptop only). Making it stricter still works. Five emergency unlocks, shared
-  by both devices and never given back, can end a lock early.
+  by both devices and never given back, can end a lock early. A block can also lock itself at set
+  hours every week.
 - **Status at a glance.** The notification shows what's open and for how long, warns 30 s
   before an unlock ends, and says so if blocking stops working. On limited sites the extension
   can show a corner clock of what runs out first, and warns at 10, 5, 3 and 1 minutes left.
@@ -178,7 +191,7 @@ parts of a site alone (music.youtube.com under youtube.com).
   device; a row per block (tries and their trend, unlocks and time open, minutes bought, a daily
   limit's use a day against it, clean days in a row); screen time, each day's on each device, and
   time per app and site with each device's part and, in grey under it, the stretch before
-  ("last week 4 h 45 min") (with sync on, each device sends its own to your
+  ("last week 4 h 45 min"), and a limit to set on what takes the most time without one (with sync on, each device sends its own to your
   sync server and nowhere else, [docs/laptop-screen-time.md](docs/laptop-screen-time.md)); and a
   day-by-day history. A block has a muted tone from its place in the block list, shown only small:
   a dot before its name, its part of a bar or a day's strip, its sparkline. A habit or an unlock
@@ -232,12 +245,16 @@ server behind HTTPS, under a path such as `/xrnrule`. It keeps no logic of its o
   isn't the copy or "unchanged" (the server restarting, its copy unreadable) makes it wait 10 s
   before asking again.
 - **History** (`POST`/`GET /events`, `GET /limits`): blocked tries, habits, unlocks, bought
-  minutes and breaks from both devices, and each limit's use a day, kept 120 days, for Insights
-  and the weekly review in the habits web app.
-- **Screen time** (`POST`/`GET /usage`): each device's minutes per app and site a day, for the
-  pages' Insights, kept 120 days, the largest figure a day winning
-  ([docs/laptop-screen-time.md](docs/laptop-screen-time.md)).
-- **Logos** (`/icons`), **check-ins** (`/devices`) and **releases** (`/update/…`: the extension's
+  minutes, breaks, changes to the rules and what a watching block would have stopped, from both
+  devices, and each limit's use a day, kept 120 days, for Insights and the weekly review in the
+  habits web app.
+- **Screen time** (`POST`/`GET /usage`): each device's minutes per app and site a day, and per
+  hour, with the phone's pickups, for the pages' Insights, kept 120 days, the largest figure a day
+  winning ([docs/laptop-screen-time.md](docs/laptop-screen-time.md)). Each month's totals stay for
+  good (`GET /usage/months`).
+- **Daily copies** of these files, the last 14 of each, in the user's `backups/` (the state) and
+  `copies/` (the rest, gzipped).
+- **Logos** (`/icons`), **check-ins** with each device's app version (`/devices?versions=1`) and **releases** (`/update/…`: the extension's
   signed `.crx`, the phone app's `.apk`; see [Updates](#updates)).
 - **The status page** (`/`): the blocks both devices share, live, with Insights, after one
   sign-in (see [Security](#security)).
@@ -311,7 +328,8 @@ it has nothing to go back to, so the rest of the browser stays yours.
 
 The toolbar popup shows the site in front and what xrnrule says about it (blocked, what's left
 today and of which block, or no rule), whether xrnrule is answering (or that it isn't paired),
-and a way into it. The extension's settings page has its one setting, the port xrnrule listens
+and a way into it. On a site without a rule, **Limit this site** opens a new block's form filled in;
+nothing is saved until you save it. The extension's settings page has its one setting, the port xrnrule listens
 on, and shows whether it is paired, its version and where it updates from, with **Check now**.
 The phone app warns when the browser the extension lives in goes quiet (the extension turned
 off, or a private tab it may not run in), and once it has been quiet there for two minutes in
@@ -348,8 +366,8 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   by hand: `./gradlew :app:installSideloadRelease`, or open
   `https://<your server>/xrnrule/update/xrnrule.apk` on the phone and sign in with the sync login.
 - **The laptop daemon** has no updater: `desktop/install.sh` again, from an up-to-date checkout.
-  Its version is `git describe` of the checkout it was built from, on its page's Settings tab, in
-  `/api/state` and at the top of its log.
+  Its version (`desktop/build.gradle.kts`) is on its page's Settings tab, in `/api/state` and at the
+  top of its log, with `git describe` of the checkout it was built from beside it.
 
 ## Security
 

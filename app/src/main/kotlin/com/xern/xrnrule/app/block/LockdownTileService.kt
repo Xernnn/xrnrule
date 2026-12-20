@@ -77,9 +77,9 @@ class LockdownTileService : TileService() {
 }
 
 /**
- * The lockdown blocks the tile starts and counts: this phone's (I42), and only those turned on. A
- * block turned off blocks nothing, so starting its lockdown showed time left on a lockdown that
- * held nothing back.
+ * The lockdown blocks the tile starts and counts: this phone's (I42), and only those in force. A
+ * block turned off, or one that only watches (I63), blocks nothing, so starting its lockdown
+ * showed time left on a lockdown that held nothing back.
  */
 internal fun tileLockdowns(world: World): List<Block> =
-    world.blocks.filter { it.mode == BlockMode.LOCKDOWN && it.enabled && world.appliesHere(it) }
+    world.blocks.filter { it.mode == BlockMode.LOCKDOWN && it.inForce && world.appliesHere(it) }

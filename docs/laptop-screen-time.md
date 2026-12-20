@@ -79,10 +79,19 @@ in the `usage_upload` preferences, the last day a send got through and to which 
 POST /usage   {"days": {"2026-11-26": {"apps": {app id: ms}, "sites": {host: ms}}}, "names": {app id: name}}
               from a device (X-Device: laptop or phone). The largest figure seen stays for each
               device, day and app or site: a day's use only grows, and a device that lost its file
-              can't lower it.
+              can't lower it. A day may also have "hours": {"0".."23": ms in use in that hour} (the
+              largest, at most 2 h) and "day": {"pickups": n, "first": ms, "last": ms}: how often it
+              was unlocked, and when it was first and last in use (the most, the earliest, the latest)
 GET  /usage?since=YYYY-MM-DD
-              {"usage": {device: {day: {"apps": {...}, "sites": {...}}}}, "names": {...}}
+              {"usage": {device: {day: {"apps": {...}, "sites": {...}}}}, "names": {...}}, and a day's
+              "hours" and "day" where a device sent them
+GET  /usage/months
+              {"months": {device: {"YYYY-MM": {"apps": {...}, "sites": {...}, "days": n}}}, "names": {...}}
 ```
+
+Hours and pickups sit in `hours.json` and the months in `months.json`: a server from before them
+writes `usage.json` back without what it doesn't know. A day that ages out of the 120 is added to its
+month, which is on the disk before the day goes and knows which days it holds, so each counts once.
 
 The laptop sends once a minute, the days whose stored figures changed since the last send. A new
 daemon sends everything once, and every ten minutes today and yesterday go again whatever. Like the event log, the server keeps 120 days. Days come as

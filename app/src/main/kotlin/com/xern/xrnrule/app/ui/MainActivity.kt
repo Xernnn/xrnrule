@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -54,15 +55,20 @@ import com.xern.xrnrule.app.XrnruleApp
 import com.xern.xrnrule.app.block.BlockerForegroundService
 import com.xern.xrnrule.app.data.AppContainer
 import com.xern.xrnrule.app.data.AppLock
+import com.xern.xrnrule.app.data.InstalledApps
 import com.xern.xrnrule.app.loop.LinksContract
 import com.xern.xrnrule.app.nfc.TagReader
 import com.xern.xrnrule.app.ui.theme.XrnruleTheme
+import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockEvent
+import com.xern.xrnrule.domain.epochDay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The app's one activity. A [FragmentActivity] because [BiometricPrompt] needs one: while
@@ -137,7 +143,9 @@ class MainActivity : FragmentActivity() {
             requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        AppLinks.handle(intent)
+        // A link opens its screen once: not again when the activity is made over (the theme, a
+        // restored process) or comes back from Recents.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) AppLinks.handle(intent)
         setContent {
             XrnruleTheme {
                 val locked by lock.showing.collectAsStateWithLifecycle()
@@ -253,6 +261,32 @@ private fun XrnruleScreens(container: AppContainer) {
             }
         }
     }
+    // Forms that open filled in (a link, a suggested rule, blocks made one), each by its number in the route.
+    val drafts = remember { ArrayList<BlockDraft>() }
+    val openDraft: (BlockDraft) -> Unit = { draft ->
+        drafts += draft
+        nav.navigate("createBlock?draft=${drafts.lastIndex}")
+    }
+    val context = LocalContext.current
+    // "Limit this site" from the browser: the form, filled in; only its own Save saves it.
+    val newLink by AppLinks.newBlock.collectAsStateWithLifecycle()
+    LaunchedEffect(newLink) {
+        newLink?.let { link ->
+            val installed = withContext(Dispatchers.IO) { InstalledApps.launchable(context).mapTo(HashSet()) { it.packageName } }
+            openDraft(draftOf(link, store.world.value, installed, store.clock.epochDay()))
+            // Last: taking it out ends this effect, and with it whatever of it is still to do.
+            AppLinks.newBlock.compareAndSet(link, null)
+        }
+    }
+    val breakLink by AppLinks.takeBreak.collectAsStateWithLifecycle()
+    LaunchedEffect(breakLink) {
+        if (breakLink && nav.currentDestination?.route != Tab.Blocks.route) {
+            nav.navigate(Tab.Blocks.route) {
+                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+            }
+        }
+    }
     val updatesLink by AppLinks.updates.collectAsStateWithLifecycle()
     val updateReady by container.updates.ready.collectAsStateWithLifecycle()
     val openUpdates = { nav.navigate("settings/${SettingsPage.UPDATES.name}") { launchSingleTop = true } }
@@ -321,13 +355,15 @@ private fun XrnruleScreens(container: AppContainer) {
                     onFocus = openFocus,
                     updateReady = updateReady,
                     onOpenUpdates = openUpdates,
+                    onDraft = openDraft,
+                    wouldCounts = { blocks -> wouldCounts(container.telemetry.events(), container.shared, blocks) },
                 )
             }
             composable("focus/{habitId}") { entry ->
                 FocusScreen(store, entry.arguments?.getString("habitId").orEmpty(), onClose = { nav.leave(entry) })
             }
             composable(Tab.Insights.route) {
-                InsightsScreen(world, container.store, container.websites, container.siteUsage, container.telemetry, container.shared)
+                InsightsScreen(world, container.store, container.websites, container.siteUsage, container.telemetry, container.shared, onDraft = openDraft)
             }
             composable(Tab.Settings.route) {
                 SettingsScreen(world, settingsDeps, onOpen = { nav.navigate("settings/${it.name}") })
@@ -340,12 +376,14 @@ private fun XrnruleScreens(container: AppContainer) {
                     SettingsPageScreen(page, world, settingsDeps, onBack = { nav.leave(entry) })
                 }
             }
-            composable("createBlock") { entry ->
+            composable("createBlock?draft={draft}") { entry ->
+                val start = entry.arguments?.getString("draft")?.toIntOrNull()?.let(drafts::getOrNull)
                 NewBlockScreen(
                     store = store,
                     websites = container.websites,
                     guard = hardcoreGuard,
                     onDone = { nav.leave(entry) },
+                    start = start,
                 )
             }
             composable("block/{id}") { entry ->
@@ -374,6 +412,7 @@ private fun NavController.leave(entry: NavBackStackEntry) {
 object AppLinks {
     private const val EXTRA_FOCUS = "com.xern.xrnrule.app.FOCUS"
     private const val EXTRA_UPDATES = "com.xern.xrnrule.app.UPDATES"
+    private const val EXTRA_BREAK = "com.xern.xrnrule.app.BREAK"
 
     /** A habit whose focus timer should open, until the screens pick it up. */
     val focus = MutableStateFlow<String?>(null)
@@ -394,13 +433,28 @@ object AppLinks {
     /** A block to show on the Blocks tab, until it scrolls there. */
     val block = MutableStateFlow<String?>(null)
 
+    /** A new block's form to open filled in, until the screens pick it up. */
+    val newBlock = MutableStateFlow<NewBlockLink?>(null)
+
+    /** Whether the Blocks tab should offer the break (its wait and all), until it does. */
+    val takeBreak = MutableStateFlow(false)
+
+    fun breakIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_BREAK, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
     fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_BREAK, false) == true) takeBreak.value = true
         intent?.getStringExtra(EXTRA_FOCUS)?.let { focus.value = it }
         if (intent?.getBooleanExtra(EXTRA_UPDATES, false) == true) updates.value = true
         // xrnrule://open?block=<id>: xrnloop's lock line and earned banner (LinksContract.OPEN_*).
         val data = intent?.data
         if (data?.scheme == LinksContract.OPEN_SCHEME && data.host == LinksContract.OPEN_HOST) {
             data.getQueryParameter(LinksContract.OPEN_PARAM_BLOCK)?.takeIf { it.isNotBlank() }?.let { block.value = it }
+        }
+        if (data?.scheme == LinksContract.OPEN_SCHEME && data.host == NewBlockLink.HOST) {
+            NewBlockLink.of(data.getQueryParameter("site"), data.getQueryParameter("minutes"))?.let { newBlock.value = it }
         }
     }
 }

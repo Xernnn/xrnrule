@@ -105,7 +105,7 @@ fun main() = runBlocking {
     }
 
     System.err.println(
-        "xrnrule-desktop ${LocalServer.DAEMON_VERSION ?: "(no version)"} on ${config.localUrl}, data in ${config.dataDir}" +
+        "xrnrule-desktop ${LocalServer.DAEMON_VERSION ?: "(no version)"} (${LocalServer.DAEMON_BUILD ?: "no checkout"}) on ${config.localUrl}, data in ${config.dataDir}" +
             if (config.syncConfigured) ", syncing with ${config.ruleUrl} and ${config.loopUrl}" else ", not syncing" + config.syncRefusal?.let { ": $it" }.orEmpty(),
     )
     for (file in config.exposedFiles(Config.file())) System.err.println("xrnrule-desktop: other users can read $file, which holds the sync login (chmod 600 it)")
@@ -187,8 +187,12 @@ fun main() = runBlocking {
 /** How long sync may fail before the "not syncing" notification. */
 private const val SYNC_ALERT_MS = 60 * 60 * 1000L
 
-private fun needsTicking(world: World): Boolean =
+/** Whether time alone can change anything here: else the daemon's tick leaves the engine be. */
+internal fun needsTicking(world: World): Boolean =
     world.sessions.isNotEmpty() ||
+        world.lockdowns.isNotEmpty() || // I69: any block can be held until a time
+        world.pendingEdits.isNotEmpty() || world.pendingSettings != null || // I61: due in the morning
+        world.blocks.any { it.offUntilWall > 0 || it.lockHours != null || it.watchSinceWall > 0 } || // I58, I60, I63
         world.seenSettings.isNotEmpty() || // I57: a loosening from the phone, waiting here
         world.pause != null ||
         world.backgroundSites.isNotEmpty() ||

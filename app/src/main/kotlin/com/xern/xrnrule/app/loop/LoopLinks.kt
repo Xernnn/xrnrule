@@ -104,9 +104,9 @@ object LoopLinks {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** Habit items of enabled habit blocks; a block in another mode never asks for a habit. */
+    /** Habit items of habit blocks in force; a block in another mode, or that only watches, never asks for a habit. */
     fun rows(world: World): List<LinkRow> = world.blocks
-        .filter { it.enabled && it.mode == BlockMode.HABIT }
+        .filter { it.inForce && it.mode == BlockMode.HABIT }
         .flatMap { block ->
             val session = world.sessions[block.id]?.takeIf { block.state == BlockState.UNLOCKED }
             // An open unlock keeps the kind it started as; the block's setting is for the next one.

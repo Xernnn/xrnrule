@@ -44,7 +44,48 @@ data class SharedState(
     val emergencyLog: Map<String, Long> = emptyMap(),
     /** I54: the time zone each device set itself, by device id; only the phone has one. */
     val zones: Map<String, DeviceZone> = emptyMap(),
+    /** I62: when blocks were made easier in the last week. */
+    val loosenLog: Map<String, Long> = emptyMap(),
+    /** I65: what yesterday left of the limits that carry over, by block. */
+    val carry: Map<String, CarryOver> = emptyMap(),
+    /** Part of [allowance], set apart on the server only ([forServer]); empty on a device. */
+    val moreUse: Map<String, Map<String, AllowanceUse>> = emptyMap(),
+    /** Part of [lockdowns], set apart on the server only ([forServer]); empty on a device. */
+    val holds: Map<String, Lockdown> = emptyMap(),
 ) {
+    /**
+     * This state as the server keeps it (§2.4): what an xrnrule before 0.12 throws out of [allowance]
+     * and [lockdowns] goes in fields of its own, which such a device doesn't read. It counts no use
+     * of a block with nothing but caps (I64) or a wind-down (I66), and knows no hold on a block that
+     * isn't a LOCKDOWN one (I69): found in the old fields, it would take them out and a newer device
+     * put them back, the two writing to each other for as long as both run.
+     */
+    private fun forServer(): SharedState {
+        val (counted, more) = allowance.entries.partition { (id, _) -> blocks[id]?.let { !it.countsUse || it.hasOwnLimit } ?: true }
+        val (locked, held) = lockdowns.entries.partition { (id, _) -> blocks[id]?.let { it.mode == BlockMode.LOCKDOWN } ?: true }
+        return copy(
+            allowance = counted.associate { it.toPair() },
+            lockdowns = locked.associate { it.toPair() },
+            moreUse = more.associate { it.toPair() },
+            holds = held.associate { it.toPair() },
+        )
+    }
+
+    /** [forServer] undone: how a device has it. A block in both (an older device gave it a limit) keeps each device's newer use. */
+    private fun together(): SharedState {
+        if (moreUse.isEmpty() && holds.isEmpty()) return this
+        val newer = newerUse(Long.MAX_VALUE)
+        return copy(
+            allowance = allowance + moreUse.mapValues { (id, uses) ->
+                val others = allowance[id].orEmpty()
+                (others.keys + uses.keys).associateWith { listOfNotNull(others[it], uses[it]).maxWith(newer) }
+            },
+            lockdowns = lockdowns + holds.mapValues { (id, l) -> listOfNotNull(lockdowns[id], l).maxBy { it.startedAtWall + it.durationMs } },
+            moreUse = emptyMap(),
+            holds = emptyMap(),
+        )
+    }
+
     /**
      * This state without what moves while something is in use (ALLOWANCE use, I19; a self-paced
      * unlock's use, I41): a change to that alone isn't worth a sync round of its own.
@@ -69,23 +110,31 @@ data class SharedState(
          */
         fun newerUse(nowWall: Long): Comparator<AllowanceUse> =
             compareBy<AllowanceUse> { it.dayStartWall <= nowWall }
-                .thenBy { it.dayStartWall }.thenBy { it.ms }.thenBy { it.opens }.thenBy { it.atWall }
+                .thenBy { it.dayStartWall }.thenBy { it.ms }.thenBy { it.opens }
+                // I64, I66: these too only grow in a day, and go on past a limit that stops the rest.
+                .thenBy { it.targets.values.sum() }.thenBy { it.windStartWall }.thenBy { it.windMs }
+                .thenBy { it.atWall }
+                // What's left is no newer either way, but every device has to take the same one, or they write in turn for good.
+                .thenBy { it.targets.toSortedMap().toString() }
 
         /** This device's own report of its use of [block]'s limit, with progress [p] (I19, I32, I44). */
         fun ownUse(world: World, block: Block, p: HabitProgress): AllowanceUse {
             val run = world.runs[p.blockId]
-            return AllowanceUse(p.windowStart, p.limitUsed(block), run, run?.lastActiveWall ?: 0, p.opens)
+            return AllowanceUse(
+                p.windowStart, p.limitUsed(block), run, run?.lastActiveWall ?: 0, p.opens,
+                targets = p.targetMs.filterValues { it > 0 }, windStartWall = p.windStartWall, windMs = p.windMs,
+            )
         }
 
         /** This device's view of the shared state. */
         fun of(world: World): SharedState {
             // Only of blocks there are, with a limit: a deleted block's reports would otherwise go back
             // and forth, each device keeping the other's and dropping its own (§2.4).
-            val limited = world.blocks.filter { it.hasLimit }.mapTo(HashSet()) { it.id }
+            val limited = world.blocks.filter { it.countsUse }.mapTo(HashSet()) { it.id }
             val allowance = world.otherAllowance.filterKeys { it in limited }.mapValues { it.value.toMutableMap() }.toMutableMap()
             if (world.deviceId.isNotEmpty()) {
                 for (block in world.blocks) {
-                    if (!block.hasLimit) continue
+                    if (!block.countsUse) continue
                     val p = world.progress[block.id] ?: continue
                     // Even unused (§2.4): the merge never drops a device's entry, so only this
                     // device's newer day can replace an older copy of its use kept elsewhere.
@@ -115,6 +164,8 @@ data class SharedState(
                 overrideEpochDay = world.overrideEpochDay,
                 overrideLog = world.overrideLog,
                 emergencyLog = world.emergencyLog,
+                loosenLog = world.loosenLog,
+                carry = world.carry.filterKeys { id -> world.block(id)?.carriesOver == true },
                 zones = world.otherZones + listOfNotNull(world.ownZone?.takeIf { world.deviceId.isNotEmpty() }?.let { world.deviceId to it }),
             )
         }
@@ -160,11 +211,17 @@ data class SharedState(
             val filled = keepUnsent(
                 json.parseToJsonElement(text),
                 descriptor,
-                base?.let { json.encodeToJsonElement(serializer(), it) },
-                json.encodeToJsonElement(serializer(), local),
+                base?.let { json.encodeToJsonElement(serializer(), it.forServer()) },
+                json.encodeToJsonElement(serializer(), local.forServer()),
             )
-            return json.decodeFromJsonElement(serializer(), filled)
+            return json.decodeFromJsonElement(serializer(), filled).together()
         }
+
+        /** The server's copy ([text]) as it is, with what an older device left out of it missing: what a round compares its own with. */
+        fun asSent(text: String, json: Json = this.json): SharedState = json.decodeFromString(serializer(), text).together()
+
+        /** [state] as it's written to the server. */
+        fun toServer(state: SharedState, json: Json = this.json): String = json.encodeToString(serializer(), state.forServer())
 
         /** What a record began at: one that differs there is another record (another unlock, another day). */
         private val STAMPS = listOf("startedAtWall", "earnedAtWall", "dayStartWall", "setAtWall")
@@ -206,20 +263,48 @@ data class SharedState(
             // judges them as such; and a stamp from the future as no later than just ahead (I39).
             val latest = nowWall + Defaults.FUTURE_STAMP_MS
             val b = (base ?: SharedState()).sane().stampedNoLaterThan(latest)
-            val sentHere = local.sane().stampedNoLaterThan(latest)
-            val sentThere = remote.sane().stampedNoLaterThan(latest)
+            var sentHere = local.sane().stampedNoLaterThan(latest)
+            var sentThere = remote.sane().stampedNoLaterThan(latest)
             val emergencies = sentHere.emergencyLog + sentThere.emergencyLog
+            val refused = if (here == DeviceKind.LAPTOP) refusedByPhone(b, sentThere, nowWall) else emptySet()
+            // What the laptop made that opens a block the phone holds: before [strictestOf] puts the
+            // two sides' rules together, or it would pass as the phone's own.
+            fun SharedState.held() = blocks.values.filter { firm(it, nowWall) }.mapTo(mutableSetOf()) { it.id }
+            when (here) {
+                DeviceKind.PHONE -> sentThere = withoutOpenings(sentThere, b, b.held(), b)
+                DeviceKind.LAPTOP -> sentHere = withoutOpenings(sentHere, b, sentThere.held(), sentThere)
+                null -> Unit
+            }
+            for (id in (sentHere.blocks.keys intersect sentThere.blocks.keys) - refused) {
+                val lock = keptLock(id, laterLock(sentThere.blocks.getValue(id).lock, sentHere.blocks.getValue(id).lock), b, sentHere, sentThere, emergencies, nowWall)
+                if (lock == null || nowWall >= lock.untilWall) continue
+                strictestOf(id, sentHere, sentThere)?.let { one ->
+                    fun SharedState.with(): SharedState = blocks.getValue(id).let { own ->
+                        copy(blocks = blocks + (id to one.copy(lock = own.lock, checklistEditedAtWall = own.checklistEditedAtWall)))
+                    }
+                    sentHere = sentHere.with()
+                    sentThere = sentThere.with()
+                }
+                itemsOfBoth(id, sentHere, sentThere)?.let { (here, there, at) ->
+                    fun SharedState.with(items: List<ChecklistItem>): SharedState = copy(
+                        blocks = blocks + (id to blocks.getValue(id).copy(checklistEditedAtWall = at)),
+                        items = this.items.filterValues { it.blockId != id } + items.associateBy { it.id },
+                    )
+                    sentHere = sentHere.with(here)
+                    sentThere = sentThere.with(there)
+                }
+            }
             // A change a lock refuses never happened (I39): the merge goes on without it. First what
             // either side changed while the lock both knew of held, as nothing that side's own
             // check lets through can do that (the laptop's world.json and the server's copy can
             // be written by hand); then what one side changed unaware of a lock the other set.
             var l = withoutLockedChanges(sentHere, b, emergencies, nowWall)
-            var r = withoutLockedChanges(sentThere, b, emergencies, nowWall)
+            var r = withoutLockedChanges(sentThere, b, emergencies, nowWall, refused, openings = here != DeviceKind.LAPTOP)
             // What only the phone may do, it alone does: on the phone what came from elsewhere is
             // checked, on the laptop what is in its own world.json (its page never does it).
             when (here) {
-                DeviceKind.PHONE -> r = withoutPhoneOnlyChanges(r, b, nowWall)
-                DeviceKind.LAPTOP -> l = withoutPhoneOnlyChanges(l, b, nowWall)
+                DeviceKind.PHONE -> r = withoutPhoneOnlyChanges(r, b, l, nowWall)
+                DeviceKind.LAPTOP -> l = withoutPhoneOnlyChanges(l, b, r, nowWall)
                 null -> Unit
             }
             for (id in l.blocks.keys intersect r.blocks.keys) {
@@ -231,6 +316,50 @@ data class SharedState(
                 }
             }
             return mergeStates(b, l, r, nowWall, emergencies)
+        }
+
+        /**
+         * I39: block [id], which a lock holds, as both sides have to have it when each side's is
+         * looser than the other's in some way (edits made out of touch, and then the lock, or its
+         * hours coming round, I60): the stricter of both in every rule ([BlockEdits.strictest]).
+         * Either one whole is a loosening the other side refuses, and each pushed its own back at
+         * the other until the lock ended. Null when they agree, or one is simply the stricter.
+         */
+        private fun strictestOf(id: String, here: SharedState, there: SharedState): Block? {
+            val l = here.blocks.getValue(id).copy(lock = null)
+            val r = there.blocks.getValue(id).copy(lock = null)
+            if (!BlockEdits.loosens(l, r) || !BlockEdits.loosens(r, l)) return null
+            // In one order on every device, so each makes the same block.
+            val (later, earlier) = listOf(l, r).sortedWith(compareByDescending<Block> { it.editedAtWall }.thenBy { json.encodeToString(Block.serializer(), it) })
+            return BlockEdits.strictest(later, earlier)
+        }
+
+        /**
+         * As [strictestOf], for block [id]'s checklist: the items of both, each side's with its own
+         * ticks, and when the later of the two was changed. Null when one is simply the stricter, or
+         * both together would be looser than either.
+         */
+        private fun itemsOfBoth(id: String, here: SharedState, there: SharedState): Triple<List<ChecklistItem>, List<ChecklistItem>, Long>? {
+            val l = here.itemsOf(id)
+            val r = there.itemsOf(id)
+            if (!itemsLoosen(l, r) || !itemsLoosen(r, l)) return null
+            val laterHere = compareValuesBy(
+                here to l, there to r,
+                { it.first.blocks.getValue(id).checklistEditedAtWall },
+                { (_, items) -> items.sortedBy { it.id }.joinToString { "${it.id} ${it.order} ${it.text}" } },
+            ) >= 0
+            val (later, earlier) = if (laterHere) l to r else r to l
+            val known = later.mapTo(mutableSetOf()) { it.id }
+            val all = (later.sortedWith(compareBy({ it.order }, { it.id })) + earlier.filter { it.id !in known }.sortedWith(compareBy({ it.order }, { it.id })))
+                .mapIndexed { i, item -> item.copy(order = i) }
+            if (itemsLoosen(l, all) || itemsLoosen(r, all)) return null
+            fun ticked(own: List<ChecklistItem>): List<ChecklistItem> {
+                val mine = own.associateBy { it.id }
+                return all.map { item ->
+                    mine[item.id]?.let { item.copy(done = it.done, doneAtMonotonic = it.doneAtMonotonic, spentEpochDay = it.spentEpochDay, spentAmount = it.spentAmount) } ?: item
+                }
+            }
+            return Triple(ticked(l), ticked(r), maxOf(here.blocks.getValue(id).checklistEditedAtWall, there.blocks.getValue(id).checklistEditedAtWall))
         }
 
         /** I39: this state with no block, checklist or lock stamped later than [latest]; later ones are read as [latest]. */
@@ -250,15 +379,19 @@ data class SharedState(
          * aside, which [keptLock] judges) or deleted is back as in [base], with this side's lock and
          * checklist stamp; a checklist loosened ([itemsLoosen]) is back as in [base], its ticks and
          * spending kept. Unless this side ended that lock with an emergency unlock (I40): what
-         * followed went through its guard.
+         * followed went through its guard. But for what the phone [refused], and without [openings]
+         * what opens a locked one ([withoutOpenings]).
          */
-        private fun withoutLockedChanges(side: SharedState, base: SharedState, emergencies: Map<String, Long>, nowWall: Long): SharedState {
+        private fun withoutLockedChanges(
+            side: SharedState, base: SharedState, emergencies: Map<String, Long>, nowWall: Long,
+            refused: Set<String> = emptySet(), openings: Boolean = true,
+        ): SharedState {
             val holding = base.blocks.filter { (id, was) ->
                 val held = was.lock?.takeIf { BlockEdits.locked(was, nowWall) } ?: return@filter false
                 val ended = side.blocks[id]?.lock?.let { it.setAtWall >= held.setAtWall && emergency(id, it, emergencies) } == true
                 !ended
             }.keys
-            return withoutLooseningOf(side, base, holding)
+            return withoutLooseningOf(side, base, holding, refused, openings)
         }
 
         /**
@@ -266,13 +399,15 @@ data class SharedState(
          * HARDCORE in [base] loosened, deleted, its checklist loosened, or opened by another block
          * (I6), all of which the phone asks its password for and the laptop's page sends to the
          * phone; and a higher daily unlock limit (I9), which only the phone sets. A lockdown that
-         * isn't running is free to change, there as on the phone. The laptop's world.json and the
-         * server's copy can be written by hand; the phone's data can't.
+         * isn't running and a block that only watches (I63) are free to change, there as on the
+         * phone, unless the [other] side has it block again meanwhile. The laptop's world.json and
+         * the server's copy can be written by hand; the phone's data can't.
          */
-        private fun withoutPhoneOnlyChanges(side: SharedState, base: SharedState, nowWall: Long): SharedState {
+        private fun withoutPhoneOnlyChanges(side: SharedState, base: SharedState, other: SharedState, nowWall: Long): SharedState {
             fun running(id: String) = listOfNotNull(base.lockdowns[id], side.lockdowns[id]).any { it.startedAtWall + it.durationMs > nowWall }
             val hardcore = base.blocks.filter { (id, was) ->
-                was.enforcementTier == EnforcementTier.HARDCORE && (was.mode != BlockMode.LOCKDOWN || running(id))
+                was.enforcementTier == EnforcementTier.HARDCORE && (was.watchSinceWall == 0L || other.blocks[id]?.watchSinceWall == 0L) &&
+                    (was.mode != BlockMode.LOCKDOWN || running(id))
             }.keys
             val out = withoutLooseningOf(side, base, hardcore)
             val cap = base.settings.dailyCapMs
@@ -286,9 +421,12 @@ data class SharedState(
          * ([itemsLoosen]) is back as in [base], its ticks and spending kept; and a block that
          * opens one of them ([withoutOpenings]) is refused.
          */
-        private fun withoutLooseningOf(side: SharedState, base: SharedState, held: Set<String>): SharedState {
+        private fun withoutLooseningOf(
+            side: SharedState, base: SharedState, held: Set<String>,
+            refused: Set<String> = emptySet(), openings: Boolean = true,
+        ): SharedState {
             var out = side
-            for (id in held) {
+            for (id in held - refused) {
                 val was = base.blocks.getValue(id)
                 val now = side.blocks[id]
                 if (now == null || BlockEdits.loosens(was, now.copy(lock = was.lock))) {
@@ -297,7 +435,7 @@ data class SharedState(
                 }
                 if (itemsLoosen(base.itemsOf(id), out.itemsOf(id))) out = withoutChecklistChange(out, base, id)
             }
-            return withoutOpenings(out, base, held)
+            return if (openings) withoutOpenings(out, base, held, base) else out
         }
 
         /**
@@ -308,17 +446,22 @@ data class SharedState(
          * and, unless it was loosened too, this side's checklist. Both forms refuse such a save
          * ([BlockEdits.opens]); only a copy written by hand (the laptop's world.json, the server's
          * copy) can hold one.
+         * [agreed]: where those blocks are read from.
+         *
+         * Or a device made it out of touch, before it heard of the lock. Then the phone decides, so
+         * that the two don't undo each other until the lock ends: the laptop takes what the phone
+         * sends, drops what the phone would refuse from itself, and where the phone did refuse one,
+         * takes its word for it ([refusedByPhone]).
          */
-        private fun withoutOpenings(side: SharedState, base: SharedState, locked: Set<String>): SharedState {
+        private fun withoutOpenings(side: SharedState, base: SharedState, locked: Set<String>, agreed: SharedState): SharedState {
             if (locked.isEmpty()) return side
-            val agreed = World(blocks = base.blocks.values.toList())
+            val others = World(blocks = agreed.blocks.values.toList())
             var out = side
             for ((id, now) in side.blocks) {
-                if (id in locked) continue
                 val was = base.blocks[id]
                 val itemsLoosened = was != null && itemsLoosen(base.itemsOf(id), side.itemsOf(id))
                 val loosened = was != null && (itemsLoosened || BlockEdits.loosens(was, now.copy(lock = was.lock)))
-                if (BlockEdits.opens(agreed, was, now, loosened).none { it.id in locked }) continue
+                if (BlockEdits.opens(others, was, now, loosened).none { it.id in locked }) continue
                 out = if (was == null) {
                     out.copy(blocks = out.blocks - id, items = out.items.filterValues { it.blockId != id })
                 } else {
@@ -327,6 +470,25 @@ data class SharedState(
                 }
             }
             return out
+        }
+
+        /** Whether the phone keeps [block] from being made easier by the laptop: HARDCORE and not just watching (I63), or locked (I39). */
+        private fun firm(block: Block, nowWall: Long): Boolean =
+            BlockEdits.locked(block, nowWall) || (block.enforcementTier == EnforcementTier.HARDCORE && block.watchSinceWall == 0L)
+
+        /**
+         * The blocks of [base], as the laptop last sent them, that [remote] has otherwise, or not at
+         * all, because the phone refused them: each opens one it holds ([withoutOpenings]). The
+         * laptop lets them go even where they are locked. One taken off the server's copy by hand
+         * comes back with the phone.
+         */
+        private fun refusedByPhone(base: SharedState, remote: SharedState, nowWall: Long): Set<String> {
+            val there = World(blocks = remote.blocks.values.toList())
+            return base.blocks.filter { (id, sent) ->
+                val theirs = remote.blocks[id]
+                val eased = theirs != null && (BlockEdits.loosens(theirs, sent.copy(lock = theirs.lock)) || itemsLoosen(remote.itemsOf(id), base.itemsOf(id)))
+                BlockEdits.opens(there, theirs, sent, eased).any { firm(it, nowWall) }
+            }.keys
         }
 
         /**
@@ -476,6 +638,7 @@ data class SharedState(
                     overridesPerDay = field(Settings::overridesPerDay) { l, r -> minOf(l, r) },
                     showClock = field(Settings::showClock) { l, r -> l && r },
                     blockOtherBrowsers = field(Settings::blockOtherBrowsers) { l, r -> l || r }, // I49
+                    loosenNextDay = field(Settings::loosenNextDay) { l, r -> l || r }, // I61
                 ),
                 unlockEpochDay = maxOf(local.unlockEpochDay, remote.unlockEpochDay),
                 unlockLog = when { // I28: entries only ever get added during a day
@@ -508,11 +671,26 @@ data class SharedState(
                     else -> remote.overrideLog
                 },
                 emergencyLog = local.emergencyLog + remote.emergencyLog, // I40: only ever added to
+                // I62: an entry never changes; one only a side lacks was dropped there for its age.
+                loosenLog = mergeMaps(b.loosenLog, local.loosenLog, remote.loosenLog) { l, r -> l ?: r },
+                carry = mergeCarry(local, remote, nowWall),
                 // I54: each device writes only its own; never dropped, so a device off for a while keeps its zone.
                 zones = (local.zones.keys + remote.zones.keys).associateWith { device ->
                     listOfNotNull(local.zones[device], remote.zones[device]).maxBy { it.atWall }
                 },
             )
+        }
+
+        /**
+         * I65: by block, what's left over for the later day, the less of the two for the same one: the
+         * device that knew of more use. A day that can't have begun anywhere yet is a clock's that ran ahead.
+         */
+        private fun mergeCarry(local: SharedState, remote: SharedState, nowWall: Long): Map<String, CarryOver> {
+            fun begun(c: CarryOver) = c.day * 86_400_000L <= nowWall + 14L * 3_600_000
+            return (local.carry.keys + remote.carry.keys).mapNotNull { id ->
+                listOfNotNull(local.carry[id], remote.carry[id]).filter(::begun)
+                    .maxWithOrNull(compareBy<CarryOver> { it.day }.thenByDescending { it.ms })?.let { id to it }
+            }.toMap()
         }
 
         /**

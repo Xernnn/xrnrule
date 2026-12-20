@@ -1,5 +1,6 @@
 package com.xern.xrnrule.app.data
 
+import com.xern.xrnrule.domain.RuleChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +43,40 @@ class TelemetryLinesTest {
                 TelemetryEvent.Blocked("reddit.com", 1, "reddit.com"),
                 TelemetryEvent.MinutesBought(240_000, 2, "b1"),
                 TelemetryEvent.BreakTaken(900_000, 3),
+            ),
+            eventsFromElsewhere(body, "phone"),
+        )
+    }
+
+    /** I59, I63. The name goes last in its line: it can hold anything, the line's own separator too. */
+    @Test
+    fun ruleChangesAndTriesLetThroughReadBack() {
+        val log = log()
+        log.onRuleChanged(RuleChange("b1", "News; mornings\nonly", RuleChange.OFF, 3_600_000), 7)
+        log.onRuleChanged(RuleChange("b2", "", RuleChange.DELETE), 8)
+        log.onWouldBlock("b1", "com.app", 9)
+        assertEquals(
+            listOf(
+                TelemetryEvent.RuleChanged(RuleChange("b1", "News; mornings only", RuleChange.OFF, 3_600_000), 7),
+                TelemetryEvent.RuleChanged(RuleChange("b2", "", RuleChange.DELETE), 8),
+                TelemetryEvent.WouldBlock("b1", "com.app", 9),
+            ),
+            log.events(),
+        )
+    }
+
+    @Test
+    fun theLaptopsRuleChangesComeInAndKindsFromANewerVersionDont() {
+        val body = """{"events": [
+            {"d": "laptop", "t": "rule", "at": 1, "block": "b1", "name": "News", "what": "lock", "ms": 86400000},
+            {"d": "laptop", "t": "rule", "at": 2, "block": "b1", "name": "News"},
+            {"d": "laptop", "t": "would", "at": 3, "block": "b1", "target": "news.example.com"},
+            {"d": "laptop", "t": "dream", "at": 4, "block": "b1"}
+        ]}"""
+        assertEquals(
+            listOf(
+                TelemetryEvent.RuleChanged(RuleChange("b1", "News", RuleChange.LOCK, 86_400_000), 1),
+                TelemetryEvent.WouldBlock("b1", "news.example.com", 3, "news.example.com"),
             ),
             eventsFromElsewhere(body, "phone"),
         )

@@ -1,10 +1,12 @@
 package com.xern.xrnrule.desktop
 
+import com.xern.xrnrule.domain.AllowanceUse
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockLock
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.CarryOver
 import com.xern.xrnrule.domain.ChecklistItem
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.Defaults
@@ -15,20 +17,26 @@ import com.xern.xrnrule.domain.Habit
 import com.xern.xrnrule.domain.PersistPort
 import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.SiteIcons
+import com.xern.xrnrule.domain.StepDown
+import com.xern.xrnrule.domain.TargetCap
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.epochDay
+import com.xern.xrnrule.domain.startOfLocalDayMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -248,9 +256,12 @@ class LocalServerTest {
 
     @Test
     fun thePageSaysWhichBuildOfTheDaemonThisIs() {
-        // Whether the installed daemon was behind main could only be guessed from file times.
-        val version = Daemon(emptyList()).getJson("/api/state")["version"]?.jsonPrimitive?.content
-        assertTrue("git describe of the checkout it was built from: $version", version != null && Regex("""[\w.\-]+""").matches(version))
+        // Whether the installed daemon was behind main could only be guessed from file times. Its
+        // number is the laptop's own: the checkout's tags are the phone's releases.
+        val state = Daemon(emptyList()).getJson("/api/state")
+        fun said(key: String) = state[key]?.jsonPrimitive?.content.orEmpty()
+        assertTrue("its version: ${said("version")}", Regex("""\d+\.\d+\.\d+""").matches(said("version")))
+        assertTrue("git describe of the checkout it was built from: ${said("build")}", Regex("""[\w.\-]+""").matches(said("build")))
     }
 
     @Test
@@ -458,13 +469,13 @@ class LocalServerTest {
         val d = Daemon(listOf(habitOn("mine", "youtube.com")))
         fun settings() = d.store.world.value.settings
         runBlocking { d.store.edit { w -> w.copy(settings = w.settings.copy(blockOtherBrowsers = false)) } }
-        val token = d.postJson(
+        val asked = d.postJson(
             "/api/settings",
             """{"phrase":"${settings().overridePhrase}","waitSec":45,"grantMin":10,"perDay":5,"showClock":true,"blockOtherBrowsers":false}""",
-        )["token"]!!.jsonPrimitive.content
+        )
         runBlocking { d.store.edit { w -> w.copy(settings = w.settings.copy(blockOtherBrowsers = true, overrideGrantMs = 5 * 60_000L)) } }
-        d.clock.mono += LocalServer.GUARD_MS
-        assertEquals(JsonObject(emptyMap()), d.postJson("/api/confirm", """{"token":"$token"}"""))
+        d.clock.mono += asked.waitMs() // the settings' second loosening this week: two minutes (I62)
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/confirm", """{"token":"${asked.token()}"}"""))
         assertEquals(5, settings().overridesPerDay)
         assertTrue(settings().blockOtherBrowsers)
         assertEquals(5 * 60_000L, settings().overrideGrantMs)
@@ -631,5 +642,224 @@ class LocalServerTest {
         d.postJson("/api/event", """{"type":"redeem","blockId":"a"}""")
         assertEquals("an open unlock counts at its full length (I9)", "Today 20 → 40 / 60 min", cost("b"))
         assertNull("open now: nothing to take", cost("a"))
+    }
+
+    private val min = 60_000L
+
+    /** A daily limit of [minutes] on [site]. */
+    private fun limitOn(id: String, site: String, minutes: Long = 30) = Block(
+        id, id.replaceFirstChar { it.uppercase() }, targetSites = setOf(site), mode = BlockMode.ALLOWANCE, dailyAllowanceMs = minutes * min,
+        trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
+    )
+
+    private fun JsonObject.token() = this["token"]!!.jsonPrimitive.content
+    private fun JsonObject.waitMs() = this["waitMs"]!!.jsonPrimitive.long
+    private fun Daemon.block(id: String) = store.world.value.block(id)
+    private fun Daemon.shown(id: String) = getJson("/api/state")["blocks"]!!.jsonArray.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == id }
+    private fun Daemon.save(id: String, site: String, minutes: Long, more: String = "") =
+        postJson("/api/block", """{"id":"$id","name":"$id","mode":"ALLOWANCE","sites":["$site"],"allowanceMin":$minutes$more}""")
+    private fun Daemon.confirm(token: String) = postJson("/api/confirm", """{"token":"$token"}""")
+    private val none = JsonObject(emptyMap())
+
+    @Test
+    fun i62_eachLooseningOfABlockInAWeekWaitsLonger() {
+        val d = Daemon(listOf(limitOn("video", "youtube.com"), limitOn("news", "example.org")))
+        for ((i, wait) in listOf(1, 2, 5, 10, 10).withIndex()) {
+            val asked = d.save("video", "youtube.com", 40L + i)
+            assertEquals("loosening ${i + 1}", wait * min, asked.waitMs())
+            d.clock.mono += wait * min - 1_000
+            assertTrue(d.confirm(asked.token()).error().orEmpty().startsWith("Not yet"))
+            d.clock.mono += 1_000
+            assertEquals(none, d.confirm(asked.token()))
+            assertEquals((40L + i) * min, d.block("video")!!.dailyAllowanceMs)
+        }
+        assertEquals("another block has a count of its own", min, d.save("news", "example.org", 60).waitMs())
+        d.clock.mono += 8 * 86_400_000L
+        assertEquals("a week on it starts over", min, d.save("video", "youtube.com", 90).waitMs())
+    }
+
+    @Test
+    fun i62_waitsBegunTogetherDontAllPassAsTheFirst() {
+        // Four tabs, a minute each, and four loosenings were through in that one minute.
+        val d = Daemon(listOf(limitOn("video", "youtube.com")))
+        val first = d.save("video", "youtube.com", 40)
+        val second = d.save("video", "youtube.com", 50)
+        assertEquals(listOf(min, min), listOf(first.waitMs(), second.waitMs()))
+        d.clock.mono += min
+        assertEquals(none, d.confirm(first.token()))
+        val early = d.confirm(second.token())
+        assertEquals("a minute of its two still to go: $early", min, early.waitMs())
+        assertEquals(40 * min, d.block("video")!!.dailyAllowanceMs)
+        d.clock.mono += min
+        assertEquals(none, d.confirm(second.token()))
+        assertEquals(50 * min, d.block("video")!!.dailyAllowanceMs)
+    }
+
+    @Test
+    fun i61_withTheMorningSwitchOnALooseningWaitsForSixAndCanBeDropped() {
+        val locked = limitOn("locked", "example.net").copy(lock = BlockLock(untilWall = TestClock().nowWallMs() + 86_400_000, setAtWall = TestClock().nowWallMs()))
+        val d = Daemon(listOf(limitOn("video", "youtube.com"), limitOn("gone", "example.org"), locked))
+        // On at once: it only makes the rest harder.
+        assertEquals(none, d.postJson("/api/settings", """{"loosenNextDay":true}"""))
+        assertEquals("no wait, and nothing yet", none, d.save("video", "youtube.com", 60))
+        assertEquals(30 * min, d.block("video")!!.dailyAllowanceMs)
+        assertEquals(none, d.postJson("/api/block/delete", """{"blockId":"gone"}"""))
+        assertEquals("gone", d.block("gone")!!.id)
+        assertEquals("""{"at":"tomorrow 06:00","deletes":false,"turnsOff":false}""", d.shown("video")["pending"].toString())
+        assertEquals("""{"at":"tomorrow 06:00","deletes":true,"turnsOff":false}""", d.shown("gone")["pending"].toString())
+        // Turned off on the phone, which is where that is done.
+        val waiting = d.store.world.value.pendingEdits
+        runBlocking { d.store.edit { w -> w.copy(pendingEdits = w.pendingEdits + ("video" to waiting.getValue("video").copy(after = w.block("video")!!.copy(enabled = false)))) } }
+        assertEquals("""{"at":"tomorrow 06:00","deletes":false,"turnsOff":true}""", d.shown("video")["pending"].toString())
+        runBlocking { d.store.edit { it.copy(pendingEdits = waiting) } }
+        // A lock refuses it as ever, and what only tightens comes at once.
+        assertTrue(d.save("locked", "example.net", 60).error().orEmpty().contains("Locked") || d.save("locked", "example.net", 60).error().orEmpty().contains("locked"))
+        assertNull(d.store.world.value.pendingEdits["locked"])
+        assertEquals(none, d.save("locked", "example.net", 10))
+        assertEquals(10 * min, d.block("locked")!!.dailyAllowanceMs)
+
+        // "Keep as it is".
+        assertEquals(none, d.postJson("/api/keep", """{"blockId":"gone"}"""))
+        assertEquals("null", d.shown("gone")["pending"].toString())
+        // Turning the switch off is a loosening itself.
+        assertEquals(none, d.postJson("/api/settings", """{"loosenNextDay":false}"""))
+        val settings = d.getJson("/api/state")["settings"]!!.jsonObject
+        assertEquals("true", settings["loosenNextDay"].toString())
+        assertEquals("tomorrow 06:00", settings["pending"]!!.jsonPrimitive.content)
+        assertEquals(none, d.postJson("/api/keep", "{}"))
+        assertEquals("null", d.getJson("/api/state")["settings"]!!.jsonObject["pending"].toString())
+
+        d.clock.mono = 0L + (30 * 60 * min) // the day after
+        runBlocking { d.store.dispatchAndGet(BlockEvent.Tick) }
+        assertEquals(60 * min, d.block("video")!!.dailyAllowanceMs)
+        assertEquals("kept", "gone", d.block("gone")!!.id)
+        assertTrue(d.store.world.value.settings.loosenNextDay)
+    }
+
+    @Test
+    fun i61_aNewBlockThatWouldOpenAnotherOneIsListedUntilTheMorning() {
+        val d = Daemon(listOf(habitOn("soft", "reddit.com")))
+        d.postJson("/api/settings", """{"loosenNextDay":true}""")
+        assertEquals(none, d.postJson("/api/block", """{"name":"Easy","sites":["reddit.com"],"items":["Stretch"]}"""))
+        assertEquals(1, d.store.world.value.blocks.size)
+        val coming = d.getJson("/api/state")["coming"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("Easy", "tomorrow 06:00"), listOf("name", "at").map { coming[it]!!.jsonPrimitive.content })
+        d.postJson("/api/keep", """{"blockId":${coming["id"]}}""")
+        assertEquals(0, d.getJson("/api/state")["coming"]!!.jsonArray.size)
+    }
+
+    private val combined = """{"name":"Screens","replaces":["video","games"],"sites":["youtube.com","example.org"],"dailyOn":false,"limitOn":true,
+        "caps":[{"min":30,"targets":["site:youtube.com"]},{"min":20,"targets":["site:example.org"]}]}"""
+
+    @Test
+    fun i64_severalBlocksBecomeOneAfterOneWait() {
+        val video = limitOn("video", "youtube.com").copy(targetPackages = setOf("com.example.video"))
+        val d = Daemon(listOf(video, limitOn("games", "example.org", 20), habitOn("mine", "x.com")))
+        runBlocking {
+            d.store.edit { w ->
+                w.copy(otherAllowance = mapOf("video" to mapOf("phone-1" to AllowanceUse(dayStartWall = d.clock.startOfLocalDayMs(), ms = 25 * min, atWall = d.clock.nowWallMs()))))
+            }
+        }
+        // What the form opens on: each one's minutes for its own targets.
+        val made = d.getJson("/api/combine?ids=video,games")
+        assertEquals("[[\"app:com.example.video\",\"site:youtube.com\"],[\"site:example.org\"]]", JsonArray(made["caps"]!!.jsonArray.map { it.jsonObject["targets"]!! }).toString())
+        assertEquals("a habit's unlock opens all of a block: that one stays apart", "Those blocks can't be one.", d.getJson("/api/combine?ids=video,mine").error())
+
+        val asked = d.postJson("/api/block", combined)
+        assertEquals(min, asked.waitMs())
+        assertEquals(3, d.store.world.value.blocks.size)
+        d.clock.mono += min
+        assertEquals(none, d.confirm(asked.token()))
+        val blocks = d.store.world.value.blocks
+        assertEquals(listOf("Screens", "Mine"), blocks.map { it.name })
+        assertEquals("the phone app comes along, though the form can't show it", setOf("com.example.video"), blocks.first().targetPackages)
+        assertEquals("what was used today stays used", 25 * min, BlockEngine().capUsedMs(d.store.world.value, blocks.first(), blocks.first().caps.first { "youtube.com" in it.sites }, d.clock))
+    }
+
+    @Test
+    fun i64_combiningIsNoWayPastALockAHardcoreBlockOrAChangeMeanwhile() {
+        val games = limitOn("games", "example.org", 20)
+        val locked = games.copy(lock = BlockLock(untilWall = TestClock().nowWallMs() + 86_400_000, setAtWall = TestClock().nowWallMs()))
+        val one = Daemon(listOf(limitOn("video", "youtube.com"), locked))
+        assertTrue(one.postJson("/api/block", combined).error().orEmpty().contains("locked"))
+        val two = Daemon(listOf(limitOn("video", "youtube.com"), games.copy(enforcementTier = EnforcementTier.HARDCORE)))
+        assertTrue(two.postJson("/api/block", combined).error().orEmpty().contains("hardcore"))
+
+        val d = Daemon(listOf(limitOn("video", "youtube.com"), games))
+        // The phone halves one during the wait: the form has the old figure, so it starts again.
+        val asked = d.postJson("/api/block", combined)
+        runBlocking { d.store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == "games") it.copy(dailyAllowanceMs = 10 * min) else it }) } }
+        d.clock.mono += min
+        assertTrue(d.confirm(asked.token()).error().orEmpty().contains("changed"))
+        assertEquals(listOf("video", "games"), d.store.world.value.blocks.map { it.id })
+        // Locked during the wait: the same.
+        val again = d.postJson("/api/block", combined)
+        assertEquals(none, d.postJson("/api/lock", """{"blockId":"video","days":1}"""))
+        d.clock.mono += min
+        assertTrue(d.confirm(again.token()).error().orEmpty().contains("locked"))
+        assertEquals(2, d.store.world.value.blocks.size)
+    }
+
+    @Test
+    fun i63_onlyWatchingWaitsAndTurningItOnDoesNot() {
+        val d = Daemon(listOf(limitOn("video", "youtube.com")))
+        val asked = d.save("video", "youtube.com", 30, ""","watch":true""")
+        assertEquals(min, asked.waitMs())
+        d.clock.mono += min
+        d.confirm(asked.token())
+        val shown = d.shown("video")
+        assertEquals("false", shown["inForce"].toString())
+        assertEquals(d.block("video")!!.watchSinceWall, shown["watchSinceWall"]!!.jsonPrimitive.long)
+        assertEquals("Watching", shown["headline"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        // The form saved again leaves since when alone; "Turn on" is at once.
+        val since = d.block("video")!!.watchSinceWall
+        d.clock.mono += min
+        assertEquals(none, d.save("video", "youtube.com", 45, ""","watch":true"""))
+        assertEquals(since, d.block("video")!!.watchSinceWall)
+        assertEquals(none, d.postJson("/api/enforce", """{"blockId":"video"}"""))
+        assertEquals("true", d.shown("video")["inForce"].toString())
+    }
+
+    @Test
+    fun i64_theBlockPageSaysWhoseMinutesRanOut() {
+        val block = limitOn("video", "youtube.com", 60).copy(targetSites = setOf("youtube.com", "example.org"), caps = listOf(TargetCap(8 * min, sites = setOf("example.org"))))
+        val d = Daemon(listOf(block))
+        runBlocking {
+            d.store.edit { w ->
+                w.copy(otherAllowance = mapOf("video" to mapOf("phone-1" to AllowanceUse(dayStartWall = d.clock.startOfLocalDayMs(), ms = 8 * min, atWall = d.clock.nowWallMs(), targets = mapOf("site:example.org" to 8 * min)))))
+            }
+        }
+        val shut = d.getJson("/api/state?site=example.org")["subject"]!!.jsonObject
+        assertEquals("true", shut["blocked"].toString())
+        assertTrue(shut.toString(), shut["why"]!!.jsonPrimitive.content.contains("8 min here"))
+        assertEquals("false", d.getJson("/api/state?site=youtube.com")["subject"]!!.jsonObject["blocked"].toString())
+        // The extension's corner clock: the site's own minutes where they end first, else the limit's.
+        runBlocking { d.store.edit { w -> w.copy(blocks = w.blocks.map { it.copy(caps = listOf(TargetCap(10 * min, sites = setOf("example.org")))) }) } }
+        fun left(host: String) = d.getJson("/ext/check?host=$host")["left"]!!.jsonObject["ms"]!!.jsonPrimitive.long
+        assertEquals(2 * min, left("example.org"))
+        assertEquals(52 * min, left("youtube.com"))
+        runBlocking { d.store.edit { w -> w.copy(blocks = listOf(block)) } }
+        val shown = d.shown("video")
+        assertEquals("the whole of it is open", "false", shown["blocking"].toString())
+        assertEquals("and some of it isn't: it goes first on the page", "true", shown["holding"].toString())
+        assertEquals("""[{"targets":["site:example.org"],"limitMs":480000,"usedMs":480000}]""", shown["caps"].toString())
+    }
+
+    @Test
+    fun i65_theCardHasTodaysMinutesAndTheFormTheEverydayOnes() {
+        val today = TestClock().epochDay()
+        val block = limitOn("video", "youtube.com", 60).copy(stepDown = StepDown(30 * min, 10 * min, fromDay = today - 7), limitByDay = mapOf(1 to 90 * min), carryHalf = true)
+        val d = Daemon(listOf(block))
+        runBlocking { d.store.edit { w -> w.copy(carry = mapOf("video" to CarryOver(today, 5 * min))) } }
+        // 15 January 2027 is a Friday: its 60, a week down, and what yesterday left.
+        val shown = d.shown("video")
+        assertEquals(55 * min, shown["allowanceMs"]!!.jsonPrimitive.long)
+        assertEquals("""{"minutes":50,"byDay":{"1":80},"stepTo":30,"stepBy":10}""", shown["daily"].toString())
+        assertEquals("10 min less each week, to 30 min", shown["stepText"]!!.jsonPrimitive.content)
+        assertEquals("a Monday has come down too", "Mon 1 h 20 min", shown["byDayText"]!!.jsonPrimitive.content)
+        // Saved as it was shown, it goes on down from where it began.
+        assertEquals(none, d.save("video", "youtube.com", 50, ""","byDay":{"1":80},"stepTo":30,"stepBy":10,"carryHalf":true"""))
+        assertEquals(block.stepDown, d.block("video")!!.stepDown)
+        assertEquals(60 * min, d.block("video")!!.dailyAllowanceMs)
     }
 }

@@ -3,8 +3,11 @@ package com.xern.xrnrule.desktop
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.SharedState
+import com.xern.xrnrule.domain.StepDown
+import com.xern.xrnrule.domain.TargetCap
 import com.xern.xrnrule.domain.World
 import java.util.concurrent.Executors
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +50,8 @@ class History(
     private val usageLog: UsageLog? = null,
     /** A laptop app's name. */
     private val appName: (String) -> String = DesktopApps::name,
+    /** What to offer a limit on. */
+    private val suggested: Suggested? = null,
     /** Runs the fetches behind the answer; the tests run them in place. */
     private val background: (() -> Unit) -> Unit = { job -> WORKER.execute(job) },
 ) {
@@ -82,6 +87,23 @@ class History(
                 val firstDay = java.time.Instant.ofEpochMilli(since).atZone(clock.zone()).toLocalDate().toEpochDay()
                 put("usage", usageWith(theirUsage?.get("usage") as? JsonObject, mine, firstDay))
                 put("usageNames", namesWith(theirUsage?.get("names") as? JsonObject, mine, appName))
+            }
+            suggested?.of(world)?.takeIf { it.isNotEmpty() }?.let { list ->
+                put(
+                    "suggestions",
+                    buildJsonArray {
+                        for (s in list) {
+                            add(
+                                buildJsonObject {
+                                    put("target", s.target)
+                                    put("name", s.target.substringAfter(':').let { if (s.target.startsWith("desk:")) appName(it) else it })
+                                    put("averageMs", s.averageMs)
+                                    put("minutes", s.limitMinutes)
+                                },
+                            )
+                        }
+                    },
+                )
             }
         }.toString()
     }
@@ -186,7 +208,7 @@ class History(
             server?.forEach { (dev, days) ->
                 (days as? JsonObject)?.forEach { (day, use) ->
                     val d = runCatching { java.time.LocalDate.parse(day).toEpochDay() }.getOrNull()
-                    if (d != null && d >= firstDay && use is JsonObject) out.getOrPut(dev) { java.util.TreeMap() }[day] = dayOf(use)
+                    if (d != null && d >= firstDay && use is JsonObject) out.getOrPut(dev) { java.util.TreeMap() }[day] = UsageLog.dayOf(use)
                 }
             }
             for ((d, use) in mine) {
@@ -194,7 +216,7 @@ class History(
                 val days = out.getOrPut(device) { java.util.TreeMap() }
                 val name = UsageLog.dayName(d)
                 val had = days[name]
-                days[name] = if (had == null) use else UsageLog.Day(larger(had.apps, use.apps), larger(had.sites, use.sites))
+                days[name] = had?.or(use) ?: use
             }
             return buildJsonObject {
                 for ((dev, days) in out) put(dev, buildJsonObject { for ((day, use) in days) put(day, UsageLog.dayJson(use)) })
@@ -209,15 +231,11 @@ class History(
             return JsonObject(out.mapValues { JsonPrimitive(it.value) })
         }
 
-        private fun dayOf(use: JsonObject): UsageLog.Day {
-            fun figures(key: String) = (use[key] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.longOrNull?.let { k to it } }?.toMap().orEmpty()
-            return UsageLog.Day(figures("apps"), figures("sites"))
-        }
-
-        private fun larger(a: Map<String, Long>, b: Map<String, Long>): Map<String, Long> =
-            (a.keys + b.keys).associateWith { maxOf(a[it] ?: 0, b[it] ?: 0) }
-
-        /** The blocks in list order, with what they block: a try names what was tried, not its block. */
+        /**
+         * The blocks in list order, with what they block: a try names what was tried, not its block.
+         * The daily limit as the shared state writes it (I65), for insights.js to say what it was on
+         * each day; [dailyMs] the everyday minutes alone, as before there were others.
+         */
         fun blocksOf(world: World): JsonElement = buildJsonArray {
             for (b in world.blocks) {
                 add(
@@ -227,7 +245,12 @@ class History(
                         put("apps", JsonArray((b.targetPackages.sorted() + b.targetDesktopApps.sorted()).map(::JsonPrimitive)))
                         put("sites", JsonArray(b.targetSites.sorted().map(::JsonPrimitive)))
                         put("except", JsonArray(b.exceptSites.sorted().map(::JsonPrimitive)))
-                        put("dailyMs", if (b.mode == BlockMode.ALLOWANCE || b.mode == BlockMode.HABIT) b.dailyAllowanceMs else 0)
+                        val daily = if (b.mode == BlockMode.ALLOWANCE || b.mode == BlockMode.HABIT) b.dailyAllowanceMs else 0
+                        put("dailyMs", daily)
+                        put("dailyAllowanceMs", daily)
+                        put("limitByDay", buildJsonObject { for ((day, ms) in b.limitByDay.toSortedMap()) put(day.toString(), ms) })
+                        b.stepDown?.let { put("stepDown", json.encodeToJsonElement(StepDown.serializer(), it)) }
+                        put("caps", json.encodeToJsonElement(ListSerializer(TargetCap.serializer()), b.caps))
                         put("perDevice", b.perDevice)
                     },
                 )

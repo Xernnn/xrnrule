@@ -42,6 +42,15 @@
   if (!host) return;
   if (v?.blocked) $("state").textContent = "Blocked";
   else if (v?.left) $("state").textContent = `${X.mmss(v.left.ms)} ${X.CLOCK_LABEL[v.left.kind] ?? "left"}${v.label ? ` · ${v.label}` : ""}`;
-  else if (v?.reachable) $("state").textContent = "No rule";
+  else if (v?.reachable) {
+    $("state").textContent = "No rule";
+    // A new block's form with this site filled in, for the user to save: the laptop's or the phone's.
+    const site = X.hostOf(tab.url);
+    if (X.onEngine(tab.url, engine) || !site.includes(".")) return; // xrnrule's own page, or a name on this network alone
+    $("limit").href = android
+      ? `intent://new?site=${encodeURIComponent(site)}#Intent;scheme=xrnrule;package=com.xern.xrnrule;end`
+      : `${engine}/#new?site=${encodeURIComponent(site)}`;
+    $("limit").hidden = false;
+  }
   else $("state").textContent = "Not blocked";
 })();

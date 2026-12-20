@@ -28,6 +28,42 @@ data class LinkDraft(
     val daily: Boolean,
 )
 
+/** I64: a group of the block's targets with minutes of its own, being edited. [key] tells rows apart while they change. */
+data class CapDraft(val key: String, val minutes: Long, val apps: Set<String> = emptySet(), val desktopApps: Set<String> = emptySet(), val sites: Set<String> = emptySet())
+
+/**
+ * I65: the day's minutes as both forms show them, and what they become. A block already going down
+ * shows what it allows [today]; saved untouched it goes on from where it was, changed it starts
+ * over from today. Minutes everywhere; [byDay] by ISO weekday.
+ */
+data class DayLimitForm(val minutes: Long, val byDay: Map<Int, Long> = emptyMap(), val stepTo: Long? = null, val stepBy: Long? = null) {
+
+    /** [block] with these minutes, [existing] being the block as it was, if there was one. */
+    fun onto(block: Block, existing: Block?, today: Long): Block {
+        if (existing != null && existing.dailyAllowanceMs > 0 && this == of(existing, today)) {
+            return block.copy(dailyAllowanceMs = existing.dailyAllowanceMs, limitByDay = existing.limitByDay, stepDown = existing.stepDown)
+        }
+        return block.copy(
+            dailyAllowanceMs = minutes * 60_000,
+            limitByDay = byDay.filterValues { it > 0 && it != minutes }.mapValues { it.value * 60_000 },
+            stepDown = if (stepTo != null && stepBy != null && stepTo > 0 && stepBy > 0) StepDown(stepTo * 60_000, stepBy * 60_000, today) else null,
+        )
+    }
+
+    companion object {
+        fun of(block: Block, today: Long): DayLimitForm {
+            // What each weekday allows in the week of today: its own minutes, gone down as far as they have.
+            fun now(day: Int, ms: Long) = block.copy(dailyAllowanceMs = ms, limitByDay = emptyMap()).limitOn(today) / 60_000
+            return DayLimitForm(
+                minutes = now(0, block.dailyAllowanceMs),
+                byDay = block.limitByDay.mapValues { (day, ms) -> now(day, ms) },
+                stepTo = block.stepDown?.let { it.toMs / 60_000 },
+                stepBy = block.stepDown?.let { it.stepMs / 60_000 },
+            )
+        }
+    }
+}
+
 /**
  * Everything the phone's new-block wizard and edit page let you set, in the form's words ("app
  * time", "manual timer", "nothing, just block it"), and the [Block] and checklist it makes. Plain
@@ -45,6 +81,8 @@ data class BlockDraft(
     val apps: Set<String> = emptySet(),
     val sites: Set<String> = emptySet(),
     val exceptSites: Set<String> = emptySet(),
+    /** I67: kinds of app, new ones included. */
+    val categories: Set<String> = emptySet(),
     /** I42: where it holds: the phone, the laptop, or both. */
     val devices: Devices = Devices.BOTH,
 
@@ -82,6 +120,24 @@ data class BlockDraft(
     val perDevice: Boolean = false,
     /** I44: with a habit and a daily limit, the habit comes first and the limit holds on top. */
     val habitFirst: Boolean = false,
+    /** I64: minutes of their own for some of the targets. */
+    val caps: List<CapDraft> = emptyList(),
+    /** I65: the minutes of some weekdays, by ISO day. */
+    val byDay: Map<Int, Long> = emptyMap(),
+    /** I65: [dailyMinutes] going down by [stepBy] a week to [stepTo]. */
+    val stepOn: Boolean = false,
+    val stepTo: Long = 15,
+    val stepBy: Long = 5,
+    val carryHalf: Boolean = false,
+
+    /** I66: free minutes in the first hour of its blocked hours; 0 = none. */
+    val windDownMinutes: Long = 0,
+    /** I63: it only watches, since when (wall ms); 0 = it blocks. */
+    val watchSinceWall: Long = 0,
+    /** I65: the local day the form is open on, which is when a limit starts going down. */
+    val today: Long = 0,
+    /** I64: blocks this one is made of, gone once it's saved ([combining]). */
+    val replaces: Set<String> = emptySet(),
 
     // ---- blocked hours, on a block with a habit or a limit (I44) ----
     val hoursOn: Boolean = false,
@@ -105,6 +161,8 @@ data class BlockDraft(
     /** I41: an unlock is so many minutes of use over the day rather than a timer. */
     val selfPaced: Boolean = false,
     val hardcore: Boolean = false,
+    /** I64: the laptop apps of the blocks this one is made of ([combining]); not shown on the phone. */
+    val combinedDesktopApps: Set<String> = emptySet(),
 ) {
     private fun isTimer(habitId: String) = habits.firstOrNull { it.id == habitId }?.kind == HabitKind.TIMER
 
@@ -198,15 +256,18 @@ data class BlockDraft(
     }
 
     /** Laptop apps are added on the laptop's page; the phone's form keeps the block's. */
-    private val laptopApps: Set<String> get() = existing?.targetDesktopApps.orEmpty()
+    private val laptopApps: Set<String> get() = existing?.targetDesktopApps ?: combinedDesktopApps
 
-    val hasTargets: Boolean get() = apps.isNotEmpty() || sites.isNotEmpty() || laptopApps.isNotEmpty()
+    val hasTargets: Boolean get() = apps.isNotEmpty() || categories.isNotEmpty() || sites.isNotEmpty() || laptopApps.isNotEmpty()
+
+    /** I66: whether it has hours whose first one could be eased into. */
+    val windDownMatters: Boolean get() = hasHours || (mode == BlockMode.SCHEDULE && (whenMode == WhenMode.SCHEDULE && timeOn || moreWindows.isNotEmpty()))
 
     /** I42: whether anything it blocks is on the devices it holds on. */
     val hasTargetsOnItsDevices: Boolean
         get() = when (devices) {
             Devices.BOTH -> hasTargets
-            Devices.PHONE -> apps.isNotEmpty() || sites.isNotEmpty()
+            Devices.PHONE -> apps.isNotEmpty() || categories.isNotEmpty() || sites.isNotEmpty()
             Devices.LAPTOP -> sites.isNotEmpty() || laptopApps.isNotEmpty()
         }
 
@@ -223,7 +284,7 @@ data class BlockDraft(
         loopOn && links.isEmpty() && tasks.none { it.text.isNotBlank() } -> "Pick or make a habit"
         focusOn && timerIds.isEmpty() -> "Pick or make a timer"
         tagOn && tags.isEmpty() -> "Scan a tag"
-        limitOn && !dailyOn && !rowOn && !opensOn -> "Set minutes a day, minutes in a row, or opens a day"
+        limitOn && !dailyOn && !rowOn && !opensOn && builtCaps().isEmpty() -> "Set minutes a day, minutes in a row, or opens a day"
         existing?.mode == BlockMode.HABIT && !hasRules -> "Pick at least one way to unlock it"
         else -> null
     }
@@ -275,14 +336,21 @@ data class BlockDraft(
     private fun builtHours(): Schedule? =
         if (hasHours) Schedule(hoursDays, if (hoursTimeOn) TimeWindow(hoursStart, hoursEnd) else null, hoursMore) else null
 
+    /** The caps that still have a target of the block's: one taken off it takes its place in them along (I64). */
+    private fun builtCaps(): List<TargetCap> = caps.map { c ->
+        TargetCap(c.minutes * 60_000, c.apps intersect apps, c.desktopApps intersect laptopApps, c.sites intersect sites)
+    }.filter { it.ms > 0 && it.keys.isNotEmpty() }
+
     /** The block this form describes: a new one with [id], or [existing] with its settings replaced. */
     fun toBlock(id: String, autoName: String): Block {
         val mode = mode
         val limited = limitOn && (mode == BlockMode.ALLOWANCE || mode == BlockMode.HABIT)
         val base = existing ?: Block(id = id, name = "", trigger = builtTrigger(), state = BlockState.ARMED)
-        return base.copy(
+        val built = base.copy(
             name = name.trim().ifEmpty { autoName },
             targetPackages = apps,
+            targetCategories = categories,
+            targetDesktopApps = laptopApps,
             targetSites = sites,
             exceptSites = exceptSites.filterTo(mutableSetOf()) { e -> sites.any { Sites.matches(e, it) } },
             devices = devices,
@@ -290,7 +358,13 @@ data class BlockDraft(
             reward = (existing?.reward ?: Reward()).copy(unlockDurationMs = unlockMinutes * 60_000),
             schedule = builtSchedule(),
             mode = mode,
-            dailyAllowanceMs = if (limited && dailyOn) dailyMinutes * 60_000 else 0,
+            dailyAllowanceMs = 0, // below, with the days it differs on
+            limitByDay = emptyMap(),
+            stepDown = null,
+            carryHalf = limited && dailyOn && !perDevice && carryHalf,
+            caps = if (limited) builtCaps() else emptyList(),
+            windDownMs = if (windDownMatters) windDownMinutes * 60_000 else 0,
+            watchSinceWall = watchSinceWall,
             sessionMs = if (limited && rowOn) rowMinutes * 60_000 else 0,
             sessionBreakMs = if (limited && rowOn) rowBreakMinutes * 60_000 else 0,
             opensPerDay = if (limited && opensOn) opensPerDay else 0,
@@ -302,6 +376,8 @@ data class BlockDraft(
             selfPaced = mode == BlockMode.HABIT && selfPaced,
             enforcementTier = if (hardcore) EnforcementTier.HARDCORE else EnforcementTier.SOFT,
         )
+        if (!limited || !dailyOn) return built
+        return DayLimitForm(dailyMinutes, byDay, stepTo.takeIf { stepOn }, stepBy.takeIf { stepOn }).onto(built, existing, today)
     }
 
     /**
@@ -360,11 +436,77 @@ data class BlockDraft(
     fun onto(stored: Block): BlockDraft = copy(existing = stored)
 
     companion object {
-        /** The form for [existing] (null: a new block) and its checklist [items]. */
-        fun of(existing: Block?, items: List<ChecklistItem>, habits: List<Habit>): BlockDraft {
+        /** I64: whether [block] can be one of those made into one: a habit's unlock opens all of a block, so it stays apart. */
+        fun combinable(block: Block): Boolean = block.mode == BlockMode.ALLOWANCE || block.mode == BlockMode.SCHEDULE
+
+        /**
+         * I64: the form for one block in place of [blocks]: every target, each block's minutes as a
+         * cap on its own targets, under the minutes of the one that covers them all, if one does.
+         * A cap is the same every day, so one whose minutes differ by weekday gets its fewest.
+         * Hours they agree on are the new block's; where they differ, whoever saves it picks.
+         */
+        fun combining(blocks: List<Block>, habits: List<Habit>, today: Long = 0): BlockDraft {
+            fun targets(b: Block) = b.targetPackages.map { "app:$it" } + b.targetDesktopApps.map { "desk:$it" } + b.targetSites.map { "site:$it" }
+            val everything = blocks.flatMap(::targets).toSet()
+            val whole = blocks.firstOrNull { it.dailyAllowanceMs > 0 && targets(it).containsAll(everything) }
+            val parts = blocks.filter { it.id != whole?.id && it.dailyAllowanceMs > 0 }
+            val hours = blocks.mapNotNull { if (it.mode == BlockMode.SCHEDULE) it.schedule else it.blockedHours }.distinct().singleOrNull()
+            fun fewest(b: Block): Long {
+                val own = b.limitByDay.filter { (day, ms) -> day in 1..7 && ms > 0 }.values
+                val least = (if (own.size < 7) own + b.dailyAllowanceMs else own).min()
+                return b.copy(dailyAllowanceMs = least, limitByDay = emptyMap()).limitOn(today)
+            }
+            // A host is left alone only where every block on it leaves it alone (I31).
+            val except = blocks.flatMap { it.exceptSites }.toSet().filterTo(mutableSetOf()) { host -> blocks.none { it.coversSite(host) } }
+            val limit = whole?.let { DayLimitForm.of(it, today) }
+            // What a block had for some of its targets stays inside the minutes made of it; of two for the same ones, the fewer.
+            val ownCaps = blocks.flatMap { it.caps }.filter { it.ms > 0 && it.keys.isNotEmpty() }.groupBy { it.keys }.values
+                .map { same -> same.minBy { it.ms } }
+                .filter { c -> parts.none { targets(it).toSet() == c.keys && fewest(it) <= c.ms } }
+                .mapIndexed { i, c -> CapDraft("own$i", c.ms / 60_000, c.apps, c.desktopApps, c.sites) }
+            val draft = BlockDraft(
+                habits = habits,
+                name = whole?.name ?: "",
+                apps = blocks.flatMapTo(linkedSetOf()) { it.targetPackages },
+                categories = blocks.flatMapTo(linkedSetOf()) { it.targetCategories },
+                sites = blocks.flatMapTo(linkedSetOf()) { it.targetSites },
+                exceptSites = except,
+                devices = blocks.map { it.devices }.distinct().singleOrNull() ?: Devices.BOTH,
+                limitOn = whole != null || parts.isNotEmpty(),
+                dailyOn = whole != null,
+                dailyMinutes = limit?.minutes ?: 30,
+                byDay = limit?.byDay.orEmpty(),
+                stepOn = limit?.stepTo != null,
+                stepTo = limit?.stepTo ?: 15,
+                stepBy = limit?.stepBy ?: 5,
+                carryHalf = whole?.carryHalf == true,
+                caps = parts.map { CapDraft(it.id, fewest(it) / 60_000, it.targetPackages, it.targetDesktopApps, it.targetSites) } + ownCaps,
+                hardcore = blocks.any { it.enforcementTier == EnforcementTier.HARDCORE },
+                today = today,
+                replaces = blocks.mapTo(linkedSetOf()) { it.id },
+                combinedDesktopApps = blocks.flatMapTo(linkedSetOf()) { it.targetDesktopApps },
+            )
+            if (hours == null) return draft
+            return if (draft.hasRules) {
+                draft.copy(
+                    hoursOn = true, hoursDays = hours.activeDays, hoursTimeOn = hours.activeWindow != null,
+                    hoursStart = hours.activeWindow?.startMinuteOfDay ?: (9 * 60), hoursEnd = hours.activeWindow?.endMinuteOfDay ?: (17 * 60),
+                    hoursMore = hours.moreWindows,
+                )
+            } else {
+                draft.copy(
+                    whenMode = WhenMode.SCHEDULE, scheduleDays = hours.activeDays, timeOn = hours.activeWindow != null,
+                    startMinute = hours.activeWindow?.startMinuteOfDay ?: (9 * 60), endMinute = hours.activeWindow?.endMinuteOfDay ?: (17 * 60),
+                    moreWindows = hours.moreWindows,
+                )
+            }
+        }
+
+        /** The form for [existing] (null: a new block) and its checklist [items], opened on local day [today]. */
+        fun of(existing: Block?, items: List<ChecklistItem>, habits: List<Habit>, today: Long = 0): BlockDraft {
             // A new block's unlock counts use, so leaving the app doesn't spend it. Not the field's
             // default: that would count for every block already made.
-            if (existing == null) return BlockDraft(habits = habits, selfPaced = true)
+            if (existing == null) return BlockDraft(habits = habits, selfPaced = true, today = today)
             val trigger = existing.trigger
             val hadTimer = existing.mode == BlockMode.HABIT && (trigger.type == TriggerType.TIMER || trigger.type == TriggerType.COMBINED)
             val timerMinutes = trigger.requiredAmount / 60_000
@@ -383,6 +525,7 @@ data class BlockDraft(
                 LinkDraft(it.id, id, habit?.name ?: it.text, it.linkedDay == LinkedDay.YESTERDAY, it.countsGoal, daily = habit?.let(::isDaily) ?: !it.countsGoal)
             }
             val limit = existing.takeIf { it.hasLimit }
+            val dayLimit = limit?.takeIf { it.dailyAllowanceMs > 0 }?.let { DayLimitForm.of(it, today) }
             val hours = existing.blockedHours
             val schedule = existing.schedule
             val whenMode = when {
@@ -413,7 +556,17 @@ data class BlockDraft(
                 opensOn = limit != null && limit.opensPerDay > 0,
                 opensPerDay = limit?.opensPerDay?.takeIf { it > 0 } ?: 3,
                 openWaitS = limit?.openWaitS ?: 0,
-                dailyMinutes = limit?.dailyAllowanceMs?.takeIf { it > 0 }?.div(60_000) ?: 30,
+                dailyMinutes = dayLimit?.minutes ?: 30,
+                byDay = dayLimit?.byDay.orEmpty(),
+                stepOn = dayLimit?.stepTo != null,
+                stepTo = dayLimit?.stepTo ?: 15,
+                stepBy = dayLimit?.stepBy ?: 5,
+                carryHalf = existing.carryHalf,
+                caps = existing.caps.mapIndexed { i, c -> CapDraft("cap$i", c.ms / 60_000, c.apps, c.desktopApps, c.sites) },
+                categories = existing.targetCategories,
+                windDownMinutes = existing.windDownMs / 60_000,
+                watchSinceWall = existing.watchSinceWall,
+                today = today,
                 rowOn = limit?.hasRowRule == true,
                 rowMinutes = limit?.takeIf { it.hasRowRule }?.sessionMs?.div(60_000) ?: 15,
                 rowBreakMinutes = limit?.takeIf { it.hasRowRule }?.sessionBreakMs?.div(60_000) ?: 15,
@@ -481,8 +634,48 @@ fun World.withBlock(block: Block, items: List<ChecklistItem>): World {
         checklist = if (items.isEmpty()) checklist - block.id else checklist + (block.id to items),
         credits = if (habit) credits else credits - block.id,
         sessions = if (habit) sessions else sessions - block.id,
+        // A lockdown block given other rules isn't locked down any more (I21).
+        lockdowns = if (old?.mode == BlockMode.LOCKDOWN && block.mode != BlockMode.LOCKDOWN) lockdowns - block.id else lockdowns,
         progress = if (old != null) progress.withModeChange(old, block) else progress,
     )
+}
+
+/**
+ * I64: [block] in place of the blocks [replaced], which had used what they had of today: the new
+ * one starts from there, on every device together, or making them one would give the day back.
+ * A block's use goes to its whole ([BlockDraft.combining]'s covering block, else them all added up)
+ * and to a target of the cap made of it: what its own caps had used to one of theirs, the rest to
+ * one outside them. Two blocks that counted the same target counted the same minutes.
+ */
+fun World.withCombined(engine: BlockEngine, block: Block, replaced: Set<String>, clock: Clock): World {
+    val gone = blocks.filter { it.id in replaced }
+    val used = gone.associate { it.id to (if (it.hasLimit) engine.allowanceUsedMs(this, it, clock) else 0) }
+    fun targets(b: Block) = TargetCap(0, b.targetPackages, b.targetDesktopApps, b.targetSites).keys
+    val all = targets(block)
+    val whole = gone.firstOrNull { it.hasLimit && targets(it).containsAll(all) }
+    val byTarget = mutableMapOf<String, Long>()
+    fun count(key: String, ms: Long) {
+        byTarget[key] = maxOf(byTarget[key] ?: 0, ms)
+    }
+    for (b in gone) {
+        val inCaps = b.caps.associate { it.keys to engine.capUsedMs(this, b, it, clock) }
+        for ((keys, ms) in inCaps) keys.firstOrNull { it in all }?.let { count(it, ms) }
+        if (b.id == whole?.id) continue
+        val made = block.caps.filter { it.keys.containsAll(targets(b)) || targets(b).containsAll(it.keys) }.maxByOrNull { it.keys.size } ?: continue
+        val mine = made.keys.filter { it in targets(b) }
+        val key = mine.firstOrNull { k -> inCaps.keys.none { k in it } } ?: mine.firstOrNull() ?: continue
+        val rest = (used[b.id] ?: 0) - inCaps.values.sum()
+        if (rest > 0) count(key, rest + if (inCaps.keys.any { key in it }) byTarget[key] ?: 0 else 0)
+    }
+    val place = blocks.indexOfFirst { it.id in replaced }
+    val without = replaced.fold(this) { w, id -> w.deleteBlock(id) }
+    val put = without.blocks.toMutableList().apply { add(place.coerceIn(0, size), block) }
+    val progress = HabitProgress(
+        blockId = block.id, windowStart = clock.startOfLocalDayMs(), lastUpdated = clock.nowMonotonicMs(),
+        opens = gone.maxOfOrNull { if (it.hasLimit) engine.opensUsed(this, it, clock) else 0 } ?: 0,
+        targetMs = byTarget,
+    ).withLimitUsed(block, whole?.let { used[it.id] } ?: used.values.sum())
+    return without.copy(blocks = put, progress = without.progress + (block.id to progress))
 }
 
 /** The progress map once [old] became [new]: its count moves with its mode (I44). */

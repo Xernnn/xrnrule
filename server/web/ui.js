@@ -73,6 +73,7 @@ const PATHS = {
   blocked: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9C4.63 15.55 4 13.85 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1C19.37 8.45 20 10.15 20 12c0 4.42-3.58 8-8 8z",
   fire: "M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z",
   nfc: "M20 2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 18H4V4h16v16zM18 6h-5c-1.1 0-2 .9-2 2v2.28c-.6.35-1 .98-1 1.72 0 1.1.9 2 2 2s2-.9 2-2c0-.74-.4-1.38-1-1.72V8h3v8H8V8h2V6H6v12h12V6z",
+  eye: "M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z",
   sun: "M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58c-.39-.39-1.03-.39-1.41 0-.39.39-.39 1.03 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37c-.39-.39-1.03-.39-1.41 0-.39.39-.39 1.03 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0 .39-.39.39-1.03 0-1.41l-1.06-1.06zm1.06-10.96c.39-.39.39-1.03 0-1.41-.39-.39-1.03-.39-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36c.39-.39.39-1.03 0-1.41-.39-.39-1.03-.39-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z",
 };
 
@@ -389,15 +390,25 @@ export function deviceIcon(device, cls = "") {
   return icon(device === "phone" ? "phone" : device === "laptop" ? "laptop" : "devices", `dev ${cls}`.trim());
 }
 
+/** I67: the kinds of phone app a block can name, as the domain's AppKind. */
+export const KINDS = { game: "Games", social: "Social", video: "Video", audio: "Music & audio", news: "News" };
+/** "Games, Social": a block's kinds of app, in that order; one this page doesn't know yet by its id. */
+export function kindNames(ids = []) {
+  const known = Object.keys(KINDS);
+  const place = (id) => (known.includes(id) ? known.indexOf(id) : known.length);
+  return [...ids].sort((a, b) => place(a) - place(b) || a.localeCompare(b)).map((id) => KINDS[id] ?? id).join(", ");
+}
+
 /**
  * What a block covers, a part per kind, for its icons' title (coverText): its sites, how many phone apps
- * (the pages know their count, not their names), its laptop apps, and what it leaves alone.
+ * (the pages know their count, not their names), its laptop apps, its [kinds] of app, and what it leaves alone.
  */
-export function coverParts({ sites = [], phoneApps = 0, laptopApps = [], except = [] }) {
+export function coverParts({ sites = [], phoneApps = 0, laptopApps = [], kinds = [], except = [] }) {
   return [
     sites.length > 0 && { kind: "site", text: sites.join(", ") },
     phoneApps > 0 && { kind: "phone", text: `${phoneApps} app${phoneApps === 1 ? "" : "s"}` },
     laptopApps.length > 0 && { kind: "laptop", text: laptopApps.join(", ") },
+    kinds.length > 0 && { kind: "kinds", text: kindNames(kinds) },
     except.length > 0 && { kind: "except", text: `except ${except.join(", ")}` },
   ].filter(Boolean);
 }
@@ -416,9 +427,48 @@ export function ago(ms) {
   return `${Math.floor(m / 1440)} d`;
 }
 
-/** A device's last check-in, "● Phone 2 min": the dot green while fresh, amber after half an hour. */
-export function checkIn(label, agoMs) {
-  return h("span", { class: `checkin${agoMs > 30 * 60_000 ? " stale" : ""}` }, label, " ", h("b", {}, ago(agoMs)));
+/** A device's last check-in, "● Phone 2 min 0.12.0": the dot green while fresh, amber after half an hour; its app's [version] small, where it's known. */
+export function checkIn(label, agoMs, version = null) {
+  return h("span", { class: `checkin${agoMs > 30 * 60_000 ? " stale" : ""}` }, label, " ", h("b", {}, ago(agoMs)), version && h("small", {}, version));
+}
+
+/**
+ * I65: the daily limit of a [block] on local day [epochDay], before anything carried over
+ * (Model.kt limitOn): the weekday's minutes or the everyday ones, less a step for each whole week
+ * since it began going down, never below where it goes. 0: no daily limit. The engine, this and
+ * xrnhub's daybook.py run the same cases (docs/limit-cases.json).
+ */
+export function limitOn(block, epochDay) {
+  const everyday = block.dailyAllowanceMs ?? 0;
+  if (everyday <= 0) return 0;
+  const weekday = ((((epochDay + 3) % 7) + 7) % 7) + 1; // day 0 was a Thursday
+  const own = block.limitByDay?.[weekday] ?? 0;
+  const base = own > 0 ? own : everyday;
+  const step = block.stepDown;
+  if (!step || !(step.stepMs > 0)) return base;
+  const weeks = Math.max(0, Math.trunc((epochDay - step.fromDay) / 7));
+  return Math.max(base - Math.min(base, weeks * step.stepMs), Math.min(base, Math.max(step.toMs, 60_000)));
+}
+
+/** I59: what was done to a block's rules, in the phone's words (BlockTexts.ruleChange). */
+export function ruleChange(what, ms = 0) {
+  switch (what) {
+    case "add": return "Added";
+    case "delete": return "Deleted";
+    case "off": return ms > 0 ? `Off for ${span(ms)}` : "Turned off";
+    case "on": return "Turned on";
+    case "watch": return "Watching only";
+    case "lock": return ms > 0 ? `Locked for ${span(ms)}` : "Locked";
+    case "unlock": return "Unlocked early";
+    case "ease": return "Made easier";
+    default: return "Changed";
+  }
+}
+
+/** "3 days", "14 h", "20 min": a length of more than a day by the day. */
+function span(ms) {
+  const hours = Math.floor((ms + 30 * 60_000) / 3_600_000);
+  return hours >= 36 ? `${Math.floor((hours + 12) / 24)} days` : hours >= 2 ? `${hours} h` : duration(ms);
 }
 
 /** "1 h 05", "25 min", "0 min": a duration in whole minutes. */

@@ -13,7 +13,36 @@ import java.time.temporal.ChronoUnit
 data class AppUsage(val packageName: String, val label: String, val foregroundMs: Long)
 
 /** [hourlyMs]: foreground time in each of the day's 24 local hours. */
-data class DayUsage(val date: LocalDate, val totalMs: Long, val apps: List<AppUsage>, val hourlyMs: List<Long> = emptyList())
+data class DayUsage(
+    val date: LocalDate,
+    val totalMs: Long,
+    val apps: List<AppUsage>,
+    val hourlyMs: List<Long> = emptyList(),
+    val marks: DayMarks? = null,
+)
+
+/**
+ * How often the phone was unlocked in a day, and the moments it was first and last in use (wall
+ * ms, 0 = not at all). The first counts from [MORNING]: use past midnight belongs to the night
+ * before. The last is the calendar day's.
+ */
+data class DayMarks(val pickups: Int = 0, val firstMs: Long = 0, val lastMs: Long = 0) {
+    companion object {
+        const val MORNING = 4
+
+        /** [date]'s, from the spells of use ([spans], from to) and the unlocks around it. */
+        fun of(date: LocalDate, zone: ZoneId, spans: List<Pair<Long, Long>>, unlocks: List<Long>): DayMarks {
+            val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+            val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val morning = date.atTime(MORNING, 0).atZone(zone).toInstant().toEpochMilli()
+            return DayMarks(
+                pickups = unlocks.count { it in start until end },
+                firstMs = spans.filter { (from, to) -> to > morning && from < end }.minOfOrNull { maxOf(it.first, morning) } ?: 0,
+                lastMs = spans.filter { (from, to) -> to > start && from < end }.maxOfOrNull { minOf(it.second, end - 1) } ?: 0,
+            )
+        }
+    }
+}
 
 /**
  * Per-app foreground time, the same thing Digital Wellbeing reports, rebuilt from raw
@@ -40,6 +69,9 @@ object ScreenTime {
         val queryStart = bounds.first() - LOOKBACK_MS
         val excluded = ALWAYS_EXCLUDED + homePackages(context)
 
+        val spans = ArrayList<Pair<Long, Long>>()
+        val unlocks = ArrayList<Long>()
+        val wakes = ArrayList<Long>()
         val perDay = List(days) { HashMap<String, Long>() }
         val perHour = List(days) { LongArray(24) }
         fun creditHours(from: Long, to: Long) {
@@ -64,6 +96,7 @@ object ScreenTime {
         val shielded = shieldSpans?.read().orEmpty()
         fun credit(pkg: String, from: Long, to: Long) {
             if (pkg in excluded || to <= from) return
+            spans += from to to
             val (its, shield) = ShieldSpans.split(from, to, shielded[pkg].orEmpty())
             its.forEach { (a, b) -> creditTo(pkg, a, b) }
             shield.forEach { (a, b) -> creditTo(context.packageName, a, b) }
@@ -85,6 +118,10 @@ object ScreenTime {
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
+            when (e.eventType) {
+                UsageEvents.Event.KEYGUARD_HIDDEN -> unlocks += e.timeStamp
+                UsageEvents.Event.SCREEN_INTERACTIVE -> wakes += e.timeStamp
+            }
             val pkg = e.packageName ?: continue
             val cls = e.className.orEmpty()
             val ts = e.timeStamp
@@ -113,18 +150,20 @@ object ScreenTime {
             }
         }
         closeAll(now)
+        // A phone with no lock screen never hides one: its screen coming on is the pickup then.
+        val pickups = unlocks.ifEmpty { wakes }
 
         val labels = HashMap<String, String>()
         return dates.mapIndexed { d, date ->
             val apps = perDay[d].entries
                 .map { (pkg, ms) -> AppUsage(pkg, labels.getOrPut(pkg) { InstalledApps.labelFor(context, pkg) }, ms) }
                 .sortedByDescending { it.foregroundMs }
-            DayUsage(date, apps.sumOf { it.foregroundMs }, apps, perHour[d].toList())
+            DayUsage(date, apps.sumOf { it.foregroundMs }, apps, perHour[d].toList(), DayMarks.of(date, zone, spans, pickups))
         }
     }
 
     /** Launchers: Digital Wellbeing doesn't count time on the home screen as app usage. */
-    private fun homePackages(context: Context): Set<String> {
+    internal fun homePackages(context: Context): Set<String> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         @Suppress("DEPRECATION")
         return context.packageManager.queryIntentActivities(intent, 0)

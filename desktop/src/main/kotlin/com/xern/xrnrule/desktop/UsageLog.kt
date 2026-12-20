@@ -5,9 +5,12 @@ import com.xern.xrnrule.domain.Sites
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -26,10 +29,34 @@ import kotlinx.serialization.json.put
  */
 class UsageLog(private val file: File, private val clock: Clock, private val holdBackMs: Long = IdleWatch.IDLE_MS) {
 
-    /** A day's time: app id -> ms, host -> ms. A site's time is part of its browser's. */
+    /**
+     * A day's time: app id -> ms, host -> ms. A site's time is part of its browser's. [hours]: the
+     * time in use in each hour of the day's clock, whatever was in front (twice over in the hour a
+     * clock set back repeats). [first]: when it was first in use from [MORNING] on, before which a
+     * use belongs to the night before; [last]: the last moment of use before midnight; 0 = none.
+     * [pickups]: how often it was unlocked, which only the phone counts.
+     */
     @Serializable
-    data class Day(val apps: Map<String, Long> = emptyMap(), val sites: Map<String, Long> = emptyMap()) {
+    data class Day(
+        val apps: Map<String, Long> = emptyMap(),
+        val sites: Map<String, Long> = emptyMap(),
+        val hours: Map<Int, Long> = emptyMap(),
+        val first: Long = 0,
+        val last: Long = 0,
+        val pickups: Long = 0,
+    ) {
         val totalMs: Long get() = apps.values.sum()
+
+        /** Both counts of one day: each figure the larger, the first use the earlier, the last the later. */
+        fun or(other: Day): Day = Day(
+            larger(apps, other.apps), larger(sites, other.sites), larger(hours, other.hours),
+            first = listOf(first, other.first).filter { it > 0 }.minOrNull() ?: 0,
+            last = maxOf(last, other.last),
+            pickups = maxOf(pickups, other.pickups),
+        )
+
+        private fun <K> larger(a: Map<K, Long>, b: Map<K, Long>): Map<K, Long> =
+            (a.keys + b.keys).associateWith { maxOf(a[it] ?: 0, b[it] ?: 0) }
     }
 
     @Serializable
@@ -183,7 +210,7 @@ class UsageLog(private val file: File, private val clock: Clock, private val hol
         save()
     }
 
-    /** Adds [fromMono]..[toMono] of [t] to [days], each part to the local day it fell on. */
+    /** Adds [fromMono]..[toMono] of [t] to [days], each part to the local day and hour it fell on. */
     private fun add(days: MutableMap<Long, Day>, t: Target, fromMono: Long, toMono: Long, nowMono: Long) {
         if (toMono <= fromMono) return
         val offset = clock.nowWallMs() - nowMono
@@ -191,15 +218,23 @@ class UsageLog(private val file: File, private val clock: Clock, private val hol
         val end = toMono + offset
         val zone = clock.zone()
         while (cursor < end) {
-            val date = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate()
+            val at = Instant.ofEpochMilli(cursor).atZone(zone)
+            val date = at.toLocalDate()
             val nextMidnight = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val slice = minOf(end, nextMidnight) - cursor
+            // By the instant, not the clock: on a day the clocks change, the hour after 01:59 may be 01:00 or 03:00.
+            val nextHour = at.truncatedTo(ChronoUnit.HOURS).toInstant().toEpochMilli() + 3_600_000
+            val until = minOf(end, nextMidnight, nextHour)
+            val slice = until - cursor
+            val morning = date.atTime(MORNING, 0).atZone(zone).toInstant().toEpochMilli()
             val day = days[date.toEpochDay()] ?: Day()
-            days[date.toEpochDay()] = Day(
+            days[date.toEpochDay()] = day.copy(
                 apps = day.apps + (t.app to (day.apps[t.app] ?: 0) + slice),
                 sites = if (t.site == null) day.sites else day.sites + (t.site to (day.sites[t.site] ?: 0) + slice),
+                hours = day.hours + (at.hour to (day.hours[at.hour] ?: 0) + slice),
+                first = if (until <= morning) day.first else maxOf(cursor, morning).let { if (day.first > 0) minOf(day.first, it) else it },
+                last = maxOf(day.last, minOf(until, nextMidnight - 1)),
             )
-            cursor += slice
+            cursor = until
         }
     }
 
@@ -223,6 +258,9 @@ class UsageLog(private val file: File, private val clock: Clock, private val hol
         /** As long as the server and the event log keep. */
         const val KEEP_DAYS = 120L
 
+        /** The hour a day's first use counts from: up past midnight isn't an early morning. */
+        const val MORNING = 4
+
         /** Longer between two ticks is a sleep, as the daemon's tick takes it. */
         const val GAP_MS = 10_000L
 
@@ -232,6 +270,29 @@ class UsageLog(private val file: File, private val clock: Clock, private val hol
         fun dayJson(use: Day): JsonObject = buildJsonObject {
             put("apps", buildJsonObject { for ((k, ms) in use.apps.toSortedMap()) put(k, ms) })
             put("sites", buildJsonObject { for ((k, ms) in use.sites.toSortedMap()) put(k, ms) })
+            if (use.hours.isNotEmpty()) put("hours", buildJsonObject { for ((hour, ms) in use.hours.toSortedMap()) put(hour.toString(), ms) })
+            if (use.first > 0 || use.last > 0 || use.pickups > 0) {
+                put(
+                    "day",
+                    buildJsonObject {
+                        if (use.pickups > 0) put("pickups", use.pickups)
+                        if (use.first > 0) put("first", use.first)
+                        if (use.last > 0) put("last", use.last)
+                    },
+                )
+            }
+        }
+
+        /** [dayJson] read back, whatever else the server keeps beside it left out. */
+        fun dayOf(use: JsonObject): Day {
+            fun number(of: JsonObject?, key: String) = (of?.get(key) as? JsonPrimitive)?.longOrNull
+            fun figures(key: String) = (use[key] as? JsonObject)?.let { map -> map.keys.mapNotNull { k -> number(map, k)?.let { k to it } } }.orEmpty().toMap()
+            val day = use["day"] as? JsonObject
+            return Day(
+                figures("apps"), figures("sites"),
+                figures("hours").mapNotNull { (hour, ms) -> hour.toIntOrNull()?.let { it to ms } }.toMap(),
+                number(day, "first") ?: 0, number(day, "last") ?: 0, number(day, "pickups") ?: 0,
+            )
         }
 
         /** A `POST /usage` body for [days], with the names of their apps where [name] knows one. */

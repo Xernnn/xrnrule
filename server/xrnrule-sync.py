@@ -17,11 +17,15 @@ password signs in to each of them).
                               412 if someone wrote first: re-read, merge, try again
                               503 if the stored file can't be read: never an empty document, which
                               a device would take as everything deleted (contract I45)
-    GET  /devices             when each device last checked in (X-Device), for the status page
-    POST /events              {"events": [{"t": "blocked"|"habit"|"unlock"|"bought"|"break", "at": ms, ...}]} from a
-                              device's local log (X-Device); duplicates are dropped, and so is
-                              one stamped more than a day ahead of this server. 120 days kept,
-                              and at most EVENTS_MAX of them
+    GET  /devices             when each device last checked in (X-Device), for the status page:
+                              {device: ms}; with ?versions=1, {"devices": {device: ms}, "versions":
+                              {device: the app version it last named (X-Version)}}
+    POST /events              {"events": [{"t": "blocked"|"habit"|"unlock"|"bought"|"break"|"rule"|"would",
+                              "at": ms, ...}]} from a device's local log (X-Device); duplicates are
+                              dropped, and so is one stamped more than a day ahead of this server.
+                              "rule" is a block's rules changed, "what" one of RULE_CHANGES; "would",
+                              a try at what an only watching block would have blocked. 120 days
+                              kept, and at most EVENTS_MAX of them
     GET  /events?since=MS     those events, for the weekly review in the habits web app
     GET  /limits              each block's daily limit use per device and day, as the devices'
                               writes of /state said it (its `allowance`), for the history pages:
@@ -29,8 +33,15 @@ password signs in to each of them).
     POST /usage               {"days": {"YYYY-MM-DD": {"apps": {app id: ms}, "sites": {host: ms}}},
                               "names": {app id: name}}: a device's screen time (X-Device), the laptop's
                               (docs/laptop-screen-time.md). For each device, day and app or site the
-                              largest figure stays: a day's use only grows. 120 days kept
-    GET  /usage?since=DAY     {"usage": {device: {day: {"apps": {...}, "sites": {...}}}}, "names": {...}}
+                              largest figure stays: a day's use only grows. A day may also have
+                              "hours": {"0".."23": ms in use in that hour}, the largest kept too, and
+                              "day": {"pickups": n, "first": ms, "last": ms}: how often it was unlocked,
+                              and when it was first and last in use. 120 days kept
+    GET  /usage?since=DAY     {"usage": {device: {day: {"apps": {...}, "sites": {...}}}}, "names": {...}},
+                              and a day's "hours" and "day" where a device sent them
+    GET  /usage/months        {"months": {device: {"YYYY-MM": {"apps": {...}, "sites": {...}, "days": n}}},
+                              "names": {...}}: each month whole, the days still kept and those that
+                              aged out alike. Months stay for good
     GET  /icons               the blocked apps' and sites' logos kept here, for the pages:
                               {"site:reddit.com" | "app:<package>" | "desk:<laptop app id>": the first
                               12 hex of its SHA-256}
@@ -49,6 +60,11 @@ password signs in to each of them).
                               own updater fetches them), the phone app's app.json and .apk with it
     GET  /, /status.js, ...   a read-only status page (static files; the data needs a login)
     HEAD                      any GET above, answered without its body
+
+Each user's files sit in <data>/users/<user>: state.json, whose last 14 daily copies are in backups/,
+and events.jsonl, usage.json, hours.json, months.json and limits.json, whose last 14 are in copies/,
+gzipped. To go back to one, stop the service and
+`gunzip -c copies/events-2026-12-20.jsonl.gz > events.jsonl`.
 
 The devices send Basic auth with every request, or a device token, `Authorization: Bearer
 xrndev_...`: a login of its own for one device and the services it names, which the server's owner
@@ -101,25 +117,39 @@ FAIL_DELAY_S = 2  # after a wrong password, as Radicale does
 AUTH_CACHE_S = 600  # a bcrypt check costs ~0.3s on a phone; don't pay it per request
 MAX_WAIT_S = 55
 GONE_CHECK_S = 1  # how often a long-poll that hears nothing looks whether its caller is still there
-BACKUP_DAYS = 14  # daily copies of each user's state, next to it in backups/
+BACKUP_DAYS = 14  # daily copies of each user's state, next to it in backups/, and of the rest in copies/
 FAIL_LIMIT = 10  # wrong logins from one address within FAIL_WINDOW_S, then 429 until they age out
 FAIL_WINDOW_S = 15 * 60
 SEEN_WRITE_S = 60  # devices.json is rewritten at most this often per user
+APP_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}")  # X-Version: "0.12.0"
+VERSIONS_MAX = 50  # devices whose version is kept
 EVENTS_KEEP_DAYS = 120
 EVENTS_AHEAD_MS = 86400 * 1000  # an event stamped further ahead of this server's clock is no time at all
 # The most events kept for one user, oldest dropped first: some 400 a day for the 120 days, about
 # 5 MB of file and 30 MB here, where a device could otherwise send 8 MB a batch without end.
 EVENTS_MAX = 50000
-EVENT_TYPES = {"blocked", "habit", "unlock", "bought", "break"}
+EVENT_TYPES = {"blocked", "habit", "unlock", "bought", "break", "rule", "would"}
+# What a "rule" event says was done to a block's rules.
+RULE_CHANGES = {"add", "delete", "off", "on", "watch", "lock", "unlock", "ease", "edit"}
 LIMITS_WRITE_S = 60  # limits.json is rewritten at most this often per user
 LIMITS_MAX_KEYS = 200  # blocks, devices per block: more than any real state has
 USAGE_WRITE_S = 300  # usage.json is rewritten at most this often per user; devices send today's again
 USAGE_MAX_KEYS = 500  # apps, and sites, a device a day: far more than anyone visits
 USAGE_MAX_MS = 25 * 3600 * 1000  # the most one app can have in a day (25 h: the day clocks go back)
 USAGE_MAX_NAMES = 2000
+USAGE_HOUR = re.compile(r"1?[0-9]|2[0-3]")
+USAGE_HOUR_MAX_MS = 2 * 3600 * 1000  # an hour of the day comes twice when the clocks go back
+USAGE_MAX_PICKUPS = 10000
+# The months screen time is added up into once its days age out are kept for good, so each holds only
+# so much: its largest apps and sites. A month is some 24 KB at the very most, and a tenth of that
+# as a rule; MONTHS_MAX of them, every device's together, are 25 years of a phone and a laptop.
+MONTH_MAX_KEYS = 300
+MONTHS_MAX = 600
+MONTH_MAX_MS = 31 * USAGE_MAX_MS
 USAGE_APP = re.compile(r"[A-Za-z0-9._ +-]{1,200}")  # a phone package or a laptop app id
 USAGE_HOST = re.compile(r"[a-z0-9.-]{1,253}")
 USAGE_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+USAGE_MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 # Logos of what blocks name, sent by the devices for the pages (GET/PUT /icons). An icon of 96-128 px
 # is a few KB; the most a user keeps, 400 of the largest, is some 25 MB.
 ICON_MAX = 64 * 1024
@@ -155,6 +185,8 @@ checking = {}  # client address -> how many of its logins are being checked righ
 seen_lock = threading.Lock()
 seen = {}  # user -> {device: epoch ms of its last request}, mirrored to devices.json
 seen_written = {}  # user -> time.monotonic() of the last devices.json write
+versions = {}  # user -> {device: the app version it last named}, mirrored to versions.json
+versions_dirty = set()  # users whose versions.json is behind what's here
 events_lock = threading.Lock()
 events = {}  # user -> list of event dicts, oldest first, mirrored to events.jsonl
 event_keys = {}  # user -> the event_key of each of events[user], so a batch needn't go over them all
@@ -163,9 +195,16 @@ limits = {}  # user -> {block: {device id: {day start ms (str): ms}}}, mirrored 
 limits_written = {}  # user -> time.monotonic() of the last limits.json write
 limits_dirty = set()  # users whose limits.json is behind what's here
 usage_lock = threading.Lock()
-usage = {}  # user -> {"days": {device: {day: {"apps": {id: ms}, "sites": {host: ms}}}}, "names": {id: name}}
+# user -> {"days": {device: {day: {"apps": {id: ms}, "sites": {host: ms}, "hours"?: {hour: ms},
+# "day"?: {"pickups"?, "first"?, "last"?}}}}, "names": {id: name}}, mirrored to usage.json, its
+# hours and days' figures to hours.json
+usage = {}
 usage_written = {}  # user -> time.monotonic() of the last usage.json write
 usage_dirty = set()  # users whose usage.json is behind what's here
+# user -> {device: {"YYYY-MM": {"apps": {id: ms}, "sites": {host: ms}, "days": [the days in it]}}},
+# mirrored to months.json; under usage_lock
+months = {}
+months_dirty = set()  # users whose months.json is behind what's here
 icons_lock = threading.Lock()
 icons = {}  # user -> {key: {"h": first 12 hex of the image's sha256, "at": ms it was written}}, mirrored to icons/index.json
 session_key = b""  # signs the web pages' login cookies; see load_session_key()
@@ -695,11 +734,46 @@ def devices_path(user):
     return os.path.join(args.data, "users", user, "devices.json")
 
 
-def note_device(user, device):
-    """Remember when [device] (the phone, the laptop) last checked in. devices.json is written as
-    state.json is (a new file, synced to disk, then moved over the old one), at most every
-    SEEN_WRITE_S, and counts as written only once that worked: a failed write is tried again with
-    the next check-in."""
+def versions_path(user):
+    return os.path.join(args.data, "users", user, "versions.json")
+
+
+def load_versions(user):
+    """The app version each device last named (cached). Call under seen_lock."""
+    if user not in versions:
+        try:
+            with open(versions_path(user), encoding="utf-8") as f:
+                kept = json.load(f)
+        except (OSError, ValueError, RecursionError):
+            kept = {}
+        versions[user] = {d: v for d, v in (kept.items() if isinstance(kept, dict) else [])
+                          if isinstance(v, str) and APP_VERSION.fullmatch(v)}
+    return versions[user]
+
+
+def versions_of(user):
+    with seen_lock:
+        return dict(load_versions(user))
+
+
+def note_version(user, device, version):
+    """Keeps the app version a device names with its requests (X-Version). In a file of its own:
+    devices.json is {device: ms} to all that read it, the home server's health report among them,
+    and to the server before this one. What isn't a version is left out; a device that names none
+    keeps the one it named last. Call under seen_lock."""
+    if not version or not APP_VERSION.fullmatch(version):
+        return
+    have = load_versions(user)
+    if have.get(device) != version and (device in have or len(have) < VERSIONS_MAX):
+        have[device] = version
+        versions_dirty.add(user)
+
+
+def note_device(user, device, version=None):
+    """Remember when [device] (the phone, the laptop) last checked in, and the app [version] it
+    named. devices.json is written as state.json is (a new file, synced to disk, then moved over
+    the old one), at most every SEEN_WRITE_S, and counts as written only once that worked: a failed
+    write is tried again with the next check-in."""
     device = (device or "")[:64]
     if not device:
         return
@@ -713,6 +787,7 @@ def note_device(user, device):
                 devices = {}
             seen[user] = devices
         devices[device] = int(time.time() * 1000)
+        note_version(user, device, version)
         if time.monotonic() - seen_written.get(user, -SEEN_WRITE_S) >= SEEN_WRITE_S:
             path = devices_path(user)
             try:
@@ -722,6 +797,9 @@ def note_device(user, device):
                     f.flush()
                     os.fsync(f.fileno())
                 os.replace(path + ".tmp", path)
+                if user in versions_dirty:
+                    write_whole(versions_path(user), json.dumps(versions[user]).encode())
+                    versions_dirty.discard(user)
             except OSError as e:  # a check-in kept in memory isn't worth failing the request it came with
                 print(f"devices of {user} not written ({e})", file=sys.stderr, flush=True)
                 return
@@ -744,13 +822,13 @@ def events_path(user):
 
 
 def event_key(e):
-    return (e.get("d"), e.get("t"), e.get("at"), e.get("block"), e.get("target"), e.get("ms"))
+    return (e.get("d"), e.get("t"), e.get("at"), e.get("block"), e.get("target"), e.get("ms"), e.get("what"))
 
 
 def clean_event(raw, device, latest):
     """A device's event as stored, or None if it isn't one we know or is stamped after [latest]."""
     if not isinstance(raw, dict) or not isinstance(raw.get("t"), str) or raw["t"] not in EVENT_TYPES \
-            or not isinstance(raw.get("at"), int):
+            or type(raw.get("at")) is not int:  # True is an int too
         return None
     if raw["at"] > latest:  # it would never age out, and would count as today's every day
         return None
@@ -759,8 +837,14 @@ def clean_event(raw, device, latest):
         if isinstance(raw.get(k), str) and raw[k]:
             e[k] = raw[k][:200]
     for k in ("ms", "start"):  # start: an unlock's session (I28), the same on every device that logs it
-        if isinstance(raw.get(k), int) and raw[k] >= 0:
+        if type(raw.get(k)) is int and raw[k] >= 0:
             e[k] = raw[k]
+    if e["t"] == "rule":
+        if not isinstance(raw.get("what"), str) or raw["what"] not in RULE_CHANGES or "block" not in e:
+            return None
+        e["what"] = raw["what"]
+    if e["t"] == "would" and not ("block" in e and "target" in e):
+        return None
     return e
 
 
@@ -813,6 +897,7 @@ def rewrite_events(user):
     one, so a power cut leaves the old log or the new, never an empty one."""
     path = events_path(user)
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    keep_copy(path)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         for e in events[user]:
             f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -858,6 +943,7 @@ def add_events(user, device, raw_events):
             else:
                 path = events_path(user)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
+                keep_copy(path)
                 cut = not ends_a_line(path)
                 with open(path, "a", encoding="utf-8") as f:
                     if cut:  # a line cut short by a power cut would swallow the first one
@@ -889,14 +975,18 @@ def load_limits(user):
 
 
 def note_limits(user, data):
-    """Keeps each block's limit use per device and day out of a state document's `allowance`
-    (SharedState.allowance: block -> device id -> {dayStartWall, ms, ...}). A device reports only
+    """Keeps each block's limit use per device and day out of a state document's `allowance` and
+    `moreUse` (SharedState: block -> device id -> {dayStartWall, ms, ...}). A device reports only
     its current day, so the day before is gone from the state once its next day starts: kept here,
     the history pages can show a block's use against its limit day by day. The largest use seen
     for a day stays (a day's use only grows). Anything malformed is skipped: this never stands in
     the way of a write."""
-    allowance = data.get("allowance") if isinstance(data, dict) else None
-    if not isinstance(allowance, dict):
+    if not isinstance(data, dict):
+        return
+    allowance = {}
+    for part in (data.get("moreUse"), data.get("allowance")):
+        allowance.update(part if isinstance(part, dict) else {})
+    if not allowance:
         return
     cutoff = int((time.time() - EVENTS_KEEP_DAYS * 86400) * 1000)
     latest = int(time.time() * 1000) + EVENTS_AHEAD_MS
@@ -941,6 +1031,7 @@ def write_limits(user):
     path = limits_path(user)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        keep_copy(path)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(limits[user], f, separators=(",", ":"))
             f.flush()
@@ -988,25 +1079,63 @@ def usage_ms(ms):
     return isinstance(ms, int) and not isinstance(ms, bool) and 0 <= ms <= USAGE_MAX_MS
 
 
+def hours_path(user):
+    """The days' hours, pickups and first and last use, beside usage.json: a server from before them
+    writes only apps and sites back to usage.json, so going back to it would have dropped them."""
+    return os.path.join(args.data, "users", user, "hours.json")
+
+
+def months_path(user):
+    """The months, in a file of their own as hours.json is, and written only when a day is added."""
+    return os.path.join(args.data, "users", user, "months.json")
+
+
+def read_kept(user, path, what):
+    """The JSON object in [path], or {}. One that can't be read is kept aside, never written over:
+    it's up to EVENTS_KEEP_DAYS of every device's screen time, or all the months."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+    except FileNotFoundError:
+        kept = {}
+    except (OSError, ValueError, RecursionError) as e:
+        aside = f"{path}.unreadable-{int(time.time())}"
+        try:
+            os.replace(path, aside)
+            print(f"{what} of {user} unreadable ({e}), kept as {os.path.basename(aside)}", file=sys.stderr, flush=True)
+        except OSError as moved:
+            print(f"{what} of {user} unreadable ({e}) and couldn't be moved aside ({moved})", file=sys.stderr, flush=True)
+        kept = {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def clean_hours(raw):
+    """{"0".."23": ms} of a day's "hours", only what an hour can hold."""
+    if not isinstance(raw, dict):
+        return {}
+    return {hour: ms for hour, ms in raw.items() if isinstance(hour, str) and USAGE_HOUR.fullmatch(hour)
+            and type(ms) is int and 0 <= ms <= USAGE_HOUR_MAX_MS}
+
+
+def clean_figures(raw, when):
+    """A day's "day": how often the phone was picked up, and when the device was first and last in
+    use, each where it makes sense: a moment of the day [when] somewhere on earth."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    if type(raw.get("pickups")) is int and 0 <= raw["pickups"] <= USAGE_MAX_PICKUPS:
+        out["pickups"] = raw["pickups"]
+    began = int(datetime(when.year, when.month, when.day, tzinfo=timezone.utc).timestamp() * 1000)
+    for k in ("first", "last"):
+        if type(raw.get(k)) is int and began - 14 * 3600 * 1000 <= raw[k] < began + 36 * 3600 * 1000:
+            out[k] = raw[k]
+    return out
+
+
 def load_usage(user):
     """The user's screen time (cached), only the shape add_usage writes. Call under usage_lock."""
     if user not in usage:
-        path = usage_path(user)
-        try:
-            with open(path, encoding="utf-8") as f:
-                kept = json.load(f)
-        except FileNotFoundError:
-            kept = {}
-        except (OSError, ValueError, RecursionError) as e:
-            # Kept aside, never written over: up to EVENTS_KEEP_DAYS of every device's screen time.
-            aside = f"{path}.unreadable-{int(time.time())}"
-            try:
-                os.replace(path, aside)
-                print(f"usage of {user} unreadable ({e}), kept as {os.path.basename(aside)}", file=sys.stderr, flush=True)
-            except OSError as moved:
-                print(f"usage of {user} unreadable ({e}) and couldn't be moved aside ({moved})", file=sys.stderr, flush=True)
-            kept = {}
-        kept = kept if isinstance(kept, dict) else {}
+        kept = read_kept(user, usage_path(user), "usage")
         days = {}
         for device, by_day in (kept.get("days") if isinstance(kept.get("days"), dict) else {}).items():
             if not isinstance(by_day, dict):
@@ -1017,16 +1146,110 @@ def load_usage(user):
                 clean = {kind: {k: ms for k, ms in use.get(kind).items() if isinstance(k, str) and usage_ms(ms)}
                          for kind in ("apps", "sites") if isinstance(use.get(kind), dict)}
                 days.setdefault(device, {})[day] = {"apps": clean.get("apps", {}), "sites": clean.get("sites", {})}
+        more = read_kept(user, hours_path(user), "hours").get("days")
+        for device, by_day in (more if isinstance(more, dict) else {}).items():
+            for day, use in (by_day if isinstance(by_day, dict) else {}).items():
+                when = usage_day(day)
+                if when is None or not isinstance(use, dict):
+                    continue
+                for kind, clean in (("hours", clean_hours(use.get("hours"))), ("day", clean_figures(use.get("day"), when))):
+                    if clean:
+                        days.setdefault(device, {}).setdefault(day, {"apps": {}, "sites": {}})[kind] = clean
         names = kept.get("names") if isinstance(kept.get("names"), dict) else {}
         usage[user] = {"days": days, "names": {k: v for k, v in names.items() if isinstance(k, str) and isinstance(v, str)}}
     return usage[user]
 
 
+def load_months(user):
+    """The user's months (cached), only the shape add_to_months writes. Call under usage_lock."""
+    if user not in months:
+        kept = read_kept(user, months_path(user), "months").get("months")
+        clean = {}
+        for device, by_month in (kept if isinstance(kept, dict) else {}).items():
+            for name, month in (by_month if isinstance(by_month, dict) else {}).items():
+                if not USAGE_MONTH.fullmatch(name) or not isinstance(month, dict) or not isinstance(month.get("days"), list):
+                    continue
+                clean.setdefault(device, {})[name] = {
+                    **{kind: {k: ms for k, ms in (month[kind] if isinstance(month.get(kind), dict) else {}).items()
+                              if type(ms) is int and 0 <= ms <= MONTH_MAX_MS} for kind in ("apps", "sites")},
+                    "days": sorted({d for d in month["days"] if type(d) is int and 1 <= d <= 31}),
+                }
+        months[user] = clean
+    return months[user]
+
+
+def add_to_months(record, device, day, use):
+    """Adds a day's apps and sites to its month in [record]. The month keeps which days are in it, so
+    a day counts once however often it comes: after a power cut between the month's write and the
+    day's leaving usage.json, say. Returns whether it was new."""
+    if not use["apps"] and not use["sites"]:
+        return False  # hours alone: nothing to add, and no day of use to count
+    number = int(day[8:])
+    month = record.setdefault(device, {}).setdefault(day[:7], {"apps": {}, "sites": {}, "days": []})
+    if number in month["days"]:
+        return False
+    month["days"] = sorted([*month["days"], number])
+    for kind in ("apps", "sites"):
+        for key, ms in use[kind].items():
+            month[kind][key] = min(month[kind].get(key, 0) + ms, MONTH_MAX_MS)
+    return True
+
+
+def trim_months(record):
+    """Each month's MONTH_MAX_KEYS largest apps and sites, and the newest MONTHS_MAX months."""
+    for by_month in record.values():
+        for month in by_month.values():
+            for kind in ("apps", "sites"):
+                if len(month[kind]) > MONTH_MAX_KEYS:
+                    month[kind] = dict(sorted(month[kind].items(), key=lambda x: (-x[1], x[0]))[:MONTH_MAX_KEYS])
+    every = sorted((name, device) for device, by_month in record.items() for name in by_month)
+    for name, device in every[:-MONTHS_MAX]:
+        del record[device][name]
+        if not record[device]:
+            del record[device]
+
+
+def write_months(user):
+    """Writes months.json if it's behind. Returns whether it's on the disk. Call under usage_lock."""
+    if user not in months_dirty:
+        return True
+    path = months_path(user)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        keep_copy(path)
+        write_whole(path, json.dumps({"months": months[user]}, ensure_ascii=False, separators=(",", ":")).encode())
+    except OSError as e:
+        print(f"months of {user} not written ({e}), trying again with the next", file=sys.stderr, flush=True)
+        return False
+    months_dirty.discard(user)
+    return True
+
+
+def age_out(user, record, first):
+    """Takes the days before [first] out of [record] and into their months: the months are on the
+    disk before a day goes, and know which days they hold, so a day is in them once, whatever
+    breaks in between. Days whose months couldn't be written stay until they can be. Returns
+    whether any went. Call under usage_lock."""
+    old = [(device, day) for device, by_day in record["days"].items() for day in by_day if usage_day(day) < first]
+    if not old:
+        return False
+    kept = load_months(user)
+    for device, day in sorted(old):
+        if add_to_months(kept, device, day, record["days"][device][day]):
+            months_dirty.add(user)
+    trim_months(kept)
+    if not write_months(user):
+        return False
+    for device, day in old:
+        del record["days"][device][day]
+    return True
+
+
 def add_usage(user, device, body):
-    """Keeps a device's screen time out of a POST /usage body: for each day, app and site the
+    """Keeps a device's screen time out of a POST /usage body: for each day, app, site and hour the
     largest figure seen (a day's use only grows, so a device that lost its own file can't lower
-    it). What isn't a day kept here, an app id, a host or a figure a day can hold is skipped.
-    Returns how many figures grew."""
+    it), the most pickups, the earliest first use and the latest last. What isn't a day kept here,
+    an app id, a host or a figure a day can hold is skipped. Returns how many figures changed."""
     sent = body.get("days") if isinstance(body, dict) else None
     if not isinstance(sent, dict):
         raise ValueError("no days")
@@ -1052,6 +1275,12 @@ def add_usage(user, device, body):
                     if have.get(key, -1) < ms:
                         have[key] = ms
                         grew += 1
+            for kind, figures in (("hours", clean_hours(use.get("hours"))), ("day", clean_figures(use.get("day"), when))):
+                for key, n in figures.items():
+                    have = mine.setdefault(day, {"apps": {}, "sites": {}}).setdefault(kind, {})
+                    if key not in have or (n < have[key] if key == "first" else n > have[key]):
+                        have[key] = n
+                        grew += 1
         names = body.get("names")
         for app, name in (list(names.items())[:USAGE_MAX_KEYS] if isinstance(names, dict) else []):
             if isinstance(app, str) and USAGE_APP.fullmatch(app) and isinstance(name, str) and name \
@@ -1059,14 +1288,10 @@ def add_usage(user, device, body):
                     and (app in record["names"] or len(record["names"]) < USAGE_MAX_NAMES):
                 record["names"][app] = name[:200]
                 grew += 1
-        # Days past what's kept go, and devices left with none.
-        dropped = False
-        for dev in list(record["days"]):
-            for day in [d for d in record["days"][dev] if usage_day(d) is None or usage_day(d) < first]:
-                del record["days"][dev][day]
-                dropped = True
-            if not record["days"][dev]:
-                del record["days"][dev]
+        # Days past what's kept go to their months, and devices left with none.
+        dropped = age_out(user, record, first)
+        for dev in [d for d, by_day in record["days"].items() if not by_day]:
+            del record["days"][dev]
         if grew or dropped:
             usage_dirty.add(user)
         flush_usage(user)
@@ -1074,23 +1299,26 @@ def add_usage(user, device, body):
 
 
 def flush_usage(user, now=False):
-    """Writes usage.json if it's behind and wasn't written in the last USAGE_WRITE_S ([now]: whenever
-    it's behind), as state.json is written: a new file, synced to disk, then moved over the old one.
-    It counts as written only once that worked; a failed write is tried again next time. Call under
-    usage_lock."""
+    """Writes usage.json and hours.json if they're behind and weren't written in the last
+    USAGE_WRITE_S ([now]: whenever they're behind), as state.json is written: a new file, synced to
+    disk, then moved over the old one. They count as written only once both worked; a failed write is
+    tried again next time. Call under usage_lock."""
     if user not in usage_dirty:
         return
     if not now and time.monotonic() - usage_written.get(user, -USAGE_WRITE_S) < USAGE_WRITE_S:
         return
-    path = usage_path(user)
-    tmp = path + ".tmp"
+    path, hours, days = usage_path(user), hours_path(user), usage[user]["days"]
+    use = {device: {day: {"apps": d["apps"], "sites": d["sites"]} for day, d in by_day.items()} for device, by_day in days.items()}
+    more = {device: {day: {k: d[k] for k in ("hours", "day") if k in d} for day, d in by_day.items() if "hours" in d or "day" in d}
+            for device, by_day in days.items()}
+    more = {device: by_day for device, by_day in more.items() if by_day}
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(usage[user], f, ensure_ascii=False, separators=(",", ":"))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        if more or os.path.exists(hours):
+            keep_copy(hours)
+            write_whole(hours, json.dumps({"days": more}, separators=(",", ":")).encode())
+        keep_copy(path)
+        write_whole(path, json.dumps({"days": use, "names": usage[user]["names"]}, ensure_ascii=False, separators=(",", ":")).encode())
     except OSError as e:
         print(f"usage of {user} not written ({e}), trying again with the next", file=sys.stderr, flush=True)
         return
@@ -1113,6 +1341,21 @@ def usage_since(user, since):
         days = {dev: {day: use for day, use in by_day.items() if usage_day(day) >= since}
                 for dev, by_day in record["days"].items()}
         return json.loads(json.dumps({"usage": {d: v for d, v in days.items() if v}, "names": record["names"]}))
+
+
+def months_of(user):
+    """Every device's months whole: what aged out, and the days still kept, of each month."""
+    with usage_lock:
+        record = load_usage(user)
+        whole = json.loads(json.dumps(load_months(user)))
+        for device, by_day in record["days"].items():
+            for day, use in by_day.items():
+                add_to_months(whole, device, day, use)
+        trim_months(whole)
+        for by_month in whole.values():
+            for month in by_month.values():
+                month["days"] = len(month["days"])
+        return {"months": whole, "names": dict(record["names"])}
 
 
 def icon_type(data):
@@ -1258,6 +1501,33 @@ def keep_backup(path):
     shutil.copyfile(path, os.path.join(folder, name))
     for old in sorted(os.listdir(folder))[:-BACKUP_DAYS]:
         os.remove(os.path.join(folder, old))
+
+
+def keep_copy(path):
+    """As keep_backup, for a user's other files: before the day's first write of [path], what's there
+    goes to copies/ beside it, gzipped (a full events.jsonl is some 5 MB and packs to a tenth), for
+    BACKUP_DAYS days. A folder of its own: keep_backup keeps the last 14 names in backups/, whatever
+    they are, and so did the servers before this one. A copy that can't be made is only logged."""
+    folder = os.path.join(os.path.dirname(path), "copies")
+    stem, ext = os.path.splitext(os.path.basename(path))
+    copy = os.path.join(folder, f"{stem}-{datetime.now(timezone.utc):%Y-%m-%d}{ext}.gz")
+    if os.path.exists(copy) or not os.path.exists(path):
+        return
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "rb") as f, open(copy + ".tmp", "wb") as out:
+            with gzip.GzipFile(filename="", mode="wb", compresslevel=6, fileobj=out) as packed:
+                shutil.copyfileobj(f, packed, 1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(copy + ".tmp", copy)
+        ours = re.compile(rf"{re.escape(stem)}-\d{{4}}-\d{{2}}-\d{{2}}{re.escape(ext)}\.gz(\.tmp)?")
+        mine = sorted(n for n in os.listdir(folder) if ours.fullmatch(n))
+        whole = [n for n in mine if not n.endswith(".tmp")]
+        for old in [*whole[:-BACKUP_DAYS], *(n for n in mine if n.endswith(".tmp"))]:  # a .tmp: a copy cut short
+            os.remove(os.path.join(folder, old))
+    except OSError as e:
+        print(f"no copy of {os.path.basename(path)} today ({e})", file=sys.stderr, flush=True)
 
 
 def nested_within(value, limit):
@@ -1504,7 +1774,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if sent is None:
                 self.device = device_name(made_for.split("-", 1)[0])
-        note_device(user, self.device)
+        note_device(user, self.device, self.headers.get("X-Version"))
         return user
 
     def do_GET(self):
@@ -1516,7 +1786,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/devices":
             user = self.login()
             if user:
-                self.send(200, json.dumps(devices_of(user)), "application/json; charset=utf-8")
+                seen_at = devices_of(user)
+                answer = {"devices": seen_at, "versions": versions_of(user)} if query.get("versions") else seen_at
+                self.send(200, json.dumps(answer), "application/json; charset=utf-8")
             return
         if path == "/events":
             user = self.login()
@@ -1544,6 +1816,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, "since must be a day, as 2026-11-26")
             return self.send(200, json.dumps(usage_since(user, since), ensure_ascii=False, separators=(",", ":")),
                              "application/json; charset=utf-8")
+        if path == "/usage/months":
+            user = self.login()
+            if user:
+                self.send(200, json.dumps(months_of(user), ensure_ascii=False, separators=(",", ":")),
+                          "application/json; charset=utf-8")
+            return
         if path == "/icons":
             user = self.login()
             if user:

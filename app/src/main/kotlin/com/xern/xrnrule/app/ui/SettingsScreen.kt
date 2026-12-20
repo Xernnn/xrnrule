@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.QueryStats
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.outlined.WebAsset
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.SaveAlt
@@ -522,7 +523,7 @@ private fun HabitsPage(world: World, deps: SettingsDeps) {
         // I6: the blocks they open with an unlock get easier to get past too.
         val blocks = (using + using.flatMap { BlockEdits.opens(world, it, it, loosened = true) }).distinctBy { it.id }
         if (blocks.any { BlockEdits.guardNeeded(store.engine, world, it, store.clock) }) {
-            loosen = LoosenRequest(title, detail, hardcore = blocks.any { it.enforcementTier == EnforcementTier.HARDCORE }, blockIds = blocks.map { it.id }, apply = apply)
+            loosen = LoosenRequest(title, detail, hardcore = blocks.any { it.enforcementTier == EnforcementTier.HARDCORE }, blockIds = blocks.map { it.id }, postpones = false) { apply() }
         } else {
             apply()
         }
@@ -688,14 +689,14 @@ private fun UnlocksPage(world: World, deps: SettingsDeps) {
         DAILY_CAP_CHOICES_MIN.forEach { minutes ->
             val ms = minutes * 60_000
             ChoicePill(formatDuration(ms), cap == ms) {
-                val apply = { store.edit { w -> w.copy(settings = w.settings.copy(dailyCapMs = ms)) } }
+                val apply = { store.editGuarded { w -> w.copy(settings = w.settings.copy(dailyCapMs = ms)) } }
                 if (ms > cap && world.blocks.any { BlockEdits.guardNeeded(store.engine, world, it, store.clock) }) {
                     loosen = LoosenRequest(
                         title = "Raise the limit to ${formatDuration(ms)}?",
                         detail = "Unlocks could give you more time each day.",
                         hardcore = deps.guard.hasPassword() && world.blocks.any { it.enforcementTier == EnforcementTier.HARDCORE },
-                        apply = { apply() },
-                    )
+                        settings = true,
+                    ) { apply() }
                 } else {
                     apply()
                 }
@@ -710,15 +711,42 @@ private fun UnlocksPage(world: World, deps: SettingsDeps) {
     SectionLabel("Buying minutes")
     BuyingMinutes(world, onSave = { new ->
         val was = world.settings
-        val save = { store.edit { w -> w.copy(settings = BlockEdits.settingsRebased(was, new, w.settings)) } }
+        val save = { store.editGuarded { w -> w.copy(settings = BlockEdits.settingsRebased(was, new, w.settings)) } }
         if (BlockEdits.settingsLoosen(was, new)) {
-            loosen = LoosenRequest("Save these settings?", "They make buying minutes past a block easier.", hardcore = false, apply = save)
+            loosen = LoosenRequest("Save these settings?", "They make buying minutes past a block easier.", hardcore = false, settings = true) { save() }
         } else {
             save()
         }
     })
 
+    SectionLabel("Making a block easier")
+    EasierEdits(
+        world.settings, world.pendingSettings?.let { pendingText(it, store.clock) },
+        onNextDay = { on ->
+            // Turned off is itself one of the changes it puts off (I61).
+            if (on) store.edit { it.copy(settings = it.settings.copy(loosenNextDay = true)) }
+            else loosen = LoosenRequest("Change blocks at once?", "Changes that make a block easier wouldn't wait until the morning.", hardcore = false, settings = true) {
+                store.editGuarded { it.copy(settings = it.settings.copy(loosenNextDay = false)) }
+            }
+        },
+        onKeep = { store.edit { it.copy(pendingSettings = null) } },
+    )
+
     loosen?.let { request -> LoosenGuardDialog(request, deps.guard, deps.store, onDismiss = { loosen = null }) }
+}
+
+/** The next-morning switch (I61), and what waits for the morning among the shared settings. */
+@Composable
+internal fun EasierEdits(settings: com.xern.xrnrule.domain.Settings, pending: String?, onNextDay: (Boolean) -> Unit, onKeep: () -> Unit) {
+    GroupCard {
+        SettingRow("From the next morning", Icons.Outlined.WbTwilight, LocalKinds.current.limit.color, first = true) {
+            XSwitch(checked = settings.loosenNextDay, onCheckedChange = onNextDay)
+        }
+        if (pending != null) {
+            Hairline()
+            Box(Modifier.padding(horizontal = 16.dp)) { PendingRow(pending, "Keep as they are", onKeep) }
+        }
+    }
 }
 
 /** Buying minutes past a daily limit or schedule (contract I34), and the browser's corner clock. */
@@ -1037,14 +1065,14 @@ private fun PairingCard(monitor: ExtensionWebsiteMonitor) {
 private fun OtherBrowsersSwitch(world: World, deps: SettingsDeps) {
     var loosen by remember { mutableStateOf<LoosenRequest?>(null) }
     val on = world.settings.blockOtherBrowsers
-    fun set(value: Boolean) = deps.store.edit { it.copy(settings = it.settings.copy(blockOtherBrowsers = value)) }
+    fun set(value: Boolean) = deps.store.editGuarded { it.copy(settings = it.settings.copy(blockOtherBrowsers = value)) }
     GroupCard {
         SettingRow("Block other browsers", Icons.Outlined.Language, LocalKinds.current.blue.color, first = true) {
             XSwitch(checked = on, onCheckedChange = { want ->
                 if (want) {
                     set(true)
                 } else {
-                    loosen = LoosenRequest("Allow other browsers?", "Sites won't be blocked in them.", hardcore = false) { set(false) }
+                    loosen = LoosenRequest("Allow other browsers?", "Sites won't be blocked in them.", hardcore = false, settings = true) { set(false) }
                 }
             })
         }
@@ -1120,7 +1148,7 @@ private fun BackupPage(world: World, store: WorldStore, guard: HardcoreGuard) {
                 return@launch
             }
             val apply = {
-                store.edit { w -> BlocksBackups.import(w, text).first }
+                store.editGuarded { w -> BlocksBackups.import(w, text).first }
                 message = if (parsed.second == 0) "Nothing new: every block in it is already here." else "Added ${parsed.second} blocks."
             }
             // I6: an added habit block on the targets of one here is a way past that one.

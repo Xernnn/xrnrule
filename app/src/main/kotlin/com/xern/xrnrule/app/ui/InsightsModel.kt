@@ -30,7 +30,15 @@ enum class DeviceFilter(val label: String) {
     }
 }
 
-enum class EventKind { BLOCKED, HABIT, UNLOCK, BOUGHT, BREAK, EMERGENCY }
+enum class EventKind {
+    BLOCKED, HABIT, UNLOCK, BOUGHT, BREAK, EMERGENCY,
+
+    /** I59: a block's rules changed ([InsightEvent.what]). */
+    RULE,
+
+    /** I63: a try a block that only watches let through. Not a try: nothing was blocked. */
+    WOULD,
+}
 
 /**
  * One thing that happened. [device] is null for what belongs to every device at once (an
@@ -43,15 +51,17 @@ data class InsightEvent(
     val device: Device?,
     val kind: EventKind,
     val blockId: String? = null,
-    /** BLOCKED: the app (a package or a laptop app) or the site. */
+    /** BLOCKED, WOULD: the app (a package or a laptop app) or the site. */
     val target: String? = null,
-    /** BLOCKED: its name, when the device that logged it said. */
+    /** BLOCKED, WOULD: its name, when the device that logged it said. RULE: the block's, which may be gone. */
     val label: String? = null,
     val isSite: Boolean = false,
-    /** UNLOCK: time used; BOUGHT, BREAK: time given. */
+    /** UNLOCK: time used; BOUGHT, BREAK: time given; RULE: how long for, when it has a length. */
     val ms: Long = 0,
     /** UNLOCK: when its session started, the same on every device that logs it (I28); 0 in old lines. */
     val session: Long = 0,
+    /** RULE: what was done, as [com.xern.xrnrule.domain.RuleChange] has it. */
+    val what: String? = null,
 )
 
 object InsightsModel {
@@ -60,6 +70,9 @@ object InsightsModel {
 
     /** An unlock from before sessions were named (no start) is the same one on both devices this close together. */
     const val SAME_UNLOCK_MS = 2 * 60_000L
+
+    /** A change that came due by itself (an off block back on, a loosening put off to the morning) is logged by both devices, this close together. */
+    const val SAME_RULE_MS = 5 * 60_000L
 
     /**
      * Every event, oldest first: this phone's own [local] log, what the other devices sent the
@@ -85,14 +98,18 @@ object InsightsModel {
         val sorted = all.sortedWith(compareBy<InsightEvent> { it.atWallMs }.thenBy { it.device?.ordinal ?: -1 })
         val kept = ArrayList<InsightEvent>(sorted.size)
         val sessions = HashMap<Pair<String?, Long>, Device?>()
-        val lastShared = HashMap<Pair<EventKind, String?>, MutableList<InsightEvent>>()
+        val lastShared = HashMap<Triple<EventKind, String?, String?>, MutableList<InsightEvent>>()
         for (e in sorted) {
             if (e.kind == EventKind.UNLOCK && e.session > 0) {
                 val first = sessions.getOrPut(e.blockId to e.session) { e.device }
                 if (first != e.device) continue
-            } else if (e.kind == EventKind.HABIT || e.kind == EventKind.UNLOCK) {
-                val window = if (e.kind == EventKind.HABIT) SAME_HABIT_MS else SAME_UNLOCK_MS
-                val earlier = lastShared.getOrPut(e.kind to e.blockId) { ArrayList() }
+            } else if (e.kind == EventKind.HABIT || e.kind == EventKind.UNLOCK || e.kind == EventKind.RULE) {
+                val window = when (e.kind) {
+                    EventKind.HABIT -> SAME_HABIT_MS
+                    EventKind.RULE -> SAME_RULE_MS
+                    else -> SAME_UNLOCK_MS
+                }
+                val earlier = lastShared.getOrPut(Triple(e.kind, e.blockId, e.what)) { ArrayList() }
                 earlier.removeAll { e.atWallMs - it.atWallMs > window }
                 if (earlier.any { it.device != e.device }) continue
                 earlier += e
@@ -115,13 +132,48 @@ object InsightsModel {
         is TelemetryEvent.MinutesBought ->
             InsightEvent(e.atWallMs, device, EventKind.BOUGHT, e.blockIds.split(',').firstNotNullOfOrNull { known(blocks, it.trim()) }, ms = e.ms)
         is TelemetryEvent.BreakTaken -> InsightEvent(e.atWallMs, device, EventKind.BREAK, ms = e.ms)
+        // Kept by its id even when the block is gone: that's what "Deleted" is about.
+        is TelemetryEvent.RuleChanged ->
+            InsightEvent(e.atWallMs, device, EventKind.RULE, e.change.blockId, label = e.change.name, ms = e.change.ms, what = e.change.what)
+        is TelemetryEvent.WouldBlock ->
+            InsightEvent(e.atWallMs, device, EventKind.WOULD, known(blocks, e.blockId), e.target, e.label, isSite(e.target, e.label, blocks))
     }
 
     private fun known(blocks: List<Block>, id: String): String? = id.takeIf { blocks.any { it.id == id } }
 
-    /** The first block, in the list's order, with [target] among its apps or sites. */
-    fun blockFor(blocks: List<Block>, target: String, isSite: Boolean): String? =
-        blocks.firstOrNull { b -> if (isSite) b.coversSite(target) else target in b.targetApps }?.id
+    /** The first block, in the list's order, with [target] among its apps or sites; one that only watches (I63) last. */
+    fun blockFor(blocks: List<Block>, target: String, isSite: Boolean): String? {
+        val covering = blocks.filter { b -> if (isSite) b.coversSite(target) else target in b.targetApps }
+        return (covering.firstOrNull { it.watchSinceWall <= 0 } ?: covering.firstOrNull())?.id
+    }
+
+    /** [blocks] with the apps of the kinds they name (I67) among their own, which is how all of this looks one up. */
+    fun withKinds(blocks: List<Block>, categoryApps: Map<String, Set<String>>): List<Block> = blocks.map { b ->
+        if (b.targetCategories.isEmpty()) b else b.copy(targetPackages = b.targetPackages + b.targetCategories.flatMap { categoryApps[it].orEmpty() })
+    }
+
+    /**
+     * What [Suggestions] counts, a day each: the phone's apps and both devices' sites (a rule on a
+     * site holds on both), keyed as it keys them. The phone's as Android has them, or its own copy
+     * on the server for days Android no longer keeps, the larger of the two.
+     */
+    fun suggestionDays(
+        phoneApps: Map<LocalDate, Map<String, Long>>,
+        phoneSites: Map<LocalDate, Map<String, Long>>,
+        phoneOwn: Map<LocalDate, UsageDay>,
+        laptop: Map<LocalDate, UsageDay>,
+    ): Map<LocalDate, Map<String, Long>> =
+        (phoneApps.keys + phoneSites.keys + phoneOwn.keys + laptop.keys).associateWith { day ->
+            val out = HashMap<String, Long>()
+            fun most(key: String, ms: Long) = out.merge(key, ms, ::maxOf)
+            fun sites(of: Map<String, Long>?) = of.orEmpty().entries.groupBy({ Sites.usageHost(it.key) }, { it.value }).mapValues { it.value.sum() }
+            phoneApps[day]?.forEach { (pkg, ms) -> most("app:$pkg", ms) }
+            phoneOwn[day]?.apps?.forEach { (pkg, ms) -> most("app:$pkg", ms) }
+            sites(phoneSites[day]).forEach { (host, ms) -> most("site:$host", ms) }
+            sites(phoneOwn[day]?.sites).forEach { (host, ms) -> most("site:$host", ms) }
+            sites(laptop[day]?.sites).forEach { (host, ms) -> out.merge("site:$host", ms, Long::plus) }
+            out
+        }
 
     /**
      * Whether a laptop's "blocked" [target] is a site: a block has it as one, or (named by itself,
@@ -263,18 +315,20 @@ object InsightsModel {
             blocks = perBlock,
             targets = targets,
             history = history,
+            changes = inRange.filter { it.kind == EventKind.RULE }.sortedByDescending { it.atWallMs },
         )
     }
 
     /** Tries at one thing on one device this close together, the same day, are one row of the history. */
     const val RUN_MS = 30 * 60_000L
 
-    /** A day of the history from its [events], newest first: tries at one thing in a run are one row. */
+    /** A day of the history from its [events], newest first: tries at one thing in a run are one row, and so are ones let through. */
     private fun historyDay(date: LocalDate, events: List<InsightEvent>, segments: (List<InsightEvent>) -> List<Segment>): HistoryDay {
         val rows = ArrayList<HistoryRow>()
         for (e in events) {
             val last = rows.lastOrNull()
-            if (e.kind == EventKind.BLOCKED && last != null && last.event.kind == EventKind.BLOCKED && last.event.device == e.device &&
+            if ((e.kind == EventKind.BLOCKED || e.kind == EventKind.WOULD) && last != null && last.event.kind == e.kind &&
+                last.event.device == e.device && (e.kind == EventKind.BLOCKED || last.event.blockId == e.blockId) &&
                 last.event.target != null && e.target != null && targetKey(last.event.target, last.event.isSite) == targetKey(e.target, e.isSite) &&
                 last.fromMs - e.atWallMs <= RUN_MS
             ) {
@@ -300,7 +354,8 @@ object InsightsModel {
      * device id -> day start -> ms, `GET /limits`), today from [today] (the engine's own figure,
      * newer than the record's). A block shared by the devices adds their use up; one with a limit
      * on each (I33) goes by the device that used the most, as the engine does. Only days some
-     * device reported count, so a day before sync was set up isn't a day of nothing.
+     * device reported count, so a day before sync was set up isn't a day of nothing. Each day goes
+     * against its own limit (I65), by the rules as they are now; today's is [today]'s.
      */
     fun limitUse(
         block: Block,
@@ -330,11 +385,12 @@ object InsightsModel {
             val laptop = if (device.shows(Device.LAPTOP)) today.laptopMs else 0L
             byDay[todayDate] = maxOf(byDay[todayDate] ?: 0L, if (block.perDevice) maxOf(phone, laptop) else phone + laptop)
         }
+        fun limitOn(day: LocalDate): Long = if (day == todayDate && today != null) today.allowanceMs else block.limitOn(day.toEpochDay())
         return LimitUse(
-            dailyMs = block.dailyAllowanceMs,
+            dailyMs = if (byDay.isEmpty()) limitOn(todayDate) else byDay.keys.sumOf(::limitOn) / byDay.size,
             usedMs = byDay.values.sum(),
             days = byDay.size,
-            over = byDay.count { it.value >= block.dailyAllowanceMs },
+            over = byDay.count { (day, ms) -> ms >= limitOn(day) },
             todayOnly = byDay.keys == setOf(todayDate),
         )
     }
@@ -521,7 +577,10 @@ data class BlockSummary(
     val trend: List<Int> = emptyList(),
 )
 
-/** A daily limit's use over a range: [usedMs] over the [days] some device reported, [over] of them at or past the limit. */
+/**
+ * A daily limit's use over a range: [usedMs] over the [days] some device reported, [over] of them at
+ * or past that day's limit. [dailyMs] is a day's limit on average, which is every day's when it is the same.
+ */
 data class LimitUse(val dailyMs: Long, val usedMs: Long, val days: Int, val over: Int = 0, val todayOnly: Boolean = false) {
     val perDayMs: Long get() = if (days == 0) 0L else usedMs / days
     val fraction: Float get() = if (dailyMs <= 0L) 0f else perDayMs.toFloat() / dailyMs
@@ -617,6 +676,8 @@ data class InsightsSummary(
     val targets: List<TargetTries>,
     /** Newest day first, each newest row first. */
     val history: List<HistoryDay>,
+    /** The range's changes to the rules (I59), newest first. */
+    val changes: List<InsightEvent> = emptyList(),
 ) {
     val tries: Int get() = figures.tries
     val unlocks: Int get() = figures.unlocks

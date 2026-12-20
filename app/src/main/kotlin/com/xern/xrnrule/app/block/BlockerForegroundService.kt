@@ -20,6 +20,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.xern.xrnrule.app.XrnruleApp
 import com.xern.xrnrule.app.data.AppContainer
+import com.xern.xrnrule.app.data.AppKinds
 import com.xern.xrnrule.app.data.AppLabels
 import com.xern.xrnrule.app.data.OemAutostart
 import com.xern.xrnrule.app.data.RestartLog
@@ -88,6 +89,14 @@ class BlockerForegroundService : LifecycleService() {
     private val homeSilence = ExtensionSilence()
     private var usageDetector: UsageStatsDetector? = null
     private val awake = MutableStateFlow(true)
+
+    /** I68: what the phone's sound is doing (`AudioManager.MODE_…`), and whose call it is. */
+    private val audioMode = MutableStateFlow(AudioManager.MODE_NORMAL)
+    private var modeListener: Any? = null
+    private val calls = CallOwner({ CallApps.role(this, it) }) { ms ->
+        val now = System.currentTimeMillis()
+        runCatching { servingApps(this, now - ms, now) }.getOrDefault(emptySet())
+    }
     private lateinit var overlay: OverlayShieldPort
     private lateinit var settingsGuard: SettingsGuardOverlay
     private lateinit var cornerClock: CornerClockOverlay
@@ -139,6 +148,14 @@ class BlockerForegroundService : LifecycleService() {
         }
     }
 
+    /** An app installed, updated or gone: which apps are of a kind a block names (I67), and which make calls (I68). */
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            intent.data?.schemeSpecificPart?.let(CallApps::forget)
+            if (rebuilt) lifecycleScope.launch { sortApps((application as XrnruleApp).container) }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
@@ -175,10 +192,22 @@ class BlockerForegroundService : LifecycleService() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            this,
+            packageReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        watchCalls()
 
         // Every 300 ms while an app coming to the front could meet a block here, else every 2 s (N7).
-        val fast = container.store.world.map { it.foregroundMatters() }
-            .stateIn(lifecycleScope, SharingStarted.Eagerly, container.store.world.value.foregroundMatters())
+        val fast = container.store.world.map { it.foregroundMatters(container.clock.nowWallMs()) }
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, container.store.world.value.foregroundMatters(container.clock.nowWallMs()))
         val detector = UsageStatsDetector(this, fast = fast)
         usageDetector = detector
 
@@ -195,6 +224,8 @@ class BlockerForegroundService : LifecycleService() {
                         SiteSightings.playing.collect { container.store.dispatch(BlockEvent.BackgroundChanged(it)) }
                     }
                     lifecycleScope.launch { tick(container) }
+                    lifecycleScope.launch { followCalls(container) }
+                    lifecycleScope.launch { sortApps(container) }
                 }
             }
             container.habits.request()
@@ -278,6 +309,40 @@ class BlockerForegroundService : LifecycleService() {
         }
     }
 
+    /** I67: the engine hears which of this phone's apps are of which kind, when that changed. */
+    private suspend fun sortApps(container: AppContainer) {
+        val kinds = withContext(Dispatchers.IO) { runCatching { AppKinds.onThisPhone(this@BlockerForegroundService) }.getOrNull() } ?: return
+        if (kinds != container.store.world.value.categoryApps) container.store.dispatch(BlockEvent.AppCategories(kinds))
+    }
+
+    /** Hears of a call starting or ending as it does; before Android 12 the tick looks instead. */
+    private fun watchCalls() {
+        val audio = getSystemService(AudioManager::class.java) ?: return
+        audioMode.value = audio.mode
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener { audioMode.value = it }
+            audio.addOnModeChangedListener(ContextCompat.getMainExecutor(this), listener)
+            modeListener = listener
+        }
+    }
+
+    /** I68: the app in front, while it's the one ringing or in a call, gets through its block. */
+    private suspend fun followCalls(container: AppContainer) {
+        var told: String? = null
+        combine(audioMode, foreground) { mode, fg -> mode to fg.pkg }.distinctUntilChanged().collectLatest { (mode, pkg) ->
+            // An app may come to the front a moment before the service its call runs in: look again for a while.
+            for (wait in CALL_LOOKS_MS) {
+                delay(wait)
+                val caller = withContext(Dispatchers.Default) { calls.of(mode, pkg, SystemClock.elapsedRealtime()) }
+                if (caller != told) {
+                    told = caller
+                    container.store.dispatch(BlockEvent.CallChanged(caller))
+                }
+                if (caller != null || mode <= AudioManager.MODE_NORMAL) break
+            }
+        }
+    }
+
     /**
      * ~1s tick while anything time-based is live and the screen is on (nothing is shown
      * while it's off, and the first event after waking catches up); book website time
@@ -290,6 +355,7 @@ class BlockerForegroundService : LifecycleService() {
         while (true) {
             // Asleep unless a page is playing: its time still counts (I47).
             if (!awake.value) combine(awake, SiteSightings.playing) { on, sites -> on || sites.isNotEmpty() }.first { it }
+            if (modeListener == null) getSystemService(AudioManager::class.java)?.let { audioMode.value = it.mode }
             if (needsTicking(container.store.world.value)) {
                 container.store.dispatch(BlockEvent.Tick)
             }
@@ -377,7 +443,7 @@ class BlockerForegroundService : LifecycleService() {
                 !inCustomTab() && ExtensionApi.otherBrowsersMatter(world, container.clock)
         }?.first
         otherBrowser.value = other ?: homeShielded
-        val sitesOff = other == null && silentBrowser != null && world.blocks.any { it.enabled && it.targetSites.isNotEmpty() }
+        val sitesOff = other == null && silentBrowser != null && world.blocks.any { it.inForce && it.targetSites.isNotEmpty() }
         // Sync failing for an hour: unlocks and ticks from the laptop stop arriving, silently.
         val now = System.currentTimeMillis()
         val blocksStuck = container.shared.failingSince.value?.let { now - it >= SYNC_ALERT_MS } == true
@@ -456,6 +522,10 @@ class BlockerForegroundService : LifecycleService() {
         cornerClock.hide()
         overlay.dispose()
         unregisterReceiver(screenReceiver)
+        unregisterReceiver(packageReceiver)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (modeListener as? AudioManager.OnModeChangedListener)?.let { getSystemService(AudioManager::class.java)?.removeOnModeChangedListener(it) }
+        }
         val container = (application as XrnruleApp).container
         container.siteUsage.onSite(null)
         container.persist.flush()
@@ -473,10 +543,11 @@ class BlockerForegroundService : LifecycleService() {
      * A blocked app still on the screen besides the one in front (picture-in-picture, a floating
      * window, split screen) is no way past its block: its sound is taken (players pause on losing
      * it), again whenever it takes it back, and a notification says it's blocked until it's gone.
+     * A call shrunk to a small window goes on (I68).
      */
     private fun checkShown(world: World) {
         val blocked = world.appliedShield.blockedPackages
-        val shown = usageDetector?.shownBesides().orEmpty().firstOrNull { it in blocked && it != foreground.value.pkg }
+        val shown = usageDetector?.shownBesides().orEmpty().firstOrNull { it in blocked && it != foreground.value.pkg && !calls.holds(it) }
         if (shown == null) {
             if (shownBlocked != null) {
                 shownBlocked = null
@@ -533,17 +604,7 @@ class BlockerForegroundService : LifecycleService() {
         WorkManager.getInstance(applicationContext).enqueue(request)
     }
 
-    /** Daily limits, schedules, lockdowns and breaks change what's blocked by time alone, so they always tick. */
     private fun inCustomTab() = usageDetector?.customTab == true
-
-    private fun needsTicking(world: World): Boolean =
-        world.sessions.isNotEmpty() ||
-            world.seenSettings.isNotEmpty() || // I57: a loosening from the laptop, waiting here
-            world.pause != null ||
-            world.backgroundSites.isNotEmpty() ||
-            world.blocks.any { it.state == BlockState.EARNED || it.mode != BlockMode.HABIT || it.hasLimit || it.blockedHours != null } ||
-            world.progress.values.any { it.timerRunning } ||
-            world.focus?.let { it.running || it.resumeAtWall != null } == true // I37: goals reached mid-run, breaks ending
 
     // Lint false positive (sideload variant only): the merged manifest does declare
     // foregroundServiceType="specialUse" on this service.
@@ -569,6 +630,9 @@ class BlockerForegroundService : LifecycleService() {
         /** How long a browser may be in front without a word from the extension. */
         private const val BROWSER_SETTLE_MS = 3_000L
         private const val EXTENSION_GRACE_MS = 10_000L
+
+        /** The waits between looks at whose call it is, once a call or the app in front changed. */
+        private val CALL_LOOKS_MS = longArrayOf(0, 500, 1_000, 2_000, 4_000)
 
         /**
          * Android 12+ refuses foreground-service starts from a process that came up in the
@@ -596,6 +660,21 @@ class BlockerForegroundService : LifecycleService() {
             private set
     }
 }
+
+/** Whether time alone changes what's blocked: limits, schedules, lockdowns and breaks do, so they always tick. */
+internal fun needsTicking(world: World): Boolean =
+    world.sessions.isNotEmpty() ||
+        world.seenSettings.isNotEmpty() || // I57: a loosening from the laptop, waiting here
+        world.pendingEdits.isNotEmpty() || world.pendingSettings != null || // I61: due in the morning
+        world.pause != null ||
+        world.lockdowns.isNotEmpty() || // I69: any block can be held
+        world.backgroundSites.isNotEmpty() ||
+        world.blocks.any {
+            it.state == BlockState.EARNED || it.mode != BlockMode.HABIT || it.hasLimit || it.blockedHours != null ||
+                it.offUntilWall > 0 || it.lockHours != null // I58: it comes back; I60: its lock begins
+        } ||
+        world.progress.values.any { it.timerRunning } ||
+        world.focus?.let { it.running || it.resumeAtWall != null } == true // I37: goals reached mid-run, breaks ending
 
 /**
  * What is in front: the app ([pkg]) and, when it is a browser, the site ([site]), as the engine

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { TONES, toneAt, coverParts, coverText, daySpans, limitTone, ago, siteKey, appKey, deskKey, targetKey, iconSrc, iconSource, blockLogos, habitHue, joinTag } =
+const { TONES, toneAt, coverParts, coverText, daySpans, ruleChange, kindNames, limitTone, ago, siteKey, appKey, deskKey, targetKey, iconSrc, iconSource, blockLogos, habitHue, joinTag } =
   await import("./web/ui.js");
 
 test("a block's tone is its place in the list, the phone's eight muted tones round again", () => {
@@ -27,6 +27,7 @@ test("what a block covers is a part per kind, what it leaves alone last", () => 
     { kind: "except", text: "except music.youtube.com" },
   ]);
   assert.deepEqual(coverParts({ laptopApps: ["Steam", "Discord"] }), [{ kind: "laptop", text: "Steam, Discord" }]);
+  assert.deepEqual(coverParts({ kinds: ["social", "game"], except: ["x.com"] }).map((p) => p.text), ["Games, Social", "except x.com"]);
   assert.deepEqual(coverParts({}), []);
 });
 
@@ -58,6 +59,20 @@ test("a limit's meter is the data colour, amber from 80 %, red once used up", ()
   assert.equal(limitTone(0.99), "warn");
   assert.equal(limitTone(1), "over");
   assert.equal(limitTone(1.4), "over");
+});
+
+test("a rule changed, in the phone's words (I59)", () => {
+  const H = 3_600_000;
+  assert.deepEqual(["add", "delete", "off", "on", "watch", "unlock", "ease", "edit", "new kind"].map((w) => ruleChange(w)),
+    ["Added", "Deleted", "Turned off", "Turned on", "Watching only", "Unlocked early", "Made easier", "Changed", "Changed"]);
+  assert.deepEqual([20 * 60_000, 2 * H - 20 * 60_000, 14 * H, 36 * H, 3 * 24 * H].map((ms) => ruleChange("off", ms)),
+    ["Off for 20 min", "Off for 2 h", "Off for 14 h", "Off for 2 days", "Off for 3 days"]);
+  assert.equal(ruleChange("lock", 7 * 24 * H), "Locked for 7 days");
+});
+
+test("kinds of app are named in one order, one this page doesn't know by its id (I67)", () => {
+  assert.equal(kindNames(["zines", "news", "game"]), "Games, News, zines");
+  assert.equal(kindNames([]), "");
 });
 
 test("how long ago a device checked in, short", () => {

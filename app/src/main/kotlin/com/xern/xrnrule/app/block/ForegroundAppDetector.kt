@@ -3,10 +3,12 @@ package com.xern.xrnrule.app.block
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.appTargets
 import com.xern.xrnrule.domain.appliesHere
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -101,16 +103,18 @@ suspend fun pollPause(fast: StateFlow<Boolean>, fastMs: Long, slowMs: Long) {
  * looked at every 300 ms. A block that holds on this phone (I42) with an app or a site to block or
  * count, unless it's a lockdown that isn't running (only a change to the world starts one); a
  * habit timer counting in other apps, which counts on any device (I16, I42); or a hardcore block,
- * which guards the phone's Settings whether it's on or off. With none of these, a look every 2 s
- * changes nothing that anything here does: the site-time log is all that listens.
+ * which guards the phone's Settings whether it's on or off, as one locked at [nowWall] does
+ * ([SettingsGate]). One that only watches counts and says what it would have blocked (I63), so it
+ * is looked at as closely. With none of these, a look every 2 s changes nothing that anything here
+ * does: the site-time log is all that listens.
  */
-fun World.foregroundMatters(): Boolean = blocks.any { b ->
+fun World.foregroundMatters(nowWall: Long = 0): Boolean = blocks.any { b ->
     val here = appliesHere(b)
-    (here && b.enforcementTier == EnforcementTier.HARDCORE && b.state != BlockState.UNLOCKED) ||
+    (here && (b.enforcementTier == EnforcementTier.HARDCORE && b.state != BlockState.UNLOCKED || BlockEdits.locked(b, nowWall))) ||
         (b.enabled && b.mode == BlockMode.HABIT && b.trigger.habitPackages.isNotEmpty()) ||
         (
             here && b.enabled && (b.mode != BlockMode.LOCKDOWN || b.id in lockdowns) &&
-                (b.targetPackages.isNotEmpty() || b.targetSites.isNotEmpty())
+                (appTargets(b).isNotEmpty() || b.targetSites.isNotEmpty())
             )
 }
 

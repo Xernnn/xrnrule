@@ -8,6 +8,7 @@ import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.Outcome
 import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.PersistPort
+import com.xern.xrnrule.domain.RuleChange
 import com.xern.xrnrule.domain.ShieldPlan
 import com.xern.xrnrule.domain.ShieldPort
 import com.xern.xrnrule.domain.Telemetry
@@ -334,10 +335,15 @@ object NoTelemetry : Telemetry {
 
 /**
  * The laptop's event log, in the phone's format (`LocalTelemetry`): a blocked app or site opened,
- * a habit done, an unlock used, minutes bought, a break taken, one `;`-separated line each. [SharedSyncClient] sends new lines
- * to the server for the weekly review in the habits web app.
+ * a habit done, an unlock used, minutes bought, a break taken, a block's rules changed here (I59),
+ * what a block that only watches would have blocked (I63), one `;`-separated line each.
+ * [SharedSyncClient] sends new lines to the server for the weekly review in the habits web app.
  */
 class FileTelemetry(private val file: File) : Telemetry {
+    /** I59. The name last, as it is: it may have a ";" in it, never a line break. */
+    override fun onRuleChanged(change: RuleChange, atWallMs: Long) =
+        append("rule;${change.blockId};${change.what};${change.ms};$atWallMs;${change.name.replace(LINE_BREAKS, " ")}")
+    override fun onWouldBlock(blockId: String, target: String, atWallMs: Long) = append("would;$blockId;$target;$atWallMs")
     override fun onBlockedImpression(pkg: String, atWallMs: Long) = append("blocked;$pkg;$atWallMs")
     override fun onSiteBlocked(host: String, atWallMs: Long) = append("site;$host;$atWallMs")
     override fun onMinutesBought(blockIds: Set<String>, ms: Long, atWallMs: Long) =
@@ -429,6 +435,30 @@ class FileTelemetry(private val file: File) : Telemetry {
                     }
                 }
             }
+            "rule" -> line.split(';', limit = 6).let { r ->
+                val at = r.getOrNull(4)?.toLongOrNull()
+                val ms = r.getOrNull(3)?.toLongOrNull() ?: 0
+                if (at == null) {
+                    null
+                } else {
+                    buildJsonObject {
+                        put("t", "rule")
+                        put("at", at)
+                        put("block", r[1])
+                        put("name", r.getOrElse(5) { "" })
+                        put("what", r[2])
+                        if (ms > 0) put("ms", ms)
+                    }
+                }
+            }
+            "would" -> f.getOrNull(3)?.toLongOrNull()?.let { at ->
+                buildJsonObject {
+                    put("t", "would")
+                    put("at", at)
+                    put("block", f[1])
+                    put("target", f[2])
+                }
+            }
             else -> null
         }
     }.filter { it["at"]!!.jsonPrimitive.long > sinceMs }
@@ -445,10 +475,20 @@ class FileTelemetry(private val file: File) : Telemetry {
 
     private fun lines(): List<String> = runCatching { file.readLines() }.getOrDefault(emptyList())
 
-    /** When a line's event happened: the third field, or the fourth for an unlock. */
+    /** When a line's event happened: the third field, for most. */
     private fun eventTime(line: String): Long? {
         val f = line.split(';')
-        return (if (f.firstOrNull() in setOf("unlock", "bought")) f.getOrNull(3) else f.getOrNull(2))?.toLongOrNull()
+        return f.getOrNull(
+            when (f.firstOrNull()) {
+                "unlock", "bought", "would" -> 3
+                "rule" -> 4
+                else -> 2
+            },
+        )?.toLongOrNull()
+    }
+
+    private companion object {
+        val LINE_BREAKS = Regex("[\\r\\n]+")
     }
 }
 
@@ -503,16 +543,19 @@ class Store(
 
     /**
      * A structural edit; a block whose settings or checklist change is stamped, so the later edit
-     * wins and a lock can refuse one made without it (contract §2.4, [BlockEdits.stamped]).
+     * wins and a lock can refuse one made without it (contract §2.4, [BlockEdits.stamped]). What it
+     * changed of a block's rules goes into the log (I59): here, so never for what comes by sync.
      */
     suspend fun edit(transform: (World) -> World): World = mutex.withLock {
         val before = _world.value
-        val edited = BlockEdits.stamped(before, transform(before), clock.nowWallMs())
+        val now = clock.nowWallMs()
+        val edited = BlockEdits.stamped(before, transform(before), now)
         val plan = engine.shieldPlan(edited, clock)
         val next = edited.copy(appliedShield = plan)
         persist.save(next)
         shield.apply(plan)
         _world.value = next
+        BlockEdits.ruleChanges(before, next, now).forEach { telemetry.onRuleChanged(it, now) }
         next
     }
 }

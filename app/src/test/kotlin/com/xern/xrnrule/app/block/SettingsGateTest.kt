@@ -40,8 +40,9 @@ class SettingsGateTest {
                 block("off", month, enabled = false), block("laptop", month, devices = Devices.LAPTOP),
             ),
         )
-        assertEquals(listOf("locked"), SettingsGate.lockedBy("com.android.settings", world, now).map { it.id })
-        assertEquals(listOf("locked"), SettingsGate.lockedBy("com.miui.securitycenter", world, now).map { it.id })
+        // Off counts while it's locked: it can come back on by itself (I58), and it can't be deleted.
+        assertEquals(listOf("locked", "off"), SettingsGate.lockedBy("com.android.settings", world, now).map { it.id })
+        assertEquals(listOf("locked", "off"), SettingsGate.lockedBy("com.miui.securitycenter", world, now).map { it.id })
         assertTrue("any other app opens as ever", SettingsGate.lockedBy("com.example.notes", world, now).isEmpty())
         assertTrue("and Settings once the lock has run out", SettingsGate.lockedBy("com.android.settings", world, now + month).isEmpty())
     }
