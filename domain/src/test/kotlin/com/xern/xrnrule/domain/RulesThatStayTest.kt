@@ -1011,6 +1011,36 @@ class RulesThatStayTest {
         assertTrue(server.state.lockdowns.isEmpty())
     }
 
+    // ---- what Insights offers, and the words ---------------------------------------------------
+
+    @Test
+    fun onlyWhatTakesTimeAndHasNoRuleIsOffered() {
+        val today = java.time.LocalDate.of(2026, 1, 15)
+        val use = mapOf("app:com.gram" to 60 * min, "app:com.ruled" to 90 * min, "site:www.comics.org" to 41 * min, "site:old.reddit.com" to 50 * min, "app:com.bus" to 10 * min, "app:com.home" to 80 * min, "desk:tunes" to 20 * min, "app:com.read" to 30 * min)
+        val days = (1L..14L).associate { today.minusDays(it) to use }
+        val blocks = listOf(limited(10, apps = setOf("com.ruled")).copy(enabled = false), limited(10, "r", emptySet(), setOf("reddit.com")))
+        fun offered(days: Map<java.time.LocalDate, Map<String, Long>>, dismissed: Set<String> = emptySet()) =
+            Suggestions.of(days, blocks, today, dismissed, never = setOf("app:com.home")).map { "${it.target} ${it.limitMinutes}" }
+        assertEquals(listOf("app:com.gram 30", "site:comics.org 25", "app:com.read 15"), offered(days))
+        assertEquals(listOf("app:com.gram 30", "app:com.read 15", "desk:tunes 10"), offered(days, setOf("site:comics.org")))
+        assertEquals("too little known", emptyList<String>(), offered(days.filterKeys { it.isAfter(today.minusDays(8)) }))
+        assertEquals("today isn't over", emptyList<String>(), offered(mapOf(today to use)))
+    }
+
+    @Test
+    fun theNewRulesInWords() {
+        assertEquals(listOf("Today", "3 days", "A week", "Until I turn it on"), BlockEdits.OFF_DAYS.map(BlockTexts::offFor))
+        assertEquals("Weekends 1 h", BlockTexts.byDay(mapOf(6 to hour, 7 to hour)))
+        assertEquals("Fri 45 min · Sun 1 h 30 min", BlockTexts.byDay(mapOf(7 to 90 * min, 5 to 45 * min)))
+        assertNull(BlockTexts.byDay(emptyMap()))
+        assertEquals("5 min less each week, to 15 min", BlockTexts.stepDown(StepDown(15 * min, 5 * min, 0)))
+        assertEquals("Off for 3 days", BlockTexts.ruleChange(RuleChange.OFF, 2 * DAY_MS + 15 * hour))
+        assertEquals("Off for 9 h", BlockTexts.ruleChange(RuleChange.OFF, 9 * hour))
+        assertEquals("Turned off", BlockTexts.ruleChange(RuleChange.OFF, 0))
+        assertEquals("Off until tomorrow", "Off until ${BlockTexts.dayTime(at(0, day = 1), clockAt(15))}")
+        assertEquals("Thu 5 Feb", BlockTexts.dayTime(at(0, day = 21), clockAt(15)))
+    }
+
     // ---- two edits and a lock (I39, I60) ------------------------------------------------------
 
     @Test

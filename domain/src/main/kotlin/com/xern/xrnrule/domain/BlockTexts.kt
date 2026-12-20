@@ -27,6 +27,42 @@ object BlockTexts {
         }
     }
 
+    /** I58: what turning a block off offers ([BlockEdits.OFF_DAYS]). */
+    fun offFor(days: Int): String = when (days) {
+        0 -> "Until I turn it on"
+        1 -> "Today"
+        7 -> "A week"
+        else -> "$days days"
+    }
+
+    /** I59: a line of the history: what was done to a block's rules. */
+    fun ruleChange(what: String, ms: Long): String = when (what) {
+        RuleChange.ADD -> "Added"
+        RuleChange.DELETE -> "Deleted"
+        RuleChange.OFF -> if (ms > 0) "Off for ${span(ms)}" else "Turned off"
+        RuleChange.ON -> "Turned on"
+        RuleChange.WATCH -> "Watching only"
+        RuleChange.LOCK -> "Locked for ${span(ms)}"
+        RuleChange.UNLOCK -> "Unlocked early"
+        RuleChange.EASE -> "Made easier"
+        else -> "Changed"
+    }
+
+    /** "3 days", "14 h", "20 min": a length of more than a day by the day. */
+    private fun span(ms: Long): String {
+        val hours = (ms + 30 * 60_000) / 3_600_000
+        return if (hours >= 36) "${(hours + 12) / 24} days" else duration(if (hours >= 2) hours * 3_600_000 else ms)
+    }
+
+    /** I65: the weekdays with a limit of their own: "Sat–Sun 1 h", "Fri 45 min · Sun 1 h 30 min"; null without any. */
+    fun byDay(limits: Map<Int, Long>): String? = limits.entries.groupBy({ it.value }, { it.key }).entries
+        .sortedBy { (_, days) -> days.min() }
+        .joinToString(" · ") { (ms, on) -> "${days(on.toSet())} ${duration(ms)}" }
+        .ifEmpty { null }
+
+    /** I65: "5 min less each week, to 15 min". */
+    fun stepDown(step: StepDown): String = "${duration(step.stepMs)} less each week, to ${duration(step.toMs)}"
+
     private val MONTH_NAMES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
     private fun runs(sorted: List<Int>): List<List<Int>> = sorted.fold(mutableListOf<MutableList<Int>>()) { all, day ->
