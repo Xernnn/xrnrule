@@ -9,7 +9,7 @@
 // The page redraws every second, but only what has no text field in it: the block form and the
 // settings you edit are built once and kept, so typing never loses its place.
 
-import { h, s, icon, duration, checkIn, daySpans, dayStrip, limitTone, savedTheme, saveTheme, applyTheme, row, tag, joinTag, statePill, cluster, blockLogos, coverText, habitHue, logo, siteKey, deskKey, iconSource, pooled } from "./ui.js";
+import { h, s, icon, duration, checkIn, daySpans, dayStrip, limitTone, savedTheme, saveTheme, applyTheme, row, tag, joinTag, statePill, cluster, blockLogos, coverText, kindNames, habitHue, logo, siteKey, deskKey, iconSource, pooled } from "./ui.js";
 import { normalizeBlocks, mergeShared, renderInsights, dayByBlock, dayLine, clockAt } from "./insights.js";
 
 iconSource({ url: (key) => `/api/icon?key=${encodeURIComponent(key)}` });
@@ -30,15 +30,44 @@ let apps = null; // installed desktop apps, loaded when the form opens
 let habits = null; // [{uuid, name}] to link tasks to, or {error}; loaded when the form opens
 let form = null; // the block form: { blockId (null: a new block), data, apps: Set, sitesText, filter, error }
 let formNode = null; // the form's page, kept while it is open, so typing survives the once-a-second refresh
-let guard = null; // { token, until, waitMs, label, close }: a loosening waiting out its 60 s
+let guard = null; // { token, until, waitMs, label, close }: a loosening waiting out its minute, or minutes (I62)
+let picking = null; // the ids picked to become one block (I64), while picking
 let message = "";
 let failed = false;
 let phrase = ""; // the override sentence as typed so far, kept across redraws
 let clockOffset = 0; // the daemon's wall clock less this browser's
 let tab = onBlockPage ? "blocks" : tabOf(location.hash);
+let linked = onBlockPage ? null : newFrom(location.hash); // a new block's form to open on the first answer
 
 function tabOf(hash) {
   return hash === "#insights" ? "insights" : hash === "#settings" ? "settings" : "blocks";
+}
+
+/**
+ * "#new?site=youtube.com&minutes=15" (or app=<laptop app>): a new limit's form, filled in, as the
+ * extension's popup opens it. Any page can open this address, so nothing else in it counts, and
+ * what it says only fills the form: saving stays a press on Create.
+ */
+function newFrom(hash) {
+  if (!hash.startsWith("#new?")) return null;
+  const asked = new URLSearchParams(hash.slice(5));
+  const site = asked.get("site")?.trim().toLowerCase() ?? "";
+  const app = asked.get("app")?.trim() ?? "";
+  const minutes = Number(asked.get("minutes"));
+  const fill = {
+    site: site.length <= 253 && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null,
+    app: app.length <= 200 && /^[\w.+-]+$/.test(app) ? app : null,
+    minutes: Number.isInteger(minutes) && minutes > 0 && minutes <= 1440 ? minutes : null,
+  };
+  return fill.site || fill.app ? fill : null;
+}
+
+/** Opens the form [linked] asks for, once, and takes it out of the address: a reload isn't another one. */
+function openLinked() {
+  const fill = linked;
+  linked = null;
+  history.replaceState(null, "", location.pathname + location.search);
+  openForm(null, fill);
 }
 
 // ---- data ----------------------------------------------------------------------------------
@@ -73,6 +102,7 @@ async function refresh() {
   } catch {
     failed = true;
   }
+  if (linked && state) return openLinked();
   render();
 }
 
@@ -90,10 +120,12 @@ function startGuard(token, waitMs, label, close = true) {
 
 async function tickGuard() {
   if (!guard || Date.now() < guard.until) return;
-  const { token, close } = guard;
+  const { token, label, close } = guard;
   guard = null;
   showWait();
   const result = await post("/api/confirm", { token });
+  // Something else loosened it meanwhile: this one waits its longer turn out (I62).
+  if (result.waitMs) return startGuard(token, result.waitMs, label, close);
   message = result.error ?? "";
   if (!result.error && close) closeForm();
   refresh();
@@ -153,7 +185,14 @@ const appName = (id) => state?.appNames?.[id] ?? apps?.find((a) => a.id === id)?
 
 /** A block's icons (ui.js blockLogos), its laptop apps by their names; what it covers in words, for their title. */
 const logosOf = (b) => blockLogos(b, appName);
-const coverOf = (b) => coverText({ sites: b.shownSites, phoneApps: b.phoneApps, laptopApps: b.desktopApps.map(appName), except: b.exceptSites });
+const coverOf = (b) => coverText({ sites: b.shownSites, phoneApps: b.phoneApps, laptopApps: b.desktopApps.map(appName), kinds: b.kinds, except: b.exceptSites });
+
+/** What a cap names ("site:youtube.com", "desk:steam", "app:<package>"), in words: a phone app by the name the phone gave it. */
+function targetName(key) {
+  const name = key.slice(key.indexOf(":") + 1);
+  if (key.startsWith("desk:")) return appName(name);
+  return key.startsWith("app:") ? historyData?.usageNames?.[name] ?? name : name;
+}
 
 /** The engine's words for how a block stands: the same sentence as the phone's card. */
 const TONE = { BLOCKED: "blocked", READY: "earned", OPEN: "open", OFF: "idle" };
@@ -161,9 +200,13 @@ const TONE = { BLOCKED: "blocked", READY: "earned", OPEN: "open", OFF: "idle" };
 /** Loop's entry values (contract §1). */
 const YES_MANUAL = 2, YES_AUTO = 1, NO = 0;
 
+/** What makes a daily limit other than the same minutes every day: "Weekends 1 h · 5 min less each week, to 15 min". */
+const limitNote = (b) => [b.byDayText, b.stepText].filter(Boolean).join(" · ") || null;
+
 function limitHow(b) {
   const parts = [];
-  if (b.allowanceMs > 0) parts.push(`${min(b.allowanceMs)} min a day`);
+  if (b.allowanceMs > 0) parts.push(`${b.daily?.minutes ?? min(b.allowanceMs)} min a day${limitNote(b) ? ` (${limitNote(b)})` : ""}`);
+  for (const c of b.caps ?? []) parts.push(`${min(c.limitMs)} min of ${listed(c.targets.map(targetName))}`);
   if (b.rowMs > 0) parts.push(`at most ${min(b.rowMs)} min in a row, then ${min(b.rowBreakMs)} min off`);
   if (b.opensPerDay > 0) parts.push(`${b.opensUsed} of ${b.opensPerDay} opens used today`);
   if (b.openWaitS > 0) parts.push(`a ${b.openWaitS} s pause before each open`);
@@ -237,16 +280,21 @@ const RING_C = 2 * Math.PI * RING_R;
 function ring() {
   const arc = s("circle", { class: "arc", cx: 92, cy: 92, r: RING_R, "stroke-dasharray": RING_C, "stroke-dashoffset": 0 });
   const num = h("b", {}, "");
+  const unit = h("span", {}, "s");
   const node = h("div", { class: "ring" },
     s("svg", { viewBox: "0 0 184 184", "aria-hidden": "true" }, s("circle", { class: "track", cx: 92, cy: 92, r: RING_R }), arc),
-    h("div", { class: "ring-num" }, num, h("span", {}, "s")));
+    h("div", { class: "ring-num" }, num, unit));
   return {
     node,
     set(left, total) {
       const frac = total > 0 ? Math.max(0, Math.min(1, left / total)) : 0;
       arc.setAttribute("stroke-dashoffset", String(RING_C * (1 - frac)));
-      const text = String(Math.ceil(Math.max(0, left) / 1000));
+      const seconds = Math.ceil(Math.max(0, left) / 1000);
+      const long = total > 60_000; // "4:59" for a wait of minutes, seconds alone for one of a minute
+      const text = long ? clock(seconds * 1000) : String(seconds);
       if (num.textContent !== text) num.textContent = text;
+      unit.hidden = long;
+      node.classList.toggle("long", long);
       node.classList.toggle("done", left <= 0);
     },
   };
@@ -382,7 +430,12 @@ function ruleRows(b) {
   if (b.hasLimit) {
     if (b.allowanceMs > 0) {
       const f = b.allowanceUsedMs / b.allowanceMs;
-      rows.push(row({ ic: "hourglass", label: b.perDevice ? "Daily limit, this laptop" : "Daily limit", value: `${min(b.allowanceUsedMs)} / ${min(b.allowanceMs)} min`, fraction: f, tone: limitTone(f) }));
+      rows.push(row({ ic: "hourglass", label: b.perDevice ? "Daily limit, this laptop" : "Daily limit", value: `${min(b.allowanceUsedMs)} / ${min(b.allowanceMs)} min`, fraction: f, tone: limitTone(f), note: limitNote(b) }));
+    }
+    // I64: minutes of their own for some of it, under the whole's.
+    for (const c of b.caps ?? []) {
+      const f = c.usedMs / c.limitMs;
+      rows.push(row({ ic: logo(c.targets[0], 24), label: c.targets.map(targetName).join(", "), value: `${min(c.usedMs)} / ${min(c.limitMs)} min`, fraction: f, tone: limitTone(f) }));
     }
     if (b.rowMs > 0) {
       const f = b.rowUsedMs / b.rowMs;
@@ -509,12 +562,42 @@ function sideAction(b) {
     return h("button", { class: "btn primary act", type: "button", "data-key": `redeem:${b.id}`, title: `Open for ${min(b.unlockMs)} min`, onclick: () => act({ type: "redeem", blockId: b.id }) },
       icon("lockOpen"), `Open ${min(b.unlockMs)} min`);
   }
+  // I63: a week of only watching is enough to go by.
+  if (b.watchSinceWall && Date.now() + clockOffset - b.watchSinceWall >= WATCH_DAYS * DAY_MS && !onBlockPage) {
+    return h("button", { class: "btn outline act", type: "button", "data-key": `enforce:${b.id}`, onclick: () => enforce(b) }, "Turn on");
+  }
   if (b.mode === "LOCKDOWN" && b.enabled && b.lockdownRemainingMs === 0) {
     return h("button", { class: "btn outline act", type: "button", "data-key": `lockdown:${b.id}`, title: `Block again for ${duration(b.lockdownMs)}`, onclick: () => act({ type: "lockdown", blockId: b.id }) },
       icon("lock"), "Block again");
   }
   return null;
 }
+
+const WATCH_DAYS = 7;
+
+/** What a block that only watches would have blocked since it began (I63), on both devices: "Would have blocked 23×". */
+function wouldHave(b) {
+  if (!b.watchSinceWall || !historyData) return null;
+  const times = historyData.events.filter((e) => e.t === "would" && e.block === b.id && e.at >= b.watchSinceWall).length;
+  return `Would have blocked ${times}×`;
+}
+
+async function enforce(b) {
+  const result = await post("/api/enforce", { blockId: b.id });
+  message = result.error ?? "";
+  refresh();
+}
+
+/** I61: "Keep as it is": a block's change waiting for the morning is dropped, or the settings' (no [blockId]). */
+async function keepAsItIs(blockId) {
+  await post("/api/keep", blockId ? { blockId } : {});
+  prefsKey = "";
+  refresh();
+}
+
+/** What waits for the morning, and its one button. */
+const pendingLine = (text, key, onclick, keep = "Keep as it is") => h("div", { class: "pending" }, icon("lockClock"), h("span", {}, text),
+  h("button", { class: "quiet", type: "button", "data-key": key, onclick }, keep));
 
 /** Each block's day so far, from the history Insights reads (both devices'), by block id; null until it's in. */
 let daysFrom = null; // { data, minute, days }
@@ -539,10 +622,12 @@ function blockCard(b) {
   const editable = !onBlockPage;
   const day = !onBlockPage && blockDays()?.get(b.id);
   const sub = [
-    day && dayLine(day),
+    wouldHave(b) ?? (day && dayLine(day)),
+    b.kinds?.length > 0 && kindNames(b.kinds),
     b.devices === "PHONE" && "Phone only",
     b.devices === "LAPTOP" && "Laptop only",
     b.lockedUntilWall && `Locked until ${lockEnd.format(b.lockedUntilWall)}`,
+    b.lockText && `Locks ${b.lockText.replace(/^(Every|Week)/, (w) => w.toLowerCase())}`,
     b.hardcore && "Hardcore",
   ].filter(Boolean);
   const body = !b.enabled ? [] : b.mode === "HABIT" ? [...ruleRows(b), ...habitBody(b)] : strictBody(b);
@@ -550,6 +635,14 @@ function blockCard(b) {
     cluster(logosOf(b), 46, coverOf(b)),
     h("div", { class: "name" }, h("h3", {}, h("span", {}, b.name)), h("div", { class: `headline ${cls}` }, b.headline.text), sub.length > 0 && h("div", { class: "sub" }, sub.join(" · "))),
   ];
+  if (picking) {
+    const on = picking.has(b.id);
+    const pick = () => { on ? picking.delete(b.id) : picking.add(b.id); render(); };
+    return h("section", { class: `card bcard${b.combinable ? "" : " off"}`, "data-block": b.id },
+      h("div", { class: "head" },
+        h("button", { class: "open", type: "button", "data-key": `pick:${b.id}`, disabled: !b.combinable, "aria-pressed": String(on), onclick: pick }, head),
+        b.combinable && tick(`picked:${b.id}`, on, false, pick)));
+  }
   return h("section", { class: `card bcard${b.enabled ? "" : " off"}`, "data-block": b.id },
     h("div", { class: "head" },
       editable ? h("button", { class: "open", type: "button", "data-key": `open:${b.id}`, title: "Edit", onclick: () => openForm(b) }, head) : h("div", { class: "open" }, head),
@@ -559,7 +652,30 @@ function blockCard(b) {
         editable && h("div", { class: "tools" },
           lockChoices(b, Date.now() + clockOffset).length > 0 && h("button", { class: "round small edit", type: "button", "data-key": `lock:${b.id}`, title: "Lock", "aria-label": `Lock ${b.name}`, onclick: () => openLock(b) }, icon("lockClock")),
           h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit"))))),
-    body.length > 0 && h("div", { class: "rows" }, body));
+    body.length > 0 && h("div", { class: "rows" }, body),
+    !onBlockPage && b.pending && pendingLine(`${b.pending.deletes ? "Deleted" : b.pending.turnsOff ? "Off" : "Changes"} ${b.pending.at}`, `keep:${b.id}`, () => keepAsItIs(b.id)));
+}
+
+// ---- several into one (contract I64) ---------------------------------------------------------
+// "Combine" turns the cards into a list to pick from; the daemon says what the picked ones make,
+// and its form opens on that. Saving it is one change: one wait, for the longest any of them asks.
+
+function pickToCombine(on) {
+  picking = on ? new Set() : null;
+  message = "";
+  render();
+}
+
+async function combinePicked() {
+  const ids = state.blocks.map((b) => b.id).filter((id) => picking.has(id));
+  const made = await fetch(`/api/combine?ids=${encodeURIComponent(ids.join(","))}`, { cache: "no-store" }).then((r) => r.json()).catch(() => ({ error: "The laptop app isn't answering" }));
+  if (made.error) {
+    message = made.error;
+    return render();
+  }
+  const names = state.blocks.filter((b) => ids.includes(b.id)).map((b) => b.name);
+  picking = null;
+  openForm({ ...made, name: made.name || names.join(", ") }, null, ids);
 }
 
 // ---- locking from the card (contract I39) ---------------------------------------------------
@@ -640,14 +756,22 @@ const minutesOf = (text) => {
   return !m || +m[1] > 23 || +m[2] > 59 ? null : +m[1] * 60 + +m[2];
 };
 
-async function openForm(b) {
+/**
+ * The form on block [b]; on a new one (null), filled in from a link's or a suggestion's [fill]
+ * ({site, app, minutes}); or on what the blocks [replaces] become together, [b] as the daemon made it.
+ */
+async function openForm(b, fill = null, replaces = null) {
   cancelGuard();
   message = "";
   const hours = { days: [1, 2, 3, 4, 5, 6, 7], startMin: 540, endMin: 1020, moreWindows: [] };
-  const base = { limitOn: false, habitFirst: false, hoursOn: false, hoursAllDay: false, hours, checklist: true, timer: false, combineOr: false, timerMin: 30, unlockMin: 5, selfPaced: true, devices: "BOTH", dailyOn: true, allowanceMin: 30, rowOn: false, rowMin: 15, rowBreakMin: 15, opensOn: false, opensPerDay: 3, openWaitOn: false, openWaitS: 5, perDevice: false, lockdownMin: 60, days: [1, 2, 3, 4, 5], startMin: 540, endMin: 1020, moreWindows: [] };
+  const base = { limitOn: false, habitFirst: false, hoursOn: false, hoursAllDay: false, hours, checklist: true, timer: false, combineOr: false, timerMin: 30, unlockMin: 5, selfPaced: true, devices: "BOTH", dailyOn: true, allowanceMin: 30, rowOn: false, rowMin: 15, rowBreakMin: 15, opensOn: false, opensPerDay: 3, openWaitOn: false, openWaitS: 5, perDevice: false, lockdownMin: 60, days: [1, 2, 3, 4, 5], startMin: 540, endMin: 1020, moreWindows: [], allDay: false,
+    byDayOn: false, byDay: {}, stepOn: false, stepBy: 5, stepTo: 15, carryHalf: false, capsOn: false, caps: [], windDownOn: false, windDownMin: 10, watch: false,
+    lockOn: false, lockAllDay: false, lock: { days: [1, 2, 3, 4, 5, 6, 7], startMin: 1260, endMin: 420, moreWindows: [] }, moreLimit: false, moreRest: false };
   form = b
     ? {
-      blockId: b.id,
+      blockId: replaces ? null : b.id,
+      replaces,
+      block: b,
       data: {
         ...base,
         name: b.name,
@@ -657,7 +781,7 @@ async function openForm(b) {
         unlockMin: min(b.unlockMs),
         selfPaced: b.selfPaced,
         devices: b.devices,
-        dailyOn: !b.hasLimit || b.allowanceMs > 0,
+        dailyOn: !b.hasLimit || b.daily != null,
         limitOn: b.hasLimit,
         habitFirst: b.habitFirst,
         hoursOn: b.hoursDays != null,
@@ -668,7 +792,28 @@ async function openForm(b) {
           endMin: b.hoursEnd ?? hours.endMin,
           moreWindows: b.hoursMore.map((w) => ({ ...w })),
         },
-        allowanceMin: min(b.allowanceMs) || 30,
+        allowanceMin: b.daily?.minutes || 30,
+        byDayOn: Object.keys(b.daily?.byDay ?? {}).length > 0,
+        byDay: { ...b.daily?.byDay },
+        stepOn: b.daily?.stepTo != null,
+        stepBy: b.daily?.stepBy ?? base.stepBy,
+        stepTo: b.daily?.stepTo ?? base.stepTo,
+        carryHalf: !!b.carryHalf,
+        capsOn: b.caps?.length > 0,
+        caps: (b.caps ?? []).map((c) => ({ min: min(c.limitMs), targets: new Set(c.targets) })),
+        windDownOn: b.windDownMs > 0,
+        windDownMin: min(b.windDownMs) || base.windDownMin,
+        watch: b.watchSinceWall != null,
+        lockOn: b.lockDays != null,
+        lockAllDay: b.lockDays != null && b.lockStart == null,
+        lock: {
+          days: b.lockDays ?? base.lock.days,
+          startMin: b.lockStart ?? base.lock.startMin,
+          endMin: b.lockEnd ?? base.lock.endMin,
+          moreWindows: (b.lockMore ?? []).map((w) => ({ ...w })),
+        },
+        moreLimit: b.daily?.stepTo != null || Object.keys(b.daily?.byDay ?? {}).length > 0 || !!b.carryHalf || b.caps?.length > 0,
+        moreRest: b.windDownMs > 0 || b.watchSinceWall != null || b.lockDays != null,
         rowOn: b.rowMs > 0,
         rowMin: min(b.rowMs) || 15,
         rowBreakMin: min(b.rowBreakMs) || 15,
@@ -682,11 +827,20 @@ async function openForm(b) {
         startMin: b.scheduleStart ?? base.startMin,
         endMin: b.scheduleEnd ?? base.endMin,
         moreWindows: b.moreWindows.map((w) => ({ ...w })),
+        allDay: b.mode === "SCHEDULE" && b.scheduleStart == null,
+        wholeDays: b.mode === "SCHEDULE" && b.scheduleStart == null,
         newTask: "",
       },
       apps: new Set(b.desktopApps), sitesText: b.sites.join("\n"), exceptText: b.exceptSites.join("\n"), filter: "", error: "",
     }
-    : { blockId: null, data: { ...base, name: "", kind: "HABIT", setTime: "SCHEDULE", itemsText: "", linked: new Map() }, apps: new Set(), sitesText: "", exceptText: "", filter: "", error: "" };
+    : {
+      blockId: null,
+      data: {
+        ...base, name: "", kind: "HABIT", setTime: "SCHEDULE", itemsText: "", linked: new Map(),
+        ...(fill && { kind: "ALLOWANCE", name: fill.site ?? appName(fill.app), allowanceMin: fill.minutes ?? base.allowanceMin }),
+      },
+      apps: new Set(fill?.app ? [fill.app] : []), sitesText: fill?.site ?? "", exceptText: "", filter: "", error: "",
+    };
   formNode = null;
   window.scrollTo(0, 0);
   render();
@@ -694,6 +848,7 @@ async function openForm(b) {
   if (!apps) loads.push(fetch("/api/apps").then((r) => r.json()).then((list) => (apps = list)));
   if (!habits && state?.syncConfigured) loads.push(fetch("/api/habits").then((r) => r.json()).then((list) => (habits = list)).catch(() => (habits = { error: "Can't list your habits." })));
   await Promise.allSettled(loads);
+  if (form && fill?.app && form.data.name === fill.app) form.data.name = appName(fill.app); // its name came with the list
   if (form) rebuildForm();
 }
 
@@ -706,9 +861,12 @@ function closeForm() {
 /** The mode the form is about: the block's own, or the one picked for a new block. */
 function formMode() {
   const d = form.data;
-  if (form.blockId) return d.mode;
+  if (form.blockId || form.replaces) return d.mode;
   return d.kind === "TIME" ? d.setTime : d.kind;
 }
+
+/** The block the form is about, as it stands; what several become (I64) stands nowhere yet. Undefined for a new one. */
+const formBlock = () => (form.replaces ? form.block : state?.blocks.find((x) => x.id === form.blockId));
 
 /** The form's page: built once, then only what the daemon changes (its tasks, its rules in words) moves. */
 function formView(b) {
@@ -731,13 +889,13 @@ function rebuildForm() {
   if (!form) return;
   const old = formNode;
   formNode = null;
-  if (old?.isConnected) old.replaceWith(formView(state?.blocks.find((x) => x.id === form.blockId)));
+  if (old?.isConnected) old.replaceWith(formView(formBlock()));
   else render();
 }
 
 function buildForm(b) {
   const d = form.data;
-  const isNew = !form.blockId;
+  const isNew = !form.blockId && !form.replaces;
   const mode = formMode();
   const errorBox = h("div", { class: "error" }, form.error);
   const number = (key, attrs = {}) => h("input", { type: "number", min: 1, step: 1, value: d[key], oninput: (e) => (d[key] = Number(e.target.value)), ...attrs });
@@ -746,7 +904,9 @@ function buildForm(b) {
   const pick = (key, label) => h("label", { class: "check" }, h("input", { type: "checkbox", class: "pick", checked: d[key], onchange: (e) => { d[key] = e.target.checked; rebuildForm(); } }), label);
   const seg = (key, options) => h("div", { class: "seg" }, options.map(([value, label]) =>
     h("button", { type: "button", class: d[key] === value ? "on" : "", onclick: () => { d[key] = value; rebuildForm(); } }, label)));
-  const group = (title, ...children) => [h("h3", { class: "section" }, title), h("div", { class: "group" }, children)];
+  const group = (title, ...children) => [title && h("h3", { class: "section" }, title), h("div", { class: "group" }, children)];
+  // What most blocks don't use, behind one row; open from the start on a block that does.
+  const more = (key, rows) => (d[key] ? rows() : h("button", { class: "more", type: "button", "data-key": key, onclick: () => { d[key] = true; rebuildForm(); } }, h("span", {}, "More"), icon("chevronDown")));
 
   // What to block
   const list = h("div", { class: "applist" });
@@ -757,37 +917,79 @@ function buildForm(b) {
     list.replaceChildren(...(apps ? [] : [h("div", { class: "note" }, "Loading your apps…")]),
       ...[...missing.map((id) => ({ id, name: id })), ...shown].slice(0, 200).map((a) =>
         h("label", {},
-          h("input", { type: "checkbox", checked: form.apps.has(a.id), onchange: (e) => { e.target.checked ? form.apps.add(a.id) : form.apps.delete(a.id); } }),
+          h("input", { type: "checkbox", checked: form.apps.has(a.id), onchange: (e) => { e.target.checked ? form.apps.add(a.id) : form.apps.delete(a.id); drawCaps(); } }),
           a.name, h("small", {}, a.id))));
   };
   drawList();
   const targetsGroup = group("What to block",
     h("input", { type: "search", placeholder: "Find a laptop app", value: form.filter, oninput: (e) => { form.filter = e.target.value; drawList(); } }),
     list,
-    field("Websites", h("textarea", { value: form.sitesText, placeholder: "youtube.com\nreddit.com", oninput: (e) => (form.sitesText = e.target.value) })),
+    field("Websites", h("textarea", { value: form.sitesText, placeholder: "youtube.com\nreddit.com", oninput: (e) => (form.sitesText = e.target.value), onchange: () => drawCaps() })),
     field("Leave these alone", h("textarea", { class: "short", value: form.exceptText, placeholder: "music.youtube.com", oninput: (e) => (form.exceptText = e.target.value) })),
-    b?.phoneApps > 0 && h("div", { class: "note" }, `+ ${b.phoneApps} phone app${b.phoneApps === 1 ? "" : "s"}`),
+    (b?.phoneApps > 0 || b?.kinds?.length > 0) && h("div", { class: "note" },
+      `+ ${[b.phoneApps > 0 && `${b.phoneApps} phone app${b.phoneApps === 1 ? "" : "s"}`, b.kinds?.length > 0 && kindNames(b.kinds)].filter(Boolean).join(" · ")}`),
     field("Blocks on", seg("devices", [["BOTH", "Both"], ["PHONE", "Phone"], ["LAPTOP", "Laptop"]])));
 
   // Days and times, for a schedule or a block's blocked hours.
-  const dayPick = (days, set) => h("div", { class: "daypick" }, DAYS.map((name, i) => h("label", {},
-    h("input", { type: "checkbox", checked: days.includes(i + 1), onchange: (e) => set(e.target.checked ? [...new Set([...days, i + 1])].sort() : days.filter((x) => x !== i + 1)) }), name)));
+  const dayPick = (w, changed) => h("div", { class: "daypick" }, DAYS.map((name, i) => h("label", {},
+    h("input", {
+      type: "checkbox", checked: w.days.includes(i + 1),
+      onchange: (e) => { w.days = e.target.checked ? [...new Set([...w.days, i + 1])].sort() : w.days.filter((x) => x !== i + 1); changed(); },
+    }), name)));
   // A browser's own time field follows its language and can show am/pm, so this one is plain text.
   // Until the text is a whole time the last good one stands, and leaving the field shows it again.
-  const timeInput = (w, key) => h("input", {
+  const timeInput = (w, key, changed) => h("input", {
     type: "text", class: "clock", maxlength: 5, placeholder: "22:00", value: hhmm(w[key]),
-    oninput: (e) => { const m = minutesOf(e.target.value); if (m != null) w[key] = m; },
+    oninput: (e) => { const m = minutesOf(e.target.value); if (m != null) { w[key] = m; changed(); } },
     onblur: (e) => (e.target.value = hhmm(w[key])),
   });
-  const times = (w) => h("div", { class: "row" }, field("From", timeInput(w, "startMin")), field("Until", timeInput(w, "endMin")));
-  const timesEditor = (sched, allDay = false) => [
-    dayPick(sched.days, (days) => (sched.days = days)),
-    !allDay && times(sched),
+  const times = (w, changed) => h("div", { class: "row" }, field("From", timeInput(w, "startMin", changed)), field("Until", timeInput(w, "endMin", changed)));
+  const timesEditor = (sched, allDay = false, changed = () => {}) => [
+    dayPick(sched, changed),
+    !allDay && times(sched, changed),
     sched.moreWindows.map((w, i) => h("div", { class: "window" },
-      dayPick(w.days, (days) => (w.days = days)),
-      times(w),
+      dayPick(w, changed),
+      times(w, changed),
       h("button", { class: "btn ghost", type: "button", onclick: () => { sched.moreWindows.splice(i, 1); rebuildForm(); } }, icon("delete"), "Remove"))),
     h("button", { class: "btn outline", type: "button", onclick: () => { sched.moreWindows.push({ days: [1, 2, 3, 4, 5, 6, 7], startMin: 1080, endMin: 1320 }); rebuildForm(); } }, icon("add"), "More times"),
+  ];
+
+  // I65: a day's own minutes; an empty one has the everyday ones.
+  const byDayFields = () => h("div", { class: "daymin" }, DAYS.map((name, i) => h("label", { class: "field" }, h("span", {}, name),
+    h("input", {
+      type: "number", min: 1, step: 1, value: d.byDay[i + 1] ?? "", placeholder: String(d.allowanceMin),
+      oninput: (e) => { const m = Number(e.target.value); if (m > 0) d.byDay[i + 1] = m; else delete d.byDay[i + 1]; },
+    }))));
+  // I64: minutes of their own for some of what's picked above. Drawn again when that changes.
+  const capsBox = h("div", { class: "caps" });
+  const drawCaps = () => {
+    const picked = [
+      ...[...form.apps].map((id) => `desk:${id}`),
+      ...form.sitesText.split(/[\s,]+/).filter(Boolean).map((x) => `site:${x}`),
+      ...(b?.phonePackages ?? []).map((p) => `app:${p}`),
+    ];
+    capsBox.replaceChildren(
+      ...d.caps.map((c, i) => h("div", { class: "cap" },
+        h("div", { class: "row" },
+          field("Minutes a day", h("input", { type: "number", min: 1, step: 1, value: c.min, oninput: (e) => (c.min = Number(e.target.value)) })),
+          h("button", { class: "btn ghost", type: "button", onclick: () => { d.caps.splice(i, 1); drawCaps(); } }, icon("delete"), "Remove")),
+        h("div", { class: "checks" }, picked.map((key) => h("label", { class: "check" },
+          h("input", { type: "checkbox", class: "pick", checked: c.targets.has(key), onchange: (e) => (e.target.checked ? c.targets.add(key) : c.targets.delete(key)) }),
+          logo(key, 24), targetName(key)))))),
+      h("button", { class: "btn outline", type: "button", onclick: () => { d.caps.push({ min: 15, targets: new Set() }); drawCaps(); } }, icon("add"), "More minutes"));
+  };
+  drawCaps();
+  const moreLimits = () => [
+    d.dailyOn && check("byDayOn", "By weekday"),
+    d.dailyOn && d.byDayOn && byDayFields(),
+    d.dailyOn && check("stepOn", "Less each week"),
+    d.dailyOn && d.stepOn && h("div", { class: "row" }, field("Minutes less a week", number("stepBy")), field("Down to", number("stepTo"))),
+    d.dailyOn && !d.perDevice && check("carryHalf", "Carry half of the rest over"),
+    h("label", { class: "check" }, h("span", {}, "Minutes for one app or site"), h("input", {
+      type: "checkbox", class: "switch", checked: d.capsOn,
+      onchange: (e) => { d.capsOn = e.target.checked; if (d.capsOn && !d.caps.length) d.caps.push({ min: 15, targets: new Set() }); rebuildForm(); },
+    })),
+    d.capsOn && capsBox,
   ];
 
   // The limit and blocked hours go on a habit block too (I44).
@@ -801,6 +1003,7 @@ function buildForm(b) {
     check("openWaitOn", "A pause before it opens"),
     d.openWaitOn && field("Seconds (websites)", number("openWaitS")),
     field("Phone and laptop", seg("perDevice", [[false, "Share one limit"], [true, "Each has its own"]])),
+    more("moreLimit", moreLimits),
   ];
   const limitSet = mode === "ALLOWANCE" ? group("Daily limit", limitFields())
     : mode === "HABIT" && group("Daily limit",
@@ -811,6 +1014,25 @@ function buildForm(b) {
     check("hoursOn", "Block it outright at set times"),
     d.hoursOn && check("hoursAllDay", "All day on these days"),
     d.hoursOn && timesEditor(d.hours, d.hoursAllDay));
+  const hasHours = mode === "SCHEDULE" || (hoursSet && d.hoursOn);
+  // Lock hours that are on now lock it as soon as it's saved, and only an emergency unlock ends that.
+  const locksNote = h("div", { class: "note" });
+  form.lockHoursWere ??= lockHoursOf(d);
+  const drawLocks = () => {
+    const until = lockHoursOf(d) !== form.lockHoursWere && d.lockOn && locksUntil(d.lock, d.lockAllDay, new Date(Date.now() + clockOffset));
+    locksNote.hidden = !until;
+    locksNote.textContent = until ? `Locks now, until ${until}` : "";
+  };
+  drawLocks();
+  const restSet = group(null, more("moreRest", () => [
+    hasHours && check("windDownOn", "Wind down first"),
+    hasHours && d.windDownOn && field("Minutes in the first hour", number("windDownMin")),
+    check("watch", "Only watch"),
+    check("lockOn", "Lock hours"),
+    d.lockOn && check("lockAllDay", "All day on these days"),
+    d.lockOn && timesEditor(d.lock, d.lockAllDay, drawLocks),
+    d.lockOn && locksNote,
+  ]));
 
   // How it unlocks
   let rules;
@@ -852,7 +1074,7 @@ function buildForm(b) {
       field(`Block again after (minutes, up to ${min(state.dailyCapMs)} a day)`, number("unlockMin", { max: min(state.dailyCapMs) })),
       field("Counted as", seg("selfPaced", [[false, "Timer"], [true, "Self paced"]])));
   } else if (mode === "SCHEDULE") {
-    rules = group("When it blocks", timesEditor(d));
+    rules = group("When it blocks", d.wholeDays && check("allDay", "All day on these days"), timesEditor(d, d.allDay));
   } else if (mode === "LOCKDOWN") {
     rules = group("Lockdown", field("Minutes", number("lockdownMin")));
   }
@@ -863,7 +1085,7 @@ function buildForm(b) {
     h("div", { class: "form-notice" }),
     h("div", { class: "page-title" },
       h("button", { class: "round", type: "button", title: "Back", "aria-label": "Back", onclick: leave }, icon("back")),
-      h("h2", {}, isNew ? "New block" : "Edit block"),
+      h("h2", {}, isNew ? "New block" : form.replaces ? "Combine" : "Edit block"),
       h("button", { class: "btn primary", type: "button", onclick: submitForm }, isNew ? "Create" : "Save")),
     h("div", { class: "editor form", oninput: () => form.error && showFormError(""), onchange: () => form.error && showFormError("") },
       h("div", { class: "group" },
@@ -874,12 +1096,13 @@ function buildForm(b) {
       rules,
       limitSet,
       hoursSet,
+      restSet,
       errorBox,
       h("div", { class: "form-foot" },
         h("button", { class: "btn primary big", type: "button", onclick: submitForm }, isNew ? "Create block" : "Save"),
         h("button", { class: "btn ghost", type: "button", onclick: leave }, "Cancel"),
-        !isNew && h("span", { class: "spacer" }),
-        !isNew && h("button", { class: "btn danger", type: "button", onclick: () => deleteBlock(b) }, icon("delete"), "Delete block"))));
+        form.blockId && h("span", { class: "spacer" }),
+        form.blockId && h("button", { class: "btn danger", type: "button", onclick: () => deleteBlock(b) }, icon("delete"), "Delete block"))));
 }
 
 function itemRows(b) {
@@ -898,6 +1121,7 @@ async function submitForm() {
   const d = form.data;
   const result = await post("/api/block", {
     id: form.blockId,
+    replaces: form.replaces ?? [],
     name: d.name,
     mode: formMode(),
     desktopApps: [...form.apps],
@@ -923,6 +1147,7 @@ async function submitForm() {
     days: d.days,
     startMin: d.startMin,
     endMin: d.endMin,
+    allDay: d.allDay,
     moreWindows: d.moreWindows,
     limitOn: d.limitOn,
     habitFirst: d.habitFirst,
@@ -932,6 +1157,19 @@ async function submitForm() {
     hoursStartMin: d.hours.startMin,
     hoursEndMin: d.hours.endMin,
     hoursMore: d.hours.moreWindows,
+    byDay: d.byDayOn ? d.byDay : {},
+    stepTo: d.stepOn ? d.stepTo : 0,
+    stepBy: d.stepOn ? d.stepBy : 0,
+    carryHalf: d.carryHalf,
+    caps: d.capsOn ? d.caps.map((c) => ({ min: c.min, targets: [...c.targets] })) : [],
+    windDownMin: d.windDownOn ? d.windDownMin : 0,
+    watch: d.watch,
+    lockOn: d.lockOn,
+    lockAllDay: d.lockAllDay,
+    lockDays: d.lock.days,
+    lockStartMin: d.lock.startMin,
+    lockEndMin: d.lock.endMin,
+    lockMore: d.lock.moreWindows,
   });
   if (result.error) showFormError(result.error);
   else if (result.token) startGuard(result.token, result.waitMs, result.label ?? `Saving ${d.name}`);
@@ -1013,6 +1251,7 @@ async function loadHistory() {
       limits: raw.limits ?? {},
       usage: raw.usage ?? null,
       usageNames: raw.usageNames ?? {},
+      suggestions: raw.suggestions ?? [],
       now: raw.now,
       zone: raw.zone,
       reached: raw.synced ? raw.reached : null,
@@ -1025,6 +1264,26 @@ async function loadHistory() {
   }
   // The Blocks tab asks for it too (each block's day): it draws its own on the next second.
   if (tab === "insights") drawInsights(false);
+}
+
+/** What has no rule and takes a good part of the day (Suggested.kt): a limit's form for it, filled in, or not again. */
+function suggestionsCard() {
+  const list = historyData.suggestions;
+  if (!list?.length) return null;
+  const dismiss = async (target) => {
+    await post("/api/suggestion/dismiss", { target });
+    historyData.suggestions = historyData.suggestions.filter((x) => x.target !== target);
+    drawInsights(true);
+  };
+  const open = (x) => openForm(null, x.target.startsWith("desk:") ? { app: x.target.slice(5), minutes: x.minutes } : { site: x.target.slice(5), minutes: x.minutes });
+  return h("section", { class: "card suggested" }, h("div", { class: "card-head" }, h("h3", { class: "section" }, "Suggested limits")),
+    list.map((x) => row({
+      ic: logo(x.target, 30), tone: "plain", label: x.name, note: `${duration(x.averageMs)} a day`,
+      action: [
+        h("button", { class: "btn outline act", type: "button", "data-key": `suggest:${x.target}`, onclick: () => open(x) }, `${x.minutes} min`),
+        ract(`dismiss:${x.target}`, "close", "Dismiss", () => dismiss(x.target)),
+      ],
+    })));
 }
 
 function drawInsights(force) {
@@ -1044,6 +1303,8 @@ function drawInsights(force) {
     moreScreen: () => setInsights({ screenAll: true }),
     toggleDay: (day, open) => setInsights({ openDays: { ...insights.openDays, [day]: open } }),
   });
+  const suggested = suggestionsCard();
+  if (suggested) insightsNode.append(suggested);
   if (historyData.reached === false) {
     insightsNode.querySelector(".ins-controls")?.append(h("span", { class: "offline", title: "This laptop's history only" }, icon("cloudOff"), "Phone not reached"));
   }
@@ -1078,8 +1339,8 @@ function settingsView() {
   const st = state.settings;
   const key = JSON.stringify(st);
   if (!settingsDirty && prefsKey !== key) {
-    settingsForm = { phrase: st.phrase, waitSec: Math.round(st.waitMs / 1000), grantMin: min(st.grantMs), perDay: st.perDay, showClock: st.showClock, blockOtherBrowsers: st.blockOtherBrowsers };
-    settingsPage.prefs.replaceChildren(buildPrefs());
+    settingsForm = { phrase: st.phrase, waitSec: Math.round(st.waitMs / 1000), grantMin: min(st.grantMs), perDay: st.perDay, showClock: st.showClock, blockOtherBrowsers: st.blockOtherBrowsers, loosenNextDay: st.loosenNextDay };
+    settingsPage.prefs.replaceChildren(...buildPrefs(st.pending));
     prefsKey = key;
   }
   const sync = state.syncOff ? ["off", "cloudOff", state.syncOff]
@@ -1111,7 +1372,7 @@ function settingsView() {
     state.habitsUrl && h("a", { class: "srow", href: state.habitsUrl, target: "_blank" }, h("span", { class: "lead" }, h("img", { src: "/xrnloop.svg", alt: "" })),
       h("div", { class: "stitle" }, h("span", {}, "xrnloop"), h("small", { class: state.loop?.ok === false ? "bad" : "" }, state.loop?.ok === false ? state.loop.message : "Synced")), icon("openNew")),
     row(icon("lockOpen"), "Unlock time a day", null, h("span", { class: "val num" }, `${min(state.dailyCapMs)} min`)),
-    row(icon("desktop"), "Version", state.version ?? "–")));
+    h("div", { class: "srow", title: state.build ?? null }, icon("desktop"), h("div", { class: "stitle" }, h("span", {}, "Version"), h("small", {}, state.version ?? "–")))));
   settingsPage.bar.replaceChildren(settingsDirty ? h("div", { class: "savebar" },
     h("span", { class: "error" }, settingsError),
     h("button", { class: "btn ghost", type: "button", onclick: () => { settingsDirty = false; settingsError = ""; prefsKey = ""; render(); } }, "Cancel"),
@@ -1120,7 +1381,7 @@ function settingsView() {
 }
 
 /** The settings you edit, built once; a change shows the Save bar. */
-function buildPrefs() {
+function buildPrefs(pending) {
   const f = settingsForm;
   const dirty = () => {
     if (!settingsDirty) {
@@ -1131,13 +1392,18 @@ function buildPrefs() {
   const num = (key, attrs = {}) => h("input", { type: "number", min: 0, step: 1, value: f[key], oninput: (e) => { f[key] = Number(e.target.value); dirty(); }, ...attrs });
   const sw = (key) => h("input", { type: "checkbox", class: "switch", checked: f[key], onchange: (e) => { f[key] = e.target.checked; dirty(); } });
   const row = (ic, title, ...trailing) => h("label", { class: "srow" }, icon(ic), h("div", { class: "stitle" }, h("span", {}, title)), trailing);
-  return h("div", { class: "group-card" },
+  return [h("div", { class: "group-card" },
     row("edit", "Sentence", h("input", { type: "text", value: f.phrase, oninput: (e) => { f.phrase = e.target.value; dirty(); } })),
     row("timer", "Wait", num("waitSec"), h("span", { class: "unit" }, "s")),
     row("moreTime", "Minutes", num("grantMin", { min: 1 }), h("span", { class: "unit" }, "min")),
     row("calendar", "Times a day per block", num("perDay"), h("span", { class: "unit" })),
     row("timer", "Corner clock on limited sites", sw("showClock")),
-    row("globe", "Close other browsers", sw("blockOtherBrowsers")));
+    row("globe", "Close other browsers", sw("blockOtherBrowsers"))),
+  // I61: the switch, and the settings that wait for the morning.
+  h("h3", { class: "section" }, "Making a block easier"),
+  h("div", { class: "group-card" },
+    row("sun", "From the next morning", sw("loosenNextDay")),
+    pending && pendingLine(`Changes ${pending}`, "keep:settings", () => keepAsItIs(null), "Keep as they are"))];
 }
 
 /** I56: the key goes to the default browser, opened by the laptop; the extension there takes it. */
@@ -1210,6 +1476,20 @@ function blocksView() {
   if (!historyLoading && Date.now() - historyAt > 60_000) loadHistory();
   // When the phone last reached the home server (as last asked): green while fresh, amber after half an hour.
   const phoneSeen = state.syncConfigured && state.phoneSeenWall ? state.nowWall - state.phoneSeenWall : null;
+  const blocks = blockingFirst(state.blocks);
+  const combinable = state.blocks.filter((b) => b.combinable).length > 1;
+  if (picking) {
+    const picked = blocks.filter((b) => picking.has(b.id)).length;
+    return h("div", { class: "blocks-page" },
+      alertsView(),
+      noticeView(),
+      h("div", { class: "page-title" },
+        h("h2", {}, "Combine"),
+        h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", type: "button", "data-key": "pick-cancel", onclick: () => pickToCombine(false) }, "Cancel"),
+        h("button", { class: "btn primary", type: "button", "data-key": "pick-done", disabled: picked < 2, onclick: combinePicked }, picked > 1 ? `Combine ${picked}` : "Combine")),
+      h("div", { class: "blocks" }, blocks.map(blockCard)));
+  }
   return h("div", { class: "blocks-page" },
     alertsView(),
     noticeView(),
@@ -1220,21 +1500,55 @@ function blocksView() {
       h("span", { class: "spacer" }),
       h("div", { class: "today" },
         h("div", { class: "figure" }, h("b", {}, `${min(state.unlockUsedMs)} / ${min(state.dailyCapMs)} min`), h("span", {}, "Unlocked today")),
+        combinable && h("button", { class: "btn ghost", type: "button", "data-key": "combine", onclick: () => pickToCombine(true) }, "Combine"),
         breakButton,
         h("button", { class: "round", type: "button", "data-key": "new", title: "New block", "aria-label": "New block", onclick: () => openForm(null) }, icon("add")))),
     state.pauseRemainingMs > 0 && h("div", { class: "banner" }, icon("coffee"),
       h("div", {}, h("b", {}, "On a break"), h("span", { class: "left" }, `${clock(state.pauseRemainingMs)} left`)),
       h("button", { class: "btn ghost", type: "button", "data-key": "endPause", onclick: () => act({ type: "endPause" }) }, "End now")),
-    state.blocks.length
-      ? h("div", { class: "blocks" }, state.blocks.map(blockCard))
+    state.blocks.length || state.coming?.length
+      ? h("div", { class: "blocks" }, blocks.map(blockCard), (state.coming ?? []).map(comingCard))
       : h("section", { class: "card first-run" }, h("p", { class: "label" }, "No blocks yet"), h("button", { class: "btn primary", type: "button", onclick: () => openForm(null) }, icon("add"), "New block")));
 }
+
+/** The form's lock hours as one value, to see whether they changed: none while they are off. */
+const lockHoursOf = (d) => (d.lockOn ? JSON.stringify([d.lockAllDay, d.lock]) : "");
+
+/**
+ * When lock hours that are on at [now] would end: "21 Dec 07:00"; null outside them, and for hours
+ * with no end (the daemon takes none). Hours that follow one another are one stretch (Hours.around).
+ */
+function locksUntil(lock, allDay, now) {
+  const WEEK = 7 * 1440;
+  const windows = [{ days: lock.days, startMin: 0, endMin: 1440, ...(!allDay && { startMin: lock.startMin, endMin: lock.endMin }) }, ...lock.moreWindows];
+  const stretches = windows.filter((w) => w.startMin !== w.endMin).flatMap((w) => w.days.flatMap((day) => {
+    const from = (day - 1) * 1440 + w.startMin;
+    const to = from + w.endMin - w.startMin + (w.endMin < w.startMin ? 1440 : 0);
+    return [-WEEK, 0, WEEK].map((off) => [from + off, to + off]);
+  })).sort((a, b) => a[0] - b[0]);
+  const at = ((now.getDay() + 6) % 7) * 1440 + now.getHours() * 60 + now.getMinutes();
+  let end = at;
+  for (const [from, to] of stretches) if (from <= end && to > end) end = to;
+  if (end === at || end - at >= WEEK) return null;
+  const until = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes() + end - at);
+  return `${lockEnd.format(until)} ${hhmm(end % 1440)}`;
+}
+
+/** What's blocking now first; the list keeps its own order otherwise, here and on the phone. */
+const blockingFirst = (blocks) => [...blocks.filter((b) => b.holding), ...blocks.filter((b) => !b.holding)];
+
+/** A block being made that waits for the morning (I61): its unlock would open what another one blocks. */
+const comingCard = (c) => h("section", { class: "card bcard off", "data-block": c.id },
+  h("div", { class: "head" }, h("div", { class: "open" }, h("div", { class: "name" }, h("h3", {}, h("span", {}, c.name)), h("div", { class: "headline idle" }, `Starts ${c.at}`))),
+    h("div", { class: "side" }, h("button", { class: "btn ghost act", type: "button", "data-key": `drop:${c.id}`, onclick: () => keepAsItIs(c.id) }, "Don't add it"))));
 
 function blockPageView() {
   const sub = state.subject;
   const still = sub ? sub.blocked : blockedApp ? state.blockedApps.includes(blockedApp) : siteBlocked(blockedSite ?? "");
   // Only what's holding this: a block over the same site that's open has nothing to say here.
   let blocks = state.blocks.filter((b) => sub?.blockers.includes(b.id));
+  if (!historyLoading && Date.now() - historyAt > 60_000) loadHistory();
+  const tries = Math.max(0, ...blocks.map((b) => blockDays()?.get(b.id)?.tries ?? 0));
   const what = blockedApp ? appName(blockedApp) : blockedSite;
   if (!still && backHere(backUrl, blockedSite)) {
     location.replace(backUrl);
@@ -1252,7 +1566,8 @@ function blockPageView() {
     h("div", { class: "pic" }, logo(key, 96)),
     h("h2", {}, sub?.opening ? `${what} is opening` : words ? words.title : still ? `${what} is blocked` : `${what} is open`),
     still && sub?.back && h("div", { class: "back" }, sub.back),
-    still && (words ? words.left && h("p", {}, words.left) : sub?.why && h("p", {}, sub.why)));
+    still && (words ? words.left && h("p", {}, words.left) : sub?.why && h("p", {}, sub.why)),
+    still && tries > 1 && h("p", { class: "tries" }, `${tries} tries today`));
   const buyable = still && sub && !sub.overrideRejection && !sub.overrideReadyAtWall;
   const way = still && h("section", { class: "way" },
     h("button", { class: "btn big leave", type: "button", "data-key": "leave", onclick: leaveBlockPage }, blockedApp ? "Close" : "Back"),
@@ -1294,13 +1609,21 @@ function goTo(id) {
     form = null;
     formNode = null;
   }
+  picking = null;
   tab = id;
   const hash = id === "blocks" ? "" : `#${id}`;
   if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
   window.scrollTo(0, 0);
   render();
 }
-window.addEventListener("hashchange", () => !onBlockPage && goTo(tabOf(location.hash)));
+window.addEventListener("hashchange", () => {
+  if (onBlockPage) return;
+  const fill = newFrom(location.hash);
+  goTo(tabOf(location.hash));
+  if (!fill) return;
+  linked = fill;
+  if (state) openLinked();
+});
 
 let shell = null; // { bar, main }
 
@@ -1319,7 +1642,7 @@ function render() {
   if (!state) view = h("div", {}, alertsView() ?? h("p", { class: "boot" }, "Loading…"));
   // Drawn every second: they keep their icon elements (ui.js pooled).
   else if (onBlockPage) view = pooled(blockPageView);
-  else if (form) view = formView(state.blocks.find((x) => x.id === form.blockId));
+  else if (form) view = formView(formBlock());
   else if (tab === "insights") view = insightsView();
   else if (tab === "settings") view = settingsView();
   else view = pooled(blocksView);

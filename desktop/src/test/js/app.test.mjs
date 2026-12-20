@@ -30,7 +30,7 @@ function load(href) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices;", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil });", page);
   return page;
 }
 
@@ -107,4 +107,55 @@ test("a block card offers to lock for 1, 7 or 30 days, only what ends later than
   assert.deepEqual([...lockChoices({ lockedUntilWall: now + 3 * day }, now)], [7, 30]);
   assert.deepEqual([...lockChoices({ lockedUntilWall: now + 7 * day }, now)], [30]);
   assert.deepEqual([...lockChoices({ lockedUntilWall: now + 40 * day }, now)], []);
+});
+
+test("a link fills in a new limit's form with a site, an app and minutes, and nothing else", () => {
+  // Any page can open 127.0.0.1:47321/#new?…, so only these are read, and only in their own shape.
+  const { newFrom } = load("http://127.0.0.1:47321/");
+  const read = (hash) => { const f = newFrom(hash); return f && { ...f }; };
+  assert.deepEqual(read("#new?site=Forum.example.com&minutes=25"), { site: "forum.example.com", app: null, minutes: 25 });
+  assert.deepEqual(read("#new?app=net.lutris.Lutris"), { site: null, app: "net.lutris.Lutris", minutes: null });
+  assert.deepEqual(read("#new?site=forum.example.com&minutes=99999&hardcore=1&block=video"), { site: "forum.example.com", app: null, minutes: null });
+  for (const minutes of ["0", "-5", "1.5", "x", ""]) assert.equal(read(`#new?site=forum.example.com&minutes=${minutes}`).minutes, null);
+  for (const hash of ["#new", "#new?", "#new?minutes=5", "#new?site=javascript:alert(1)", "#new?site=https://forum.example.com/", "#new?site=localhost", "#delete?site=forum.example.com", "#settings"]) {
+    assert.equal(read(hash), null, hash);
+  }
+});
+
+test("what's blocking now comes first, the rest in the list's own order", () => {
+  const { blockingFirst } = load("http://127.0.0.1:47321/");
+  const list = [{ id: "a" }, { id: "b", holding: true }, { id: "c", holding: false }, { id: "d", holding: true }];
+  assert.deepEqual([...blockingFirst(list)].map((b) => b.id), ["b", "d", "a", "c"]);
+  assert.deepEqual(list.map((b) => b.id), ["a", "b", "c", "d"]); // only shown so: the block list itself stays
+});
+
+test("a limit in words has its weekdays, where it's going and the minutes some of it gets", () => {
+  const { limitHow } = load("http://127.0.0.1:47321/");
+  const plain = { mode: "ALLOWANCE", allowanceMs: 30 * 60_000, daily: { minutes: 30 }, rowMs: 0, opensPerDay: 0, openWaitS: 0, perDevice: false };
+  assert.equal(limitHow(plain), "30 min a day; phone and laptop share it.");
+  const full = {
+    ...plain, byDayText: "Weekends 1 h", stepText: "5 min less each week, to 15 min",
+    caps: [{ targets: ["site:twitch.tv"], limitMs: 10 * 60_000, usedMs: 0 }, { targets: ["desk:vlc", "site:video.example.com"], limitMs: 20 * 60_000, usedMs: 0 }],
+  };
+  assert.equal(limitHow(full), "30 min a day (Weekends 1 h · 5 min less each week, to 15 min), 10 min of twitch.tv, 20 min of vlc and video.example.com; phone and laptop share it.");
+  assert.equal(limitHow({ ...full, allowanceMs: 0, daily: null, byDayText: null, stepText: null }), "10 min of twitch.tv, 20 min of vlc and video.example.com; phone and laptop share it.");
+});
+
+test("lock hours that are on now say when they'd end", () => {
+  const { locksUntil } = load("http://127.0.0.1:47321/");
+  const nights = { days: [7, 1], startMin: 21 * 60, endMin: 7 * 60, moreWindows: [] };
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute); // 20 Dec 2026 is a Sunday
+  const end = (...args) => locksUntil(...args)?.slice(-5);
+  assert.equal(locksUntil(nights, false, at(20, 20, 59)), null);
+  assert.equal(end(nights, false, at(20, 21)), "07:00");
+  assert.match(locksUntil(nights, false, at(20, 21)), /21/); // the next day's
+  assert.equal(end(nights, false, at(21, 6, 59)), "07:00"); // Sunday's, past midnight
+  assert.equal(locksUntil(nights, false, at(21, 7)), null);
+  // Monday's ends on Tuesday and meets the hours after it.
+  const on = { ...nights, moreWindows: [{ days: [2], startMin: 420, endMin: 600 }] };
+  assert.equal(end(on, false, at(21, 22)), "10:00");
+  const weekend = locksUntil({ days: [6, 7], moreWindows: [] }, true, at(19, 12));
+  assert.match(weekend, /21/);
+  assert.equal(weekend.slice(-5), "00:00");
+  assert.equal(locksUntil({ days: [1, 2, 3, 4, 5, 6, 7], moreWindows: [] }, true, at(19, 12)), null); // never ends: the daemon refuses it
 });

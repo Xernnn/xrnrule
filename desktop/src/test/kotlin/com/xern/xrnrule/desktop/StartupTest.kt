@@ -7,7 +7,10 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.HabitProgress
+import com.xern.xrnrule.domain.PendingEdit
 import com.xern.xrnrule.domain.PersistPort
+import com.xern.xrnrule.domain.Schedule
+import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
@@ -17,6 +20,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 
@@ -52,6 +57,18 @@ class StartupTest {
         clock,
         CoroutineScope(Dispatchers.Unconfined),
     )
+
+    /** The loop ticks for whatever the clock alone changes, a block back on or a change due among it. */
+    @Test
+    fun whatTheClockAloneChangesKeepsTheLoopTicking() {
+        val habit = Block("h", "H", targetSites = setOf("example.org"), trigger = Trigger(TriggerType.CHECKLIST, 0, TriggerUnit.MS))
+        val idle = World(blocks = listOf(habit))
+        assertFalse(needsTicking(idle))
+        assertTrue("back on by itself", needsTicking(World(blocks = listOf(habit.copy(enabled = false, offUntilWall = 1)))))
+        assertTrue("locks itself", needsTicking(World(blocks = listOf(habit.copy(lockHours = Schedule(setOf(1), TimeWindow(0, 60)))))))
+        assertTrue("only watches", needsTicking(World(blocks = listOf(habit.copy(watchSinceWall = 1)))))
+        assertTrue("due in the morning", needsTicking(idle.copy(pendingEdits = mapOf("h" to PendingEdit(before = habit, madeAtWall = 0, dueWall = 1)))))
+    }
 
     /** What the window system does first on starting: say what's in front. */
     private fun Store.reportSteam() {

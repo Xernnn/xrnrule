@@ -3,12 +3,14 @@ package com.xern.xrnrule.desktop
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.BlockTexts
+import com.xern.xrnrule.domain.DayLimitForm
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.EnforcementTier
@@ -21,9 +23,12 @@ import com.xern.xrnrule.domain.Schedule
 import com.xern.xrnrule.domain.Settings
 import com.xern.xrnrule.domain.SiteIcons
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.Target
+import com.xern.xrnrule.domain.TargetCap
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
+import com.xern.xrnrule.domain.epochDay
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
@@ -86,13 +91,15 @@ class LocalServer(
     private val opener: (String) -> Unit = {},
 ) {
     private val guards = ConcurrentHashMap<String, Guard>()
-    private val history = History(telemetry, remote, store.clock, usageLog = usage)
+    private val suggested = Suggested(File(config.dataDir, Suggested.FILE), usage, store.clock)
+    private val history = History(telemetry, remote, store.clock, usageLog = usage, suggested = suggested)
 
     /**
-     * A loosening change waiting out its 60 s (contract §2.3); applied only if confirmed in time,
-     * and only if [refusal], asked then, finds nothing in the way.
+     * A loosening change waiting out its time (contract §2.3), [waitMs] as it is now: the more a
+     * block was loosened this week the longer (I62), also by what was confirmed since this began.
+     * Applied only if confirmed in time, and only if [refusal], asked then, finds nothing in the way.
      */
-    private class Guard(val startedAtMono: Long, val refusal: () -> String?, val apply: suspend () -> Unit)
+    private class Guard(val startedAtMono: Long, val waitMs: () -> Long, val refusal: () -> String?, val apply: suspend () -> Unit)
 
     fun start() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", config.port), 32)
@@ -130,6 +137,13 @@ class LocalServer(
             ex.requestMethod == "GET" && path == "/api/site-icon" -> siteIcon(ex, query["host"].orEmpty())
             ex.requestMethod == "GET" && path == "/api/icon" -> icon(ex, query["key"].orEmpty())
             ex.requestMethod == "POST" && path == "/api/block" -> send(ex, 200, saveBlock(body(ex)))
+            ex.requestMethod == "GET" && path == "/api/combine" -> send(ex, 200, combining(query["ids"].orEmpty().split(',').filter { it.isNotEmpty() }.toSet()))
+            ex.requestMethod == "POST" && path == "/api/enforce" -> send(ex, 200, enforce(json.parseToJsonElement(body(ex)).jsonObject))
+            ex.requestMethod == "POST" && path == "/api/keep" -> send(ex, 200, keep(json.parseToJsonElement(body(ex)).jsonObject))
+            ex.requestMethod == "POST" && path == "/api/suggestion/dismiss" -> {
+                json.parseToJsonElement(body(ex)).jsonObject["target"]?.jsonPrimitive?.contentOrNull?.let(suggested::dismiss)
+                send(ex, 200, "{}")
+            }
             ex.requestMethod == "POST" && path == "/api/block/delete" -> send(ex, 200, deleteBlock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/item" -> send(ex, 200, item(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/lock" -> send(ex, 200, lock(json.parseToJsonElement(body(ex)).jsonObject))
@@ -238,7 +252,7 @@ class LocalServer(
         else -> reason
     }
 
-    /** The override settings and the corner clock; anything that makes buying minutes easier waits 60 s. */
+    /** The override settings, the corner clock, when loosenings take hold; anything that makes it easier waits, or comes in the morning (I61). */
     private fun settings(body: JsonObject): String {
         val old = store.world.value.settings
         val new = old.copy(
@@ -248,13 +262,18 @@ class LocalServer(
             overridesPerDay = body["perDay"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 20) ?: old.overridesPerDay,
             showClock = body["showClock"]?.jsonPrimitive?.booleanOrNull ?: old.showClock,
             blockOtherBrowsers = body["blockOtherBrowsers"]?.jsonPrimitive?.booleanOrNull ?: old.blockOtherBrowsers,
+            loosenNextDay = body["loosenNextDay"]?.jsonPrimitive?.booleanOrNull ?: old.loosenNextDay,
         )
-        val apply: suspend () -> Unit = { store.edit { w -> w.copy(settings = BlockEdits.settingsRebased(old, new, w.settings)) } }
-        if (!BlockEdits.settingsLoosen(old, new)) {
-            runBlocking { apply() }
-            return "{}"
-        }
-        return guarded(apply = apply)
+        val change = { w: World -> w.copy(settings = BlockEdits.settingsRebased(old, new, w.settings)) }
+        if (!BlockEdits.settingsLoosen(old, new)) return done(change)
+        if (old.loosenNextDay) return inTheMorning(change)
+        return guarded({ loosenWaitMs(setOf(BlockEdits.SETTINGS)) }) { store.edit(change) }
+    }
+
+    /** I61: "Keep as it is": a change waiting for the morning is dropped, a block's or the settings'. Only tightens. */
+    private fun keep(body: JsonObject): String {
+        val id = body["blockId"]?.jsonPrimitive?.contentOrNull
+        return done { w -> if (id == null) w.copy(pendingSettings = null) else BlockEdits.withoutPending(w, id) }
     }
 
     // ---- actions -------------------------------------------------------------------------
@@ -278,8 +297,8 @@ class LocalServer(
             "focusPause" -> BlockEvent.PauseFocus()
             "focusEnd" -> BlockEvent.EndFocus
             "endPause" -> BlockEvent.EndPause
-            // A break lifts blocks: it waits like any loosening (contract §2.3, I25).
-            "pause" -> return guarded { store.dispatchAndGet(BlockEvent.StartPause()) }
+            // A break lifts blocks: it waits like any loosening (contract §2.3, I25), though no longer for being the third.
+            "pause" -> return guarded({ GUARD_MS }) { store.dispatchAndGet(BlockEvent.StartPause()) }
             else -> return """{"error":"unknown event"}"""
         }
         runBlocking { store.dispatchAndGet(event) }
@@ -291,38 +310,51 @@ class LocalServer(
      * unlock would open more of what other habit blocks block ([BlockEdits.opens], I6): then it
      * waits out the guard of each (contract §2.3), and a hardcore one only loosens on the phone.
      */
-    private fun loosening(old: Block, new: Block?, apply: suspend () -> Unit): String {
+    private fun loosening(old: Block, new: Block?, change: (World) -> World): String {
         val loosens = new == null || BlockEdits.loosens(old, new)
         val opened = new?.let { BlockEdits.opens(store.world.value, old, it, loosens) }.orEmpty()
-        return guardedBy(listOfNotNull(old.takeIf { loosens }), opened, apply)
+        return guardedBy(listOfNotNull(old.takeIf { loosens }), opened, change = change)
     }
+
+    private fun done(change: (World) -> World): String {
+        runBlocking { store.edit(change) }
+        return "{}"
+    }
+
+    /** I61: what of [change] loosens waits for tomorrow at six, without a wait now; the rest applies. */
+    private fun inTheMorning(change: (World) -> World): String = done { w -> BlockEdits.postponed(w, change(w), store.clock) }
+
+    /** I62: how long loosening any of [ids] waits now. */
+    private fun loosenWaitMs(ids: Set<String>): Long = BlockEdits.loosenWaitMs(store.world.value, ids, store.clock.nowWallMs())
 
     /**
      * Applies a change at once unless it makes [loosened] easier to get past, or opens what
      * [opened] block (I6): then the guard of each that has one (§2.3). A locked one refuses it
-     * (I39), a hardcore one sends it to the phone, which has the password; the rest wait 60 s.
+     * (I39), a hardcore one sends it to the phone, which has the password; the rest wait, the
+     * longest of their waits (I62), or have it in the morning (I61). [unless]: what else refuses
+     * it once the wait is over.
      */
-    private fun guardedBy(loosened: List<Block>, opened: List<Block>, apply: suspend () -> Unit): String {
+    private fun guardedBy(loosened: List<Block>, opened: List<Block>, unless: () -> String? = { null }, change: (World) -> World): String {
         val world = store.world.value
         fun held(blocks: List<Block>) = blocks.filter { BlockEdits.guardNeeded(store.engine, world, it, store.clock) }
         val own = held(loosened)
         val others = held(opened).filter { o -> own.none { it.id == o.id } }
-        if (own.isEmpty() && others.isEmpty()) {
-            runBlocking { apply() }
-            return "{}"
-        }
+        if (own.isEmpty() && others.isEmpty()) return done(change)
         own.firstNotNullOfOrNull { lockedError(it) }?.let { return it }
         others.firstNotNullOfOrNull { lockedError(it, opened = true) }?.let { return it }
         own.firstNotNullOfOrNull { hardcoreError(it) }?.let { return it }
         others.firstNotNullOfOrNull { hardcoreError(it, opened = true) }?.let { return it }
+        if (world.settings.loosenNextDay) return inTheMorning(change)
         val label = others.takeIf { it.isNotEmpty() }?.let { o -> "Saving (its unlock would open what ${o.joinToString(" and ") { it.name }} blocks too)" }
         // As the blocks are at confirming: a lock set on the phone during the wait still holds
         // (I39), and a block made hardcore there only loosens on the phone, with its password.
         val refusal = {
             own.firstNotNullOfOrNull { lockedError(it) ?: hardcoreError(it) }
                 ?: others.firstNotNullOfOrNull { lockedError(it, opened = true) ?: hardcoreError(it, opened = true) }
+                ?: unless()
         }
-        return guarded(label, refusal, apply)
+        val ids = (own + others).map { it.id }.toSet()
+        return guarded({ loosenWaitMs(ids) }, label, refusal) { store.edit(change) }
     }
 
     /** A hardcore block, as it is now, loosens only on the phone, which has the password. */
@@ -364,6 +396,7 @@ class LocalServer(
             return error("That form didn't make sense.")
         }
         val world = store.world.value
+        if (form.replaces.isNotEmpty()) return combine(world, form)
         if (form.id == null) {
             val made = when (val r = BlockForms.create(world, form, store.clock)) {
                 is BlockForms.Result.Invalid -> return error(r.reason)
@@ -371,20 +404,41 @@ class LocalServer(
             }
             // I6: a new habit block on another one's targets is a way past that one, so it asks that one's guard.
             // Built again inside the edit, against the world as it is by then.
-            return guardedBy(emptyList(), BlockEdits.opens(world, null, made)) {
-                store.edit { w -> (BlockForms.create(w, form, store.clock) as? BlockForms.Result.Ok)?.world ?: w }
+            return guardedBy(emptyList(), BlockEdits.opens(world, null, made)) { w ->
+                (BlockForms.create(w, form, store.clock) as? BlockForms.Result.Ok)?.world ?: w
             }
         }
         val old = world.block(form.id) ?: return error("That block is gone.")
-        val new = when (val r = BlockForms.edit(world, form)) {
+        val new = when (val r = BlockForms.edit(world, form, store.clock)) {
             is BlockForms.Result.Invalid -> return error(r.reason)
             is BlockForms.Result.Ok -> r.block
         }
         // Applied as what the form changed, onto the block as it is by then (§2.3): what the phone
         // added or tightened meanwhile, during the wait above all, stays.
-        return loosening(old, new) {
-            store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == old.id) BlockForms.onto(old, new, it) else it }) }
+        return loosening(old, new) { w -> w.copy(blocks = w.blocks.map { if (it.id == old.id) BlockForms.onto(old, new, it) else it }) }
+    }
+
+    /**
+     * I64: the form's block in place of several, one change: all of them go, so each one's lock and
+     * tier can refuse it, and the longest of their waits is waited once. Made again from them as
+     * they are by then, so one that was changed meanwhile (on the phone) stops it: what it was
+     * given there isn't in the form.
+     */
+    private fun combine(world: World, form: BlockForms.Form): String {
+        (BlockForms.combine(store.engine, world, form, store.clock) as? BlockForms.Result.Invalid)?.let { return error(it.reason) }
+        fun replaced(w: World) = w.blocks.filter { it.id in form.replaces }.map { it.copy(state = BlockState.ARMED) }
+        val was = replaced(world)
+        val changed = { error("Those blocks changed. Start again.").takeIf { replaced(store.world.value) != was } }
+        return guardedBy(was, emptyList(), changed) { w ->
+            if (replaced(w) != was) w else (BlockForms.combine(store.engine, w, form, store.clock) as? BlockForms.Result.Ok)?.world ?: w
         }
+    }
+
+    /** The block [ids] would become, as the page shows a block, for its form to open on (I64). */
+    private fun combining(ids: Set<String>): String {
+        val world = store.world.value
+        val block = BlockForms.combined(world, ids, store.clock) ?: return error("Those blocks can't be one.")
+        return json.encodeToString(UiBlock.serializer(), uiBlock(world, block))
     }
 
     /**
@@ -404,11 +458,18 @@ class LocalServer(
         return if (locked) "{}" else error("It's locked for longer already.")
     }
 
+    /** I63: a block that only watched blocks from now on: that only tightens. */
+    private fun enforce(body: JsonObject): String {
+        val id = body["blockId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (store.world.value.block(id) == null) return error("That block is gone.")
+        return done { w -> w.copy(blocks = w.blocks.map { if (it.id == id) it.copy(watchSinceWall = 0) else it }) }
+    }
+
     /** Deleting a block always loosens it. */
     private fun deleteBlock(body: JsonObject): String {
         val id = body["blockId"]!!.jsonPrimitive.content
         val old = store.world.value.block(id) ?: return "{}"
-        return loosening(old, null) { store.edit { w -> BlockForms.delete(w, id) } }
+        return loosening(old, null) { w -> BlockForms.delete(w, id) }
     }
 
     /** A checklist item added, linked to a habit (both at once), or removed (that waits). */
@@ -434,22 +495,22 @@ class LocalServer(
                 // and those of the habit blocks it shares a target with, made easier with it (I6).
                 if (store.world.value.items(blockId).none { it.id == itemId }) return error("That task is gone.")
                 val opened = BlockEdits.opens(store.world.value, old, old, loosened = true)
-                guardedBy(listOf(old), opened) { store.edit { w -> BlockForms.removeItem(w, blockId, itemId) } }
+                guardedBy(listOf(old), opened) { w -> BlockForms.removeItem(w, blockId, itemId) }
             }
             else -> error("unknown change")
         }
     }
 
-    /** Starts a 60 s wait for [apply]; [label] says what it is for, if the page's own words don't. */
-    private fun guarded(label: String? = null, refusal: () -> String? = { null }, apply: suspend () -> Unit): String {
+    /** Starts a wait of [waitMs] for [apply]; [label] says what it is for, if the page's own words don't. */
+    private fun guarded(waitMs: () -> Long, label: String? = null, refusal: () -> String? = { null }, apply: suspend () -> Unit): String {
         val now = store.clock.nowMonotonicMs()
         // A wait nobody confirmed or cancelled (the page went before it could say) goes once it
         // can't be confirmed any more, rather than staying for as long as the daemon runs.
-        guards.values.removeIf { now - it.startedAtMono > GUARD_MS + CONFIRM_MS }
+        guards.values.removeIf { now - it.startedAtMono > it.waitMs() + CONFIRM_MS }
         val token = UUID.randomUUID().toString()
-        guards[token] = Guard(now, refusal, apply)
+        guards[token] = Guard(now, waitMs, refusal, apply)
         val said = label?.let { ""","label":${json.encodeToString(String.serializer(), it)}""" }.orEmpty()
-        return """{"token":"$token","waitMs":$GUARD_MS$said}"""
+        return """{"token":"$token","waitMs":${waitMs()}$said}"""
     }
 
     private fun confirm(body: JsonObject): String {
@@ -460,9 +521,10 @@ class LocalServer(
         }
         val guard = guards[token] ?: return """{"error":"That wait was cancelled. Start again."}"""
         val waited = store.clock.nowMonotonicMs() - guard.startedAtMono
-        if (waited < GUARD_MS) return """{"error":"Not yet: ${(GUARD_MS - waited) / 1000} s to go."}"""
+        val left = guard.waitMs() - waited
+        if (left > 0) return """{"error":"Not yet: ${(left + 999) / 1000} s to go.","waitMs":$left}"""
         guards.remove(token)
-        if (waited > GUARD_MS + CONFIRM_MS) return """{"error":"That wait ran out. Start again."}"""
+        if (-left > CONFIRM_MS) return """{"error":"That wait ran out. Start again."}"""
         guard.refusal()?.let { return it }
         runBlocking { guard.apply() }
         return "{}"
@@ -573,7 +635,43 @@ class LocalServer(
         val lockedUntilWall: Long? = null,
         /** I9: an earned unlock that can open now, what it spends of today's unlock time ([BlockTexts.unlockCost]). */
         val unlockCost: String? = null,
+        /** On and doing its work: not off (I58), and not only watching (I63). */
+        val inForce: Boolean = enabled,
+        /** Holding anything back now, a group of its targets with minutes of its own included (I64). */
+        val holding: Boolean = blocking,
+        /** I63: since when it only watches; null when it does more, or is off. */
+        val watchSinceWall: Long? = null,
+        /** I61: a change waiting for the morning: "tomorrow 06:00", and whether it deletes the block. */
+        val pending: UiPending? = null,
+        /** The daily limit as the form has it (I65); null without one. [allowanceMs] is what today has. */
+        val daily: DayLimit? = null,
+        val byDayText: String? = null,
+        val stepText: String? = null,
+        val carryHalf: Boolean = false,
+        val caps: List<UiCap> = emptyList(),
+        val windDownMs: Long = 0,
+        /** I67: the kinds of app it blocks on the phone, by [com.xern.xrnrule.domain.AppKind.id]; the page has their names. */
+        val kinds: List<String> = emptyList(),
+        /** I60: when it is locked every week; null days when never, a null start for whole days. */
+        val lockText: String? = null,
+        val lockDays: List<Int>? = null,
+        val lockStart: Int? = null,
+        val lockEnd: Int? = null,
+        val lockMore: List<UiWindow> = emptyList(),
+        /** I64: whether it can be one of those made into one. */
+        val combinable: Boolean = false,
     )
+
+    @Serializable
+    data class UiPending(val at: String, val deletes: Boolean, val turnsOff: Boolean = false)
+
+    /** Minutes: each day's, those of weekdays with their own, and where they are going, [stepBy] less a week. */
+    @Serializable
+    data class DayLimit(val minutes: Long, val byDay: Map<Int, Long> = emptyMap(), val stepTo: Long? = null, val stepBy: Long? = null)
+
+    /** I64: some of a block's targets, as [TargetCap.keys] names them, with minutes of their own. */
+    @Serializable
+    data class UiCap(val targets: List<String>, val limitMs: Long, val usedMs: Long)
 
     /** The block page's app or site: what blocks it, and whether minutes can be bought past it (I34). */
     @Serializable
@@ -599,7 +697,14 @@ class LocalServer(
         val perDay: Int,
         val showClock: Boolean,
         val blockOtherBrowsers: Boolean,
+        /** I61: loosenings take hold the next morning; [pending]: one of these settings is waiting for it. */
+        val loosenNextDay: Boolean = false,
+        val pending: String? = null,
     )
+
+    /** A block being made that has to wait for the morning (I61): it would open what others block. */
+    @Serializable
+    data class UiComing(val id: String, val name: String, val at: String)
 
     @Serializable
     data class UiHeadline(val text: String, val tone: String)
@@ -649,8 +754,10 @@ class LocalServer(
         /** A clock or time zone set by hand, which blocks leave out (ClockGuard, I54). */
         val clockNote: String? = null,
         val subject: UiSubject?,
-        /** This daemon's version (DAEMON_VERSION). */
+        val coming: List<UiComing> = emptyList(),
+        /** This daemon's version, and the checkout it was built from. */
         val version: String? = DAEMON_VERSION,
+        val build: String? = DAEMON_BUILD,
     )
 
     private fun view(app: String? = null, site: String? = null): UiState {
@@ -691,18 +798,27 @@ class LocalServer(
             blockedSites = world.appliedShield.blockedSites.toList(),
             siteExceptions = world.appliedShield.siteExceptions.mapValues { it.value.sorted() },
             appNames = appIds.associateWith(DesktopApps::name),
-            settings = world.settings.let { UiSettings(it.overridePhrase, it.overrideWaitMs, it.overrideGrantMs, it.overridesPerDay, it.showClock, it.blockOtherBrowsers) },
+            settings = world.settings.let {
+                UiSettings(
+                    it.overridePhrase, it.overrideWaitMs, it.overrideGrantMs, it.overridesPerDay, it.showClock, it.blockOtherBrowsers,
+                    it.loosenNextDay, world.pendingSettings?.let { p -> BlockTexts.dayTime(p.dueWall, clock) },
+                )
+            },
             subject = if (app == null && site == null) null else subject(world, app, site?.let(Sites::normalizeTarget)),
             clockNote = (clock as? ClockGuard)?.note(),
+            coming = world.pendingEdits.mapNotNull { (id, p) ->
+                p.after?.takeIf { p.before == null && world.block(id) == null }?.let { UiComing(id, it.name, BlockTexts.dayTime(p.dueWall, clock)) }
+            },
         )
     }
 
     private fun subject(world: World, app: String?, site: String?): UiSubject {
+        val target = Target(pkg = app, site = site)
         val blockers = store.engine.blockersOf(world, app, site, store.clock)
         val ids = blockers.map { it.id }.toSet()
         val pending = world.pendingOverride?.takeIf { it.blockIds == ids }
-        val lead = BlockTexts.leading(store.engine, world, blockers, store.clock)
-        val back = lead?.let { BlockTexts.back(store.engine, world, it, store.clock) }
+        val lead = BlockTexts.leading(store.engine, world, blockers, store.clock, target)
+        val back = lead?.let { BlockTexts.back(store.engine, world, it, store.clock, target) }
         return UiSubject(
             blocked = blockers.isNotEmpty(),
             blockers = ids.toList(),
@@ -710,7 +826,7 @@ class LocalServer(
             overrideReadyAtWall = pending?.let { it.sinceWall + world.settings.overrideWaitMs },
             back = back?.at,
             why = BlockTexts.why(back, lead),
-            opening = lead != null && store.engine.blockReason(world, lead, store.clock) == BlockReason.WAIT,
+            opening = lead != null && store.engine.blockReason(world, lead, store.clock, target) == BlockReason.WAIT,
         )
     }
 
@@ -723,6 +839,9 @@ class LocalServer(
         val w = b.schedule.activeWindow
         val days = b.schedule.activeDays
         val hours = b.blockedHours
+        fun windows(s: Schedule?) = s?.moreWindows.orEmpty().map { UiWindow(it.days.sorted(), it.window.startMinuteOfDay, it.window.endMinuteOfDay) }
+        val today = clock.epochDay()
+        val daily = if (b.dailyAllowanceMs > 0) DayLimitForm.of(b, today) else null // as stepped down by today (I65)
         return UiBlock(
             id = b.id,
             name = b.name,
@@ -746,7 +865,7 @@ class LocalServer(
             selfPaced = b.selfPaced,
             lockdownRemainingMs = engine.lockdownRemainingMs(world, b.id, clock),
             lockdownMs = b.lockdownMs,
-            allowanceMs = b.dailyAllowanceMs,
+            allowanceMs = engine.limitTodayMs(world, b, clock),
             allowanceUsedMs = if (b.hasLimit) engine.allowanceUsedMs(world, b, clock) else 0,
             rowMs = b.sessionMs,
             rowBreakMs = b.sessionBreakMs,
@@ -794,7 +913,7 @@ class LocalServer(
             scheduleDays = days.sorted(),
             scheduleStart = w?.startMinuteOfDay,
             scheduleEnd = w?.endMinuteOfDay,
-            moreWindows = b.schedule.moreWindows.map { UiWindow(it.days.sorted(), it.window.startMinuteOfDay, it.window.endMinuteOfDay) },
+            moreWindows = windows(b.schedule),
             reason = engine.blockReason(world, b, clock)?.name,
             headline = BlockTexts.headline(engine, world, b, clock).let { UiHeadline(it.text, it.tone.name) },
             hasLimit = b.hasLimit,
@@ -804,9 +923,26 @@ class LocalServer(
             hoursDays = hours?.activeDays?.sorted(),
             hoursStart = hours?.activeWindow?.startMinuteOfDay,
             hoursEnd = hours?.activeWindow?.endMinuteOfDay,
-            hoursMore = hours?.moreWindows.orEmpty().map { UiWindow(it.days.sorted(), it.window.startMinuteOfDay, it.window.endMinuteOfDay) },
+            hoursMore = windows(hours),
             lockedUntilWall = b.lock?.untilWall?.takeIf { BlockEdits.locked(b, clock.nowWallMs()) },
             unlockCost = if (b.state == BlockState.EARNED) BlockTexts.unlockCost(engine, world, b.id, clock) else null,
+            inForce = b.inForce,
+            holding = engine.isBlockingAny(world, b, clock),
+            watchSinceWall = b.watchSinceWall.takeIf { it > 0 && b.enabled },
+            pending = world.pendingEdits[b.id]?.let { UiPending(BlockTexts.dayTime(it.dueWall, clock), deletes = it.after == null, turnsOff = b.enabled && it.after?.enabled == false) },
+            daily = daily?.let { DayLimit(it.minutes, it.byDay, it.stepTo, it.stepBy) },
+            byDayText = daily?.let { form -> BlockTexts.byDay(form.byDay.mapValues { (_, minutes) -> minutes * 60_000L }) },
+            stepText = b.stepDown?.takeIf { b.limitOn(today) > it.toMs }?.let(BlockTexts::stepDown),
+            carryHalf = b.carryHalf,
+            caps = b.caps.map { UiCap(it.keys.sorted(), it.ms, engine.capUsedMs(world, b, it, clock)) },
+            windDownMs = b.windDownMs,
+            kinds = b.targetCategories.sorted(),
+            lockText = b.lockHours?.let { scheduleText(it) ?: "all day" },
+            lockDays = b.lockHours?.activeDays?.sorted(),
+            lockStart = b.lockHours?.activeWindow?.startMinuteOfDay,
+            lockEnd = b.lockHours?.activeWindow?.endMinuteOfDay,
+            lockMore = windows(b.lockHours),
+            combinable = BlockDraft.combinable(b),
         )
     }
 
@@ -918,10 +1054,13 @@ class LocalServer(
         private const val CONTENT_POLICY = "default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; " +
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-        /** This daemon's version: `git describe` of the checkout it was built from (desktop/build.gradle.kts). */
-        val DAEMON_VERSION: String? = runCatching {
-            LocalServer::class.java.getResourceAsStream("/xrnrule-desktop.version")!!.use { it.readBytes().decodeToString().trim() }
-        }.getOrNull()?.takeIf { it.isNotEmpty() && it.length <= 64 }
+        private val VERSION_LINES: List<String> = runCatching {
+            LocalServer::class.java.getResourceAsStream("/xrnrule-desktop.version")!!.use { it.readBytes().decodeToString() }.lines().map { it.trim() }
+        }.getOrDefault(emptyList())
+
+        /** This daemon's version, and `git describe` of the checkout it was built from (desktop/build.gradle.kts writes both). */
+        val DAEMON_VERSION: String? = VERSION_LINES.getOrNull(0)?.takeIf { it.isNotEmpty() && it.length <= 64 }
+        val DAEMON_BUILD: String? = VERSION_LINES.getOrNull(1)?.takeIf { it.isNotEmpty() && it.length <= 64 }
 
         /** The extension's version when this daemon was built (`extension-manifest.json`, see the build). */
         private val BUILT_WITH_EXTENSION: String? = runCatching {

@@ -30,20 +30,26 @@ application {
     applicationDefaultJvmArgs = listOf("-Xmx96m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k")
 }
 
-// This build's version, for the page and /api/state: `git describe` of the checkout it was built
-// from (install.sh builds from one), so whether the installed daemon is behind main can be told.
-val daemonVersion: Provider<String> = providers.exec {
+// The laptop's own version: the page's Settings and the sync servers (X-Version) get it. The repo's
+// tags are the phone's releases, so `git describe` called this daemon by the phone's number.
+version = "0.12.0"
+
+// The checkout it was built from (install.sh builds from one), in the start's log line and over the
+// version in Settings, so whether the installed daemon is behind main can be told.
+val daemonBuild: Provider<String> = providers.exec {
     commandLine("git", "describe", "--tags", "--always", "--dirty")
     workingDir = rootProject.projectDir
     isIgnoreExitValue = true
 }.standardOutput.asText.map { it.trim() }
 
 val versionFile = tasks.register("daemonVersion") {
-    val version = daemonVersion
+    val version = project.version.toString()
+    val build = daemonBuild
     val out = layout.buildDirectory.file("generated/version/xrnrule-desktop.version")
     inputs.property("version", version)
+    inputs.property("build", build)
     outputs.file(out)
-    doLast { out.get().asFile.apply { parentFile.mkdirs() }.writeText(version.get()) }
+    doLast { out.get().asFile.apply { parentFile.mkdirs() }.writeText("$version\n${build.get()}\n") }
 }
 
 // The extension this build was made with, to tell an out-of-date one (see Foreground.extensionVersion).

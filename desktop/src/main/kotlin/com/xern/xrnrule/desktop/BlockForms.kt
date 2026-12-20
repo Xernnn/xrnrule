@@ -1,24 +1,32 @@
 package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockEdits
+import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.ChecklistItem
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.CombineMode
+import com.xern.xrnrule.domain.DayLimitForm
 import com.xern.xrnrule.domain.DayWindow
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.Devices
+import com.xern.xrnrule.domain.Hours
 import com.xern.xrnrule.domain.LinkedDay
 import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.Schedule
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.TargetCap
 import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.deleteBlock
+import com.xern.xrnrule.domain.epochDay
+import com.xern.xrnrule.domain.withCombined
 import java.util.UUID
 import kotlinx.serialization.Serializable
 
@@ -31,6 +39,10 @@ import kotlinx.serialization.Serializable
  * An edit keeps the block's kind and how it unlocks (a habit or a limit is added on the phone, which
  * has the pickers); its limit, blocked hours and their order can change (I44). The checklist is
  * edited item by item ([addItem], [linkHabit], [removeItem]).
+ *
+ * Several blocks made into one (I64, [combine]) is a form like an edit's, of the block
+ * [BlockDraft.combining] makes of them: what the form can't show (phone apps, kinds of app) comes
+ * from that one.
  */
 object BlockForms {
 
@@ -40,6 +52,10 @@ object BlockForms {
     /** One more window of a schedule (contract I30). */
     @Serializable
     data class Window(val days: Set<Int> = (1..7).toSet(), val startMin: Int = 18 * 60, val endMin: Int = 22 * 60)
+
+    /** I64: minutes of their own for some of what's blocked, named as [TargetCap.keys] names it. */
+    @Serializable
+    data class Cap(val min: Long, val targets: List<String> = emptyList())
 
     @Serializable
     data class Form(
@@ -77,6 +93,8 @@ object BlockForms {
         val days: Set<Int> = (1..5).toSet(),
         val startMin: Int = 9 * 60,
         val endMin: Int = 17 * 60,
+        /** A schedule of whole days, the phone's "always" among them. */
+        val allDay: Boolean = false,
         val moreWindows: List<Window> = emptyList(),
         /** A HABIT block's limit: the same numbers as a limit block's (I44). */
         val limitOn: Boolean = false,
@@ -89,6 +107,28 @@ object BlockForms {
         val hoursStartMin: Int = 9 * 60,
         val hoursEndMin: Int = 17 * 60,
         val hoursMore: List<Window> = emptyList(),
+        // Null in each of these: as the block has it (nothing, for a new one).
+        /** I65: minutes by ISO weekday, on the days that have their own. */
+        val byDay: Map<Int, Long>? = null,
+        /** I65: the minutes go down by [stepBy] a week until [stepTo]; 0 is staying as they are. */
+        val stepTo: Long? = null,
+        val stepBy: Long? = null,
+        /** I65: half of what a day leaves goes to the next. */
+        val carryHalf: Boolean? = null,
+        val caps: List<Cap>? = null,
+        /** I66: minutes of use in the first hour of its hours. */
+        val windDownMin: Long? = null,
+        /** I63: it only counts what it would have blocked. */
+        val watch: Boolean? = null,
+        /** I60: hours it is locked in, every week. */
+        val lockOn: Boolean? = null,
+        val lockAllDay: Boolean = false,
+        val lockDays: Set<Int> = (1..7).toSet(),
+        val lockStartMin: Int = 21 * 60,
+        val lockEndMin: Int = 7 * 60,
+        val lockMore: List<Window> = emptyList(),
+        /** I64: the blocks this new one takes the place of ([combine]). */
+        val replaces: Set<String> = emptySet(),
     )
 
     /** Either the changed world or why not, in the phone's words. */
@@ -128,7 +168,7 @@ object BlockForms {
             mode = form.mode,
             lockdownMs = if (form.mode == BlockMode.LOCKDOWN) form.lockdownMin * 60_000 else 0,
             blockedHours = hours(form),
-        ).withLimits(form)
+        ).withLimits(form, null, clock).withRest(form, clock)
         val plain = if (habit && form.checklist) items.mapIndexed { i, text -> ChecklistItem(id = "$id-i$i", blockId = id, text = text, order = i) } else emptyList()
         val linked = if (habit && form.checklist) {
             form.linked.distinctBy { it.uuid }.mapIndexed { i, h -> linkedItem(id, h, plain.size + i) }
@@ -144,28 +184,56 @@ object BlockForms {
     }
 
     /** The edited block, keeping its kind, unlock method, phone apps and state. */
-    fun edit(world: World, form: Form): Result {
+    fun edit(world: World, form: Form, clock: Clock): Result {
         val old = world.blocks.firstOrNull { it.id == form.id } ?: return Result.Invalid("That block is gone.")
+        problemWith(old, form, world)?.let { return Result.Invalid(it) }
+        val block = edited(old, form, clock)
+        return Result.Ok(world.copy(blocks = world.blocks.map { if (it.id == old.id) block else it }), block)
+    }
+
+    /** What [BlockDraft.combining] makes of the blocks [ids], for the form to start from; null when they can't be one. */
+    fun combined(world: World, ids: Set<String>, clock: Clock): Block? {
+        val blocks = world.blocks.filter { it.id in ids }
+        if (blocks.size < 2 || blocks.size != ids.size || !blocks.all(BlockDraft::combinable)) return null
+        return BlockDraft.combining(blocks, world.habits, clock.epochDay()).toBlock(id = "", autoName = "")
+    }
+
+    /** One block in place of [Form.replaces] (I64), starting from what those had used today ([withCombined]). */
+    fun combine(engine: BlockEngine, world: World, form: Form, clock: Clock): Result {
+        val start = combined(world, form.replaces, clock) ?: return Result.Invalid("Those blocks changed. Start again.")
+        problemWith(start, form, world)?.let { return Result.Invalid(it) }
+        val block = edited(start.copy(id = UUID.randomUUID().toString()), form, clock)
+        return Result.Ok(world.withCombined(engine, block, form.replaces, clock), block)
+    }
+
+    /** Why [form] can't be saved over [old], or null. */
+    private fun problemWith(old: Block, form: Form, world: World): String? {
         val apps = form.desktopApps.filter { it.isNotBlank() }.toSet()
         val sites = form.sites.mapNotNull(Sites::normalizeTarget).toSet()
-        val except = form.exceptSites.mapNotNull(Sites::normalizeTarget).toSet()
-        val hadTimer = old.trigger.type == TriggerType.TIMER || old.trigger.type == TriggerType.COMBINED
-        val kept = form.copy(mode = old.mode, checklist = old.trigger.type != TriggerType.TIMER, timer = hadTimer)
-        problem(
-            kept,
-            hasTargets = old.targetPackages.isNotEmpty() || apps.isNotEmpty() || sites.isNotEmpty(),
+        val phone = old.targetPackages + old.targetCategories // kinds of app are the phone's too (I67)
+        return problem(
+            form.keeping(old),
+            hasTargets = phone.isNotEmpty() || apps.isNotEmpty() || sites.isNotEmpty(),
             capMs = world.settings.dailyCapMs,
             creating = false,
             hasItems = true,
-            onItsDevices = targetsOn(form.devices, old.targetPackages, apps, sites),
+            onItsDevices = targetsOn(form.devices, phone, apps, sites),
         )
-            ?.let { return Result.Invalid(it) }
-        val block = old.copy(
+    }
+
+    private fun hadTimer(old: Block) = old.trigger.type == TriggerType.TIMER || old.trigger.type == TriggerType.COMBINED
+
+    /** This form with [old]'s kind and ways to unlock, which an edit here keeps. */
+    private fun Form.keeping(old: Block) = copy(mode = old.mode, checklist = old.trigger.type != TriggerType.TIMER, timer = hadTimer(old))
+
+    private fun edited(old: Block, form: Form, clock: Clock): Block {
+        val kept = form.keeping(old)
+        return old.copy(
             name = form.name.trim(),
-            targetSites = sites,
-            exceptSites = except,
-            targetDesktopApps = apps,
-            trigger = if (old.mode == BlockMode.HABIT && hadTimer) {
+            targetSites = form.sites.mapNotNull(Sites::normalizeTarget).toSet(),
+            exceptSites = form.exceptSites.mapNotNull(Sites::normalizeTarget).toSet(),
+            targetDesktopApps = form.desktopApps.filter { it.isNotBlank() }.toSet(),
+            trigger = if (old.mode == BlockMode.HABIT && hadTimer(old)) {
                 old.trigger.copy(requiredAmount = form.timerMin * 60_000, combineMode = if (form.combineOr) CombineMode.OR else CombineMode.AND)
             } else {
                 old.trigger
@@ -175,8 +243,7 @@ object BlockForms {
             devices = form.devices,
             lockdownMs = if (old.mode == BlockMode.LOCKDOWN) form.lockdownMin * 60_000 else old.lockdownMs,
             schedule = if (old.mode == BlockMode.SCHEDULE) schedule(form) else old.schedule,
-        ).let { if (takesRules(old.mode)) it.withLimits(form).copy(blockedHours = hours(kept)) else it }
-        return Result.Ok(world.copy(blocks = world.blocks.map { if (it.id == old.id) block else it }), block)
+        ).let { if (takesRules(old.mode)) it.withLimits(form, old, clock).copy(blockedHours = hours(kept)) else it }.withRest(form, clock)
     }
 
     /**
@@ -205,28 +272,71 @@ object BlockForms {
         return world.copy(checklist = world.checklist + (blockId to updated))
     }
 
-    fun delete(world: World, blockId: String): World = world.copy(
-        blocks = world.blocks.filterNot { it.id == blockId },
-        progress = world.progress - blockId,
-        credits = world.credits - blockId,
-        sessions = world.sessions - blockId,
-        lockdowns = world.lockdowns - blockId,
-        checklist = world.checklist - blockId,
-        runs = world.runs - blockId,
-        overrides = world.overrides - blockId,
-    )
+    fun delete(world: World, blockId: String): World = world.deleteBlock(blockId)
 
-    /** A daily limit's numbers: the limit itself, the row rule, shared or per device, and its order (I44). */
-    private fun Block.withLimits(form: Form): Block =
-        if (!limited(form.copy(mode = mode))) copy(dailyAllowanceMs = 0, sessionMs = 0, sessionBreakMs = 0, opensPerDay = 0, openWaitS = 0, perDevice = false, habitFirst = false) else copy(
-            dailyAllowanceMs = if (form.dailyOn) form.allowanceMin * 60_000 else 0,
+    /**
+     * A daily limit's numbers: the limit itself with its days and where it goes (I65), the row rule,
+     * minutes of some targets' own (I64), shared or per device, and its order (I44). [existing] is
+     * the block as it was: a limit on its way down goes on from there unless the form changed it.
+     */
+    private fun Block.withLimits(form: Form, existing: Block?, clock: Clock): Block {
+        val plain = copy(dailyAllowanceMs = 0, limitByDay = emptyMap(), stepDown = null)
+        if (!limited(form.copy(mode = mode))) {
+            return plain.copy(
+                carryHalf = false, caps = emptyList(), sessionMs = 0, sessionBreakMs = 0, opensPerDay = 0, openWaitS = 0, perDevice = false, habitFirst = false,
+            )
+        }
+        val limited = plain.copy(
             sessionMs = if (form.rowMin > 0) form.rowMin * 60_000 else 0,
             sessionBreakMs = if (form.rowMin > 0) form.rowBreakMin * 60_000 else 0,
             opensPerDay = form.opensPerDay.coerceAtLeast(0),
             openWaitS = form.openWaitS.coerceAtLeast(0),
             perDevice = form.perDevice,
             habitFirst = mode == BlockMode.HABIT && form.habitFirst,
+            carryHalf = form.dailyOn && !form.perDevice && form.carryHalf ?: carryHalf,
+            caps = form.caps?.let { built(it, this) } ?: kept(caps, this),
         )
+        if (!form.dailyOn) return limited
+        val today = clock.epochDay()
+        val was = existing?.takeIf { it.dailyAllowanceMs > 0 }?.let { DayLimitForm.of(it, today) }
+        return DayLimitForm(
+            minutes = form.allowanceMin,
+            byDay = form.byDay?.filter { (day, min) -> day in 1..7 && min > 0 } ?: was?.byDay.orEmpty(),
+            stepTo = if (form.stepTo == null) was?.stepTo else form.stepTo.takeIf { it > 0 && (form.stepBy ?: 0) > 0 },
+            stepBy = if (form.stepTo == null) was?.stepBy else form.stepBy?.takeIf { it > 0 && form.stepTo > 0 },
+        ).onto(limited, existing, today)
+    }
+
+    /** What every kind of block can have: easing into its hours (I66), only watching (I63), hours it is locked in (I60). */
+    private fun Block.withRest(form: Form, clock: Clock): Block {
+        val windDown = form.windDownMin?.let { it.coerceAtLeast(0) * 60_000 } ?: windDownMs
+        return copy(
+            windDownMs = if (blockedHours != null || mode == BlockMode.SCHEDULE) windDown else 0,
+            watchSinceWall = when (form.watch) {
+                null -> watchSinceWall
+                true -> watchSinceWall.takeIf { it > 0 } ?: clock.nowWallMs()
+                false -> 0
+            },
+            lockHours = when (form.lockOn) {
+                null -> lockHours
+                true -> lockSchedule(form)
+                false -> null
+            },
+        )
+    }
+
+    /** The form's groups, each with what [block] still blocks of it: one taken off goes from its group too (I64). */
+    private fun built(caps: List<Cap>, block: Block): List<TargetCap> = kept(
+        caps.map { cap ->
+            fun of(kind: String) = cap.targets.filter { it.startsWith(kind) }.map { it.removePrefix(kind) }
+            TargetCap(cap.min * 60_000, of("app:").toSet(), of("desk:").toSet(), of("site:").mapNotNull(Sites::normalizeTarget).toSet())
+        },
+        block,
+    )
+
+    private fun kept(caps: List<TargetCap>, block: Block): List<TargetCap> = caps.map {
+        it.copy(apps = it.apps intersect block.targetPackages, desktopApps = it.desktopApps intersect block.targetDesktopApps, sites = it.sites intersect block.targetSites)
+    }.filter { it.ms > 0 && it.keys.isNotEmpty() }
 
     /** I44: the kinds a limit and blocked hours go on; a schedule's hours are its schedule. */
     private fun takesRules(mode: BlockMode) = mode == BlockMode.HABIT || mode == BlockMode.ALLOWANCE
@@ -243,7 +353,7 @@ object BlockForms {
 
     private fun schedule(form: Form) = Schedule(
         form.days,
-        TimeWindow(form.startMin, form.endMin),
+        if (form.allDay) null else TimeWindow(form.startMin, form.endMin),
         form.moreWindows.map { DayWindow(it.days, TimeWindow(it.startMin, it.endMin)) },
     )
 
@@ -277,17 +387,19 @@ object BlockForms {
     /** The phone's hints (`CreateBlockScreen`), first one that applies. */
     private fun problem(form: Form, hasTargets: Boolean, capMs: Long, creating: Boolean, hasItems: Boolean, onItsDevices: Boolean = true): String? {
         val capMin = capMs / 60_000
+        val capped = form.caps?.any { it.min > 0 && it.targets.isNotEmpty() } == true
         return when {
             // Each becomes milliseconds: past a Long that wraps around, a daily limit to below zero,
             // which is no limit at all and which BlockEdits.loosens doesn't take for a bigger one.
-            listOf(form.timerMin, form.unlockMin, form.allowanceMin, form.rowMin, form.rowBreakMin, form.lockdownMin).any { it > MAX_MINUTES } ->
+            minutes(form).any { it > MAX_MINUTES } ->
                 "That's more minutes than there are in a year"
             !hasTargets -> "Pick a laptop app or add a website to block"
             !onItsDevices -> "Laptop apps aren't blocked on the phone: add a website, or phone apps on the phone"
             form.name.isBlank() -> "Give the block a name"
-            limited(form) && !form.dailyOn && form.rowMin <= 0 && form.opensPerDay <= 0 -> "Set minutes a day, minutes in a row, or opens a day"
+            limited(form) && !form.dailyOn && form.rowMin <= 0 && form.opensPerDay <= 0 && !capped -> "Set minutes a day, minutes in a row, or opens a day"
             limited(form) && form.dailyOn && form.allowanceMin <= 0 -> "Set how many minutes a day"
             limited(form) && form.rowMin > 0 && form.rowBreakMin <= 0 -> "Set how long the break is"
+            limited(form) && form.caps.orEmpty().any { it.min <= 0 && it.targets.isNotEmpty() } -> "Set how many minutes each of those gets"
             form.mode == BlockMode.SCHEDULE && form.days.isEmpty() -> "Pick at least one day"
             form.mode == BlockMode.SCHEDULE && badTimes(windows(form)) -> "Those times don't make sense"
             form.mode == BlockMode.SCHEDULE && windows(form).any { (_, start, end) -> start == end } -> "Start and end time can't be the same"
@@ -297,6 +409,11 @@ object BlockForms {
             hasHours(form) && hoursWindows(form).any { (_, start, end) -> start == end } -> "Blocked hours can't start and end at the same time"
             hasHours(form) && form.hoursMore.any { it.days.isEmpty() } -> "Pick at least one day for each of the blocked hours"
             form.mode == BlockMode.LOCKDOWN && form.lockdownMin <= 0 -> "Set how long to block"
+            form.lockOn == true && (form.lockDays.isEmpty() || form.lockMore.any { it.days.isEmpty() }) -> "Pick at least one day for each of the locked hours"
+            form.lockOn == true && badTimes(lockWindows(form)) -> "Those times don't make sense"
+            form.lockOn == true && lockWindows(form).any { (_, start, end) -> start == end } -> "Locked hours can't start and end at the same time"
+            // A lock with no end but an emergency unlock isn't one to set here, nor on the phone.
+            form.lockOn == true && Hours.week(lockSchedule(form)).size >= WEEK_MINUTES -> "Leave some time unlocked"
             form.mode != BlockMode.HABIT -> null
             !form.checklist && !form.timer -> "Pick at least one way to unlock it"
             form.checklist && creating && !hasItems -> "Add at least one task"
@@ -309,13 +426,28 @@ object BlockForms {
 
     /** The most minutes any field takes: a (leap) year of them. */
     private const val MAX_MINUTES = 366L * 24 * 60
+    private const val WEEK_MINUTES = 7 * 24 * 60
 
     private fun windows(form: Form): List<Triple<Set<Int>, Int, Int>> =
-        listOf(Triple(form.days, form.startMin, form.endMin)) + form.moreWindows.map { Triple(it.days, it.startMin, it.endMin) }
+        (if (form.allDay) emptyList() else listOf(Triple(form.days, form.startMin, form.endMin))) + form.moreWindows.map { Triple(it.days, it.startMin, it.endMin) }
 
     private fun hoursWindows(form: Form): List<Triple<Set<Int>, Int, Int>> =
         (if (form.hoursAllDay) emptyList() else listOf(Triple(form.hoursDays, form.hoursStartMin, form.hoursEndMin))) +
             form.hoursMore.map { Triple(it.days, it.startMin, it.endMin) }
+
+    private fun lockSchedule(form: Form) = Schedule(
+        form.lockDays,
+        if (form.lockAllDay) null else TimeWindow(form.lockStartMin, form.lockEndMin),
+        form.lockMore.map { DayWindow(it.days, TimeWindow(it.startMin, it.endMin)) },
+    )
+
+    private fun lockWindows(form: Form): List<Triple<Set<Int>, Int, Int>> =
+        listOfNotNull(Triple(form.lockDays, form.lockStartMin, form.lockEndMin).takeIf { !form.lockAllDay }) +
+            form.lockMore.map { Triple(it.days, it.startMin, it.endMin) }
+
+    private fun minutes(form: Form): List<Long> =
+        listOf(form.timerMin, form.unlockMin, form.allowanceMin, form.rowMin, form.rowBreakMin, form.lockdownMin) +
+            listOfNotNull(form.stepTo, form.stepBy, form.windDownMin) + form.byDay.orEmpty().values + form.caps.orEmpty().map { it.min }
 
     private fun badTimes(windows: List<Triple<Set<Int>, Int, Int>>) = windows.any { (days, start, end) ->
         days.any { it !in 1..7 } || start !in 0 until 1440 || end !in 0 until 1440
