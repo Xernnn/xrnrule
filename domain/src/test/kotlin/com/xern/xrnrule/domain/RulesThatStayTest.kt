@@ -459,6 +459,49 @@ class RulesThatStayTest {
         assertFalse(laptop.block("b").enabled)
     }
 
+    @Test
+    fun i61_aBlockThatOnlyWatchesStillWaitsWhenItWouldOpenAnother() {
+        val watching = checklistBlock("w").copy(targetPackages = setOf("com.other"), watchSinceWall = at(9))
+        val one = One(listOf(checklistBlock("b"), watching), clockAt(22), settings = morning)
+        one.editLater { w -> w.copy(blocks = w.blocks.map { if (it.id == "w") it.copy(targetPackages = it.targetPackages + "com.target") else it }) }
+        assertEquals("its unlock would open b's app", setOf("w"), one.world.pendingEdits.keys)
+        assertEquals(setOf("com.other"), one.block("w").targetPackages)
+
+        one.editLater { w -> w.copy(blocks = w.blocks.map { if (it.id == "w") it.copy(targetPackages = setOf("com.third")) else it }) }
+        assertEquals("its own rules hold nothing back, so they change at once", setOf("com.third"), one.block("w").targetPackages)
+    }
+
+    @Test
+    fun i61_whatIsAddedWhileAChangeWaitsIsStillThereInTheMorning() {
+        val reddit = TargetCap(10 * min, sites = setOf("reddit.com"))
+        val tube = TargetCap(5 * min, sites = setOf("youtube.com"))
+        val evening = DayWindow((1..7).toSet(), TimeWindow(20 * 60, 21 * 60))
+        val noon = DayWindow((1..7).toSet(), TimeWindow(12 * 60, 13 * 60))
+        val b = limited(60, sites = setOf("reddit.com", "youtube.com")).copy(
+            caps = listOf(reddit), blockedHours = Schedule((1..7).toSet(), TimeWindow(2 * 60, 3 * 60), listOf(evening)),
+        )
+        val one = One(listOf(b), clockAt(22), settings = morning)
+        one.editLater { w ->
+            w.copy(blocks = w.blocks.map { it.copy(caps = listOf(reddit.copy(ms = 20 * min)), blockedHours = it.blockedHours!!.copy(moreWindows = emptyList())) })
+        }
+        assertEquals("both wait", listOf(reddit), one.block().caps)
+        one.editBlock("b") { it.copy(caps = it.caps + tube, blockedHours = it.blockedHours!!.copy(moreWindows = it.blockedHours.moreWindows + noon)) }
+        one.skip(9 * hour)
+        assertEquals(listOf(reddit.copy(ms = 20 * min), tube), one.block().caps)
+        assertEquals(listOf(noon), one.block().blockedHours!!.moreWindows)
+    }
+
+    @Test
+    fun i61_lockHoursNobodySawBeginStillHoldAChangeBack() {
+        val b = always().copy(lockHours = everyDay(22 * 60, 8 * 60))
+        val one = One(listOf(b), clockAt(21, 40), settings = morning)
+        one.editLater { w -> w.copy(blocks = w.blocks.map { it.copy(enabled = false) }) }
+        assertEquals(setOf("b"), one.world.pendingEdits.keys)
+        one.skip(9 * hour + 20 * min) // asleep from before the hours until 07:00
+        assertTrue("locked since 22:00, so nothing eased it at 06:00", one.block().enabled)
+        assertTrue(one.world.pendingEdits.isEmpty())
+    }
+
     // ---- I62: the growing wait --------------------------------------------------------
 
     @Test
@@ -968,6 +1011,28 @@ class RulesThatStayTest {
         assertEquals(at(21) to at(9, day = 1), Hours.around(b.blockedHours!!, clockAt(23, 50)))
     }
 
+    @Test
+    fun i66_hoursMovedEarlierGiveNoNewMinutes() {
+        val one = One(listOf(nights), clockAt(22))
+        one.open()
+        one.pass(20 * min)
+        assertTrue(one.blocked())
+        one.editBlock("b") { it.copy(blockedHours = everyDay(21 * 60 + 50, 6 * 60)) }
+        assertFalse("from earlier is only stricter", BlockEdits.loosens(nights, nights.copy(blockedHours = everyDay(21 * 60 + 50, 6 * 60))))
+        assertEquals(0L, engine.windDownLeftMs(one.world, one.block(), one.clock))
+        one.pass(min)
+        assertTrue(one.blocked())
+
+        val (phone, laptop, server) = pair(nights.copy(targetSites = setOf("reddit.com")), at = at(22))
+        phone.use("com.target", null, 20)
+        laptop.clock.advance(20 * min)
+        settle(server, phone, laptop)
+        laptop.editBlock("b") { it.copy(blockedHours = everyDay(21 * 60 + 50, 6 * 60)) }
+        laptop.use("browser", "reddit.com", 1)
+        settle(server, laptop, phone)
+        for (d in listOf(phone, laptop)) assertEquals(d.id, 0L, engine.windDownLeftMs(d.world, d.block("b"), d.clock))
+    }
+
     // ---- I67: kinds of app --------------------------------------------------------------------
 
     @Test
@@ -985,6 +1050,58 @@ class RulesThatStayTest {
         val laptop = One(listOf(b), kind = DeviceKind.LAPTOP)
         laptop.on(BlockEvent.AppCategories(mapOf("game" to setOf("com.chess"))))
         assertFalse(laptop.blocked("com.chess"))
+    }
+
+    @Test
+    fun i67_aHabitBlockOnAKindIsAWayPastOneOnItsApp() {
+        val chess = checklistBlock("b", target = "com.chess")
+        val games = checklistBlock("g").copy(targetPackages = emptySet(), targetCategories = setOf("game"))
+        val kinds = mapOf("game" to setOf("com.chess"), "news" to setOf("com.paper"))
+        fun opened(there: Block, old: Block?, new: Block, kinds: Map<String, Set<String>>) =
+            BlockEdits.opens(World(blocks = listOf(there), categoryApps = kinds), old, new).map { it.id }
+
+        assertEquals(listOf("b"), opened(chess, null, games, kinds))
+        assertEquals("and the other way round", listOf("g"), opened(games, null, chess, kinds))
+        assertEquals(emptyList<String>(), opened(chess, null, games.copy(targetCategories = setOf("news")), kinds))
+        assertEquals("a new name opens nothing", emptyList<String>(), opened(chess, games, games.copy(name = "Play"), kinds))
+
+        // The laptop doesn't know the phone's kinds, so it asks.
+        assertEquals(listOf("b"), opened(chess, null, games, emptyMap()))
+        assertEquals(listOf("g"), opened(games, null, chess, emptyMap()))
+        assertEquals(emptyList<String>(), opened(chess, games, games.copy(name = "Play"), emptyMap()))
+        assertEquals("the app itself, beside its kind", listOf("b"), opened(chess, games, games.copy(targetPackages = setOf("com.chess")), emptyMap()))
+
+        // I55: an unlock heard of from elsewhere needs the phone's own evidence when it opens a locked one this way.
+        val locked = chess.copy(lock = BlockLock(at(0, day = 9), at(9)))
+        assertTrue(BlockEdits.guarded(listOf(locked, games), games, at(10), kinds))
+        assertFalse(BlockEdits.guarded(listOf(locked, games), games, at(10), mapOf("game" to setOf("com.go"))))
+    }
+
+    @Test
+    fun i67_aMergeRefusesAKindThatOpensALockedBlockWhereKindsAreKnown() {
+        val now = at(10)
+        val locked = checklistBlock("b", target = "com.chess").copy(lock = BlockLock(at(0, day = 9), at(9)))
+        val games = checklistBlock("g").copy(targetPackages = emptySet(), targetCategories = setOf("game"), editedAtWall = now)
+        val base = SharedState(blocks = mapOf("b" to locked))
+        val with = base.copy(blocks = base.blocks + ("g" to games))
+        val chess = mapOf("game" to setOf("com.chess"))
+        val others = mapOf("game" to setOf("com.go"))
+        assertEquals("written by hand: the phone refuses it", setOf("b"), SharedState.merge(base, base, with, now, DeviceKind.PHONE, chess).blocks.keys)
+        assertEquals("made on the phone, which has no such game", setOf("b", "g"), SharedState.merge(base, with, base, now, DeviceKind.PHONE, others).blocks.keys)
+        assertEquals("the laptop takes what the phone let through", setOf("b", "g"), SharedState.merge(base, base, with, now, DeviceKind.LAPTOP).blocks.keys)
+    }
+
+    @Test
+    fun i63_aHardcoreBlockThatOnlyWatchesCanBeChangedOnTheLaptop() {
+        val watching = limited(30).copy(enforcementTier = EnforcementTier.HARDCORE, watchSinceWall = at(9))
+        val (phone, laptop, server) = pair(watching, limited(30, "c").copy(enforcementTier = EnforcementTier.HARDCORE))
+        assertFalse(BlockEdits.guardNeeded(engine, laptop.world, laptop.block("b"), laptop.clock))
+        laptop.edit { it.copy(blocks = it.blocks.map { b -> b.copy(dailyAllowanceMs = 60 * min) }) }
+        settle(server, laptop, phone)
+        for (d in listOf(phone, laptop)) {
+            assertEquals(d.id, 60 * min, d.block("b").dailyAllowanceMs)
+            assertEquals("${d.id}: one that blocks is the phone's to ease", 30 * min, d.block("c").dailyAllowanceMs)
+        }
     }
 
     // ---- I68: calls --------------------------------------------------------------------------

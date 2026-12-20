@@ -184,6 +184,9 @@ test("the first minutes of blocked hours can be free ones (I66)", () => {
   assert.deepEqual(status(doc(), b), ["open", "Open · 20 min to wind down"]);
   assert.deepEqual(status(doc(wind(noon, 90_000)), b), ["open", "Open · 19 min to wind down"]);
   assert.equal(windDownLeft(doc(wind(noon - DAY, 20 * MIN)), b, NOW), 20 * MIN, "yesterday's hours had their own");
+  const earlier = { ...b, blockedHours: hours(12, 14) };
+  earlier.blockedHours.activeWindow = { ...earlier.blockedHours.activeWindow, startMinuteOfDay: 11 * 60 + 50 };
+  assert.equal(windDownLeft(doc(wind(noon, 12 * MIN)), earlier, NOW), 8 * MIN, "hours moved to begin earlier give no new minutes");
   assert.deepEqual(status(doc(wind(noon, 20 * MIN)), b), ["blocked", "Blocked by its hours"]);
   // Only in their first hour; windows that follow one another are one stretch.
   assert.equal(status(doc(), { ...b, blockedHours: hours(11, 14) })[0], "blocked");

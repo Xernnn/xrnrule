@@ -1,6 +1,7 @@
 package com.xern.xrnrule.domain
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
@@ -82,27 +83,36 @@ object BlockEdits {
      * on them, so one sharing a target with another is a second way past that one: made, given
      * one of its targets or another device, or made easier ([loosened]: its settings, checklist or
      * habit) while sharing one. The save goes through their guard too, and a lock refuses it (I39).
+     * Where [world] doesn't know which app is of which kind (I67: only the phone does), a kind and an
+     * app count as shared, or, with [guess] off, as apart.
      */
-    fun opens(world: World, old: Block?, new: Block, loosened: Boolean = old != null && loosens(old, new)): List<Block> {
+    fun opens(world: World, old: Block?, new: Block, loosened: Boolean = old != null && loosens(old, new), guess: Boolean = true): List<Block> {
         if (new.mode != BlockMode.HABIT) return emptyList()
+        val kinds = world.categoryApps
         val was = old?.takeIf { it.mode == BlockMode.HABIT && !loosened && it.devices.covers(new.devices) }
         return world.blocks.filter { other ->
             if (other.id == new.id || other.mode != BlockMode.HABIT) return@filter false
-            val reach = reach(new, other)
-            reach.isNotEmpty() && (was == null || !reach(was, other).containsAll(reach))
+            val reach = reach(new, other, kinds, guess)
+            reach.isNotEmpty() && (was == null || !reach(was, other, kinds, guess).containsAll(reach))
         }
     }
 
     /**
      * I6: what of [other]'s targets [block]'s unlock opens: the phone packages and the laptop apps
-     * both block (each device's apart, I29), and its sites one of [block]'s is on or under.
+     * both block (each device's apart, I29), and its sites one of [block]'s is on or under. A kind
+     * of app (I67) is its apps in [kinds]; with none known, "maybe:" whatever it could be when
+     * [guess]ing, apart from what is sure, so that an app named beside its kind still counts as new.
      */
-    private fun reach(block: Block, other: Block): Set<String> {
+    private fun reach(block: Block, other: Block, kinds: Map<String, Set<String>>, guess: Boolean): Set<String> {
         val anywhere = block.devices == Devices.BOTH || other.devices == Devices.BOTH || block.devices == other.devices // I42
         if (!anywhere) return emptySet()
         val sites = other.targetSites.filter { site -> block.targetSites.any { Sites.matches(it, site) || Sites.matches(site, it) } }
-        return (block.targetPackages intersect other.targetPackages).mapTo(mutableSetOf()) { "app:$it" } +
-            (block.targetCategories intersect other.targetCategories).map { "kind:$it" } + // I67
+        fun apps(b: Block) = b.targetPackages + b.targetCategories.flatMap { kinds[it].orEmpty() }
+        val maybe = if (kinds.isNotEmpty() || !guess) emptyList() else
+            (if (block.targetCategories.isEmpty()) emptyList() else other.targetPackages.map { "maybe:app:$it" }) +
+                (if (block.targetPackages.isEmpty()) emptyList() else other.targetCategories.map { "maybe:kind:$it" })
+        return (apps(block) intersect apps(other)).mapTo(mutableSetOf()) { "app:$it" } + maybe +
+            (block.targetCategories intersect other.targetCategories).map { "kind:$it" } +
             (block.targetDesktopApps intersect other.targetDesktopApps).map { "desk:$it" } + sites.map { "site:$it" }
     }
 
@@ -113,10 +123,11 @@ object BlockEdits {
      * I55: whether an unlock of [block] from another device has to be backed on the phone: the block
      * is HARDCORE or locked, or its unlock opens one that is (I6) among [blocks]. Anywhere else a
      * forged unlock is no easier than the plain way past the block, turning it off after the wait.
+     * [kinds]: the phone's apps by kind ([World.categoryApps], I67).
      */
-    fun guarded(blocks: List<Block>, block: Block, nowWall: Long): Boolean {
+    fun guarded(blocks: List<Block>, block: Block, nowWall: Long, kinds: Map<String, Set<String>> = emptyMap()): Boolean {
         fun firm(b: Block) = b.enforcementTier == EnforcementTier.HARDCORE || locked(b, nowWall)
-        return firm(block) || opens(World(blocks = blocks), null, block).any(::firm)
+        return firm(block) || opens(World(blocks = blocks, categoryApps = kinds), null, block).any(::firm)
     }
 
     /** I39: the longest lock still running among [blockIds] in [world], or null if none is. */
@@ -156,15 +167,18 @@ object BlockEdits {
     /**
      * [edited], a form saved over [old], applied to [current], the block as it is by the time it
      * goes through (after the 60 s wait, §2.3): only what the form changed. A site or an app is
-     * taken off or added as the form did; any other setting is the form's where the form changed
-     * it, and stays as it is now where it didn't. So what the other device added or tightened
-     * during the wait stays: its site doesn't go without a wait of its own, its lower limit isn't
-     * put back up.
+     * taken off or added as the form did, and so are hours and limits of their own (I30, I64; a
+     * limit by what it's for); any other setting is the form's where the form changed it, and stays
+     * as it is now where it didn't. So what the other device added or tightened during the wait
+     * stays: its site doesn't go without a wait of its own, its lower limit isn't put back up.
      */
     fun rebased(old: Block, edited: Block, current: Block): Block {
         fun tree(b: Block) = blockJson.encodeToJsonElement(Block.serializer(), b)
         fun merge(was: JsonElement?, made: JsonElement?, now: JsonElement?): JsonElement? = when {
             made == was -> now
+            now == was -> made
+            was is JsonArray && made is JsonArray && now is JsonArray ->
+                JsonArray(now.filter { it in made || it !in was } + made.filter { it !in was && it !in now })
             was is JsonObject && made is JsonObject && now is JsonObject ->
                 JsonObject((was.keys + made.keys + now.keys).associateWith { k -> merge(was[k], made[k], now[k]) }.filterValues { it != null }.mapValues { it.value!! })
             else -> made
@@ -177,7 +191,17 @@ object BlockEdits {
             targetDesktopApps = current.targetDesktopApps.moved(old.targetDesktopApps, edited.targetDesktopApps),
             targetCategories = current.targetCategories.moved(old.targetCategories, edited.targetCategories),
             exceptSites = current.exceptSites.moved(old.exceptSites, edited.exceptSites),
+            caps = rebasedCaps(old.caps, edited.caps, current.caps),
         )
+    }
+
+    /** I64: [now]'s limits with what [made] changed of [was]: each by its targets, so one set meanwhile stays. */
+    private fun rebasedCaps(was: List<TargetCap>, made: List<TargetCap>, now: List<TargetCap>): List<TargetCap> {
+        if (made == was || now == was) return if (made == was) now else made
+        fun List<TargetCap>.byTargets() = groupBy { it.keys }.mapValues { (_, same) -> same.minBy { it.ms } }
+        val (before, form, current) = listOf(was.byTargets(), made.byTargets(), now.byTargets())
+        val kept = current.mapNotNull { (keys, cap) -> if (form[keys] == before[keys]) cap else form[keys] }
+        return kept + form.filter { (keys, cap) -> keys !in current && cap != before[keys] }.values
     }
 
     /**
@@ -492,9 +516,9 @@ object BlockEdits {
             val was = before.block(id)
             val made = after.block(id)
             if (was == made && before.items(id) == after.items(id)) continue
-            if (was != null && free(before, was, now)) continue
             val loosened = was != null && easier(before, after, was, made)
-            if (!loosened && (made == null || opens(before, was, made, loosened = false).isEmpty())) continue
+            val waits = loosened && !free(before, was!!, now) // what holds nothing now is free to change
+            if (!waits && (made == null || opens(before, was, made, loosened).all { free(before, it, now) })) continue
             out = out.withBlockOf(before, id).copy(
                 pendingEdits = out.pendingEdits + (id to PendingEdit(was, made, before.items(id), after.items(id), now, due)),
             )

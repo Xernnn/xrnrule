@@ -41,7 +41,7 @@ class BlockEngine {
             is BlockEvent.StartPause -> onStartPause(world, event, clock, effects)
             is BlockEvent.EndPause -> world.copy(pause = null)
             is BlockEvent.SharedStateMerged ->
-                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind), clock) // I26
+                adoptShared(world, SharedState.merge(event.base, SharedState.of(world), event.remote, clock.nowWallMs(), world.deviceKind, world.categoryApps), clock) // I26
             is BlockEvent.SettingsHeldTo -> world.heldTo(event.agreed, event.seen, clock.nowMonotonicMs()) // I57
             is BlockEvent.BeginOverride -> onBeginOverride(world, event, clock)
             is BlockEvent.CancelOverride -> world.copy(pendingOverride = null)
@@ -247,8 +247,9 @@ class BlockEngine {
      */
     fun windDownLeftMs(world: World, block: Block, clock: Clock): Long {
         val began = windDownBegan(block, clock) ?: return 0
-        val here = world.progress[block.id]?.let { if (it.windStartWall == began) it.windMs else 0 } ?: 0
-        val there = if (block.perDevice) 0 else world.otherAllowance[block.id].orEmpty().values.sumOf { if (it.windStartWall == began) it.windMs else 0 }
+        val these = began..clock.nowWallMs() // hours moved to begin earlier still hold what was used since they first began
+        val here = world.progress[block.id]?.let { if (it.windStartWall in these) it.windMs else 0 } ?: 0
+        val there = if (block.perDevice) 0 else world.otherAllowance[block.id].orEmpty().values.sumOf { if (it.windStartWall in these) it.windMs else 0 }
         return (block.windDownMs - here - there).coerceAtLeast(0)
     }
 
@@ -780,7 +781,8 @@ class BlockEngine {
             }
             if (inUse && world.appliesHere(block)) { // I66
                 windDownBegan(block, clock)?.let { began ->
-                    next = next.copy(windStartWall = began, windMs = (if (p.windStartWall == began) p.windMs else 0) + minOf(delta, nowWall - began))
+                    val same = p.windStartWall in began..nowWall // never goes back to an earlier one: the later start wins a merge
+                    next = next.copy(windStartWall = if (same) p.windStartWall else began, windMs = (if (same) p.windMs else 0) + minOf(delta, nowWall - began))
                 }
             }
             if (block.mode == BlockMode.HABIT) {
@@ -1180,9 +1182,10 @@ class BlockEngine {
 
     private fun sweep(world: World, clock: Clock, effects: MutableList<Effect>): World {
         var w = world.settingsDue(clock.nowMonotonicMs()) // I57
+        w = lockedByHours(w, clock) // I60: first, as hours that began unseen (asleep, off) hold a change back too
         w = pendingDue(w, clock, effects) // I61
         w = onAgain(w, clock) // I58
-        w = lockedByHours(w, clock) // I60
+        w = lockedByHours(w, clock) // the hours a change just made
         val lately = w.loosenLog.filterValues { BlockEdits.lately(it, clock.nowWallMs()) } // I62
         if (lately.size != w.loosenLog.size) w = w.copy(loosenLog = lately)
         val today = clock.epochDay()
@@ -1411,8 +1414,8 @@ class BlockEngine {
         // I55: what this phone's own evidence says, with the blocks and items as they now are.
         val agreed = shared.blocks.values.toList()
         val evidence = world.copy(blocks = agreed, checklist = checklist.filterValues { it.isNotEmpty() })
-        fun guarded(block: Block) = BlockEdits.guarded(agreed, block, nowWall) ||
-            world.block(block.id)?.let { BlockEdits.guarded(world.blocks, it, nowWall) } == true
+        fun guarded(block: Block) = BlockEdits.guarded(agreed, block, nowWall, world.categoryApps) ||
+            world.block(block.id)?.let { BlockEdits.guarded(world.blocks, it, nowWall, world.categoryApps) } == true
 
         val heldSessions = LinkedHashMap<String, HeldSession>()
         val sessions = LinkedHashMap<String, UnlockSession>()
@@ -1616,7 +1619,7 @@ class BlockEngine {
                     val left = w.copy(heldSessions = w.heldSessions - id)
                     if (s.selfPaced && dayOver) left else left.copy(unlockLog = left.unlockLog + (s.key to consumed), dailyUsageEpochDay = clock.epochDay())
                 }
-                !BlockEdits.guarded(w.blocks, block, nowWall) || backsSession(w, block, s, h.fresh, clock) -> admit(w, block, h, clock)
+                !BlockEdits.guarded(w.blocks, block, nowWall, w.categoryApps) || backsSession(w, block, s, h.fresh, clock) -> admit(w, block, h, clock)
                 else -> w
             }
         }
@@ -1624,7 +1627,7 @@ class BlockEngine {
             val block = w.block(id)
             w = when {
                 block == null || id in w.credits || id in w.sessions || nowWall >= c.expiresAtWall -> w.copy(heldCredits = w.heldCredits - id)
-                block.state == BlockState.ARMED && (!BlockEdits.guarded(w.blocks, block, nowWall) || backsCredit(w, block, c, clock)) ->
+                block.state == BlockState.ARMED && (!BlockEdits.guarded(w.blocks, block, nowWall, w.categoryApps) || backsCredit(w, block, c, clock)) ->
                     w.copy(
                         blocks = w.blocks.replace(id) { it.copy(state = BlockState.EARNED) },
                         credits = w.credits + (id to c.copy(earnedAtMonotonic = clock.nowMonotonicMs() - (nowWall - c.earnedAtWall).coerceAtLeast(0))),

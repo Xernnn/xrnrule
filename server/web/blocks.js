@@ -263,7 +263,7 @@ export function windDownLeft(doc, block, now) {
   if (!(block.windDownMs > 0) || !hours || !scheduleActive(hours, clockOf(doc, now))) return 0;
   const began = hoursBegan(doc, hours, now);
   if (began == null || now.getTime() - began >= WIND_DOWN_SPAN_MS) return 0;
-  const rows = recordsOf(doc, block).filter((u) => u.windStartWall === began);
+  const rows = recordsOf(doc, block).filter((u) => u.windStartWall >= began && u.windStartWall <= now.getTime());
   return Math.max(0, block.windDownMs - together(block, rows.map((u) => u.windMs ?? 0)));
 }
 
