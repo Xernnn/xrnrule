@@ -350,6 +350,7 @@ data class BlockDraft(
             name = name.trim().ifEmpty { autoName },
             targetPackages = apps,
             targetCategories = categories,
+            targetDesktopApps = laptopApps,
             targetSites = sites,
             exceptSites = exceptSites.filterTo(mutableSetOf()) { e -> sites.any { Sites.matches(e, it) } },
             devices = devices,
@@ -458,6 +459,11 @@ data class BlockDraft(
             // A host is left alone only where every block on it leaves it alone (I31).
             val except = blocks.flatMap { it.exceptSites }.toSet().filterTo(mutableSetOf()) { host -> blocks.none { it.coversSite(host) } }
             val limit = whole?.let { DayLimitForm.of(it, today) }
+            // What a block had for some of its targets stays inside the minutes made of it; of two for the same ones, the fewer.
+            val ownCaps = blocks.flatMap { it.caps }.filter { it.ms > 0 && it.keys.isNotEmpty() }.groupBy { it.keys }.values
+                .map { same -> same.minBy { it.ms } }
+                .filter { c -> parts.none { targets(it).toSet() == c.keys && fewest(it) <= c.ms } }
+                .mapIndexed { i, c -> CapDraft("own$i", c.ms / 60_000, c.apps, c.desktopApps, c.sites) }
             val draft = BlockDraft(
                 habits = habits,
                 name = whole?.name ?: "",
@@ -474,7 +480,7 @@ data class BlockDraft(
                 stepTo = limit?.stepTo ?: 15,
                 stepBy = limit?.stepBy ?: 5,
                 carryHalf = whole?.carryHalf == true,
-                caps = parts.map { CapDraft(it.id, fewest(it) / 60_000, it.targetPackages, it.targetDesktopApps, it.targetSites) },
+                caps = parts.map { CapDraft(it.id, fewest(it) / 60_000, it.targetPackages, it.targetDesktopApps, it.targetSites) } + ownCaps,
                 hardcore = blocks.any { it.enforcementTier == EnforcementTier.HARDCORE },
                 today = today,
                 replaces = blocks.mapTo(linkedSetOf()) { it.id },
@@ -638,7 +644,8 @@ fun World.withBlock(block: Block, items: List<ChecklistItem>): World {
  * I64: [block] in place of the blocks [replaced], which had used what they had of today: the new
  * one starts from there, on every device together, or making them one would give the day back.
  * A block's use goes to its whole ([BlockDraft.combining]'s covering block, else them all added up)
- * and to the first target of the cap made of it.
+ * and to a target of the cap made of it: what its own caps had used to one of theirs, the rest to
+ * one outside them. Two blocks that counted the same target counted the same minutes.
  */
 fun World.withCombined(engine: BlockEngine, block: Block, replaced: Set<String>, clock: Clock): World {
     val gone = blocks.filter { it.id in replaced }
@@ -647,10 +654,18 @@ fun World.withCombined(engine: BlockEngine, block: Block, replaced: Set<String>,
     val all = targets(block)
     val whole = gone.firstOrNull { it.hasLimit && targets(it).containsAll(all) }
     val byTarget = mutableMapOf<String, Long>()
+    fun count(key: String, ms: Long) {
+        byTarget[key] = maxOf(byTarget[key] ?: 0, ms)
+    }
     for (b in gone) {
+        val inCaps = b.caps.associate { it.keys to engine.capUsedMs(this, b, it, clock) }
+        for ((keys, ms) in inCaps) keys.firstOrNull { it in all }?.let { count(it, ms) }
         if (b.id == whole?.id) continue
-        val key = block.caps.firstOrNull { it.keys.containsAll(targets(b)) || targets(b).containsAll(it.keys) }?.keys?.firstOrNull { it in targets(b) } ?: continue
-        byTarget[key] = (byTarget[key] ?: 0) + (used[b.id] ?: 0)
+        val made = block.caps.filter { it.keys.containsAll(targets(b)) || targets(b).containsAll(it.keys) }.maxByOrNull { it.keys.size } ?: continue
+        val mine = made.keys.filter { it in targets(b) }
+        val key = mine.firstOrNull { k -> inCaps.keys.none { k in it } } ?: mine.firstOrNull() ?: continue
+        val rest = (used[b.id] ?: 0) - inCaps.values.sum()
+        if (rest > 0) count(key, rest + if (inCaps.keys.any { key in it }) byTarget[key] ?: 0 else 0)
     }
     val place = blocks.indexOfFirst { it.id in replaced }
     val without = replaced.fold(this) { w, id -> w.deleteBlock(id) }

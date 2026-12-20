@@ -730,6 +730,53 @@ class RulesThatStayTest {
         assertTrue(block.hasLimit)
     }
 
+    @Test
+    fun i64_combiningKeepsABlocksOwnCapsAndItsLaptopApps() {
+        val video = limited(55, "v", setOf("com.video"), setOf("twitch.tv", "netflix.com")).copy(
+            targetDesktopApps = setOf("vlc"),
+            caps = listOf(TargetCap(15 * min, sites = setOf("twitch.tv")), TargetCap(30 * min, apps = setOf("com.video"), sites = setOf("netflix.com"))),
+        )
+        val tube = limited(20, "y", emptySet(), setOf("youtube.com"))
+        val clock = clockAt(15)
+        val one = One(listOf(video, tube), clock, DeviceKind.LAPTOP)
+        for ((site, minutes) in listOf("twitch.tv" to 12, "netflix.com" to 9, "youtube.com" to 4)) {
+            one.open("browser", site)
+            one.pass(minutes * min)
+        }
+        one.open("vlc")
+        one.pass(5 * min)
+        one.leave()
+        assertEquals("the phone's and the laptop's apps alike", 26 * min, one.used("v"))
+
+        val draft = BlockDraft.combining(listOf(video, tube), emptyList(), clock.epochDay())
+        assertEquals(listOf(55L, 20L, 15L, 30L), draft.caps.map { it.minutes })
+        val block = draft.toBlock("new", "Video")
+        assertEquals(setOf("vlc"), block.targetDesktopApps)
+        one.edit { it.withCombined(engine, block, draft.replaces, clock) }
+        assertEquals("what each had used", listOf(26L, 4L, 12L, 9L), one.block("new").caps.map { engine.capUsedMs(one.world, one.block("new"), it, clock) / min })
+        assertFalse(one.siteBlocked("twitch.tv"))
+        one.open("browser", "twitch.tv")
+        one.pass(3 * min)
+        assertTrue("its own 15 min still hold", one.siteBlocked("twitch.tv"))
+        assertFalse(one.siteBlocked("netflix.com"))
+    }
+
+    @Test
+    fun i64_ofTwoLimitsForTheSameSiteCombiningKeepsTheFewer() {
+        val whole = limited(60, "all", setOf("com.gram"), setOf("reddit.com", "x.com")).copy(caps = listOf(TargetCap(10 * min, sites = setOf("reddit.com")), TargetCap(5 * min, sites = setOf("x.com"))))
+        val reddit = limited(8, "r", emptySet(), setOf("reddit.com"))
+        val clock = clockAt(15)
+        val one = One(listOf(whole, reddit), clock, DeviceKind.LAPTOP)
+        one.open("browser", "reddit.com")
+        one.pass(6 * min)
+        one.leave()
+        val draft = BlockDraft.combining(listOf(whole, reddit), emptyList(), clock.epochDay())
+        assertEquals(listOf(8L, 5L), draft.caps.map { it.minutes })
+        one.edit { it.withCombined(engine, draft.toBlock("new", "Social"), draft.replaces, clock) }
+        assertEquals("the same six minutes, not twice", 6 * min, engine.capUsedMs(one.world, one.block("new"), one.block("new").caps[0], clock))
+        assertEquals(6 * min, one.used("new"))
+    }
+
     /** A cap has the same minutes every day: the ones of the block's strictest, whichever day they are combined on. */
     @Test
     fun i64_combiningOnAGenerousDayDoesntMakeItEveryDays() {
