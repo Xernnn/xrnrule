@@ -467,6 +467,11 @@ data class Block(
         get() = mode == BlockMode.ALLOWANCE ||
             (mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || hasRowRule || opensPerDay > 0 || caps.isNotEmpty()))
 
+    /** [hasLimit] without its caps (I64): the limits an xrnrule before 0.12 knows ([SharedState]'s copy on the server). */
+    val hasOwnLimit: Boolean
+        get() = mode == BlockMode.ALLOWANCE ||
+            (mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || hasRowRule || opensPerDay > 0))
+
     /** I44: a HABIT block that only asks for its habit once the day's free minutes or opens are gone. */
     val limitComesFirst: Boolean
         get() = mode == BlockMode.HABIT && (dailyAllowanceMs > 0 || opensPerDay > 0 || caps.isNotEmpty()) && !habitFirst

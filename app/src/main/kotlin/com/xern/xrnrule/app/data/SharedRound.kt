@@ -43,7 +43,7 @@ internal class SharedRound(
             val merged = merge(against, copy)
             agreed(version, copy)
             // Compared with the copy as it came, so the server gets back what such a device left out.
-            val there = if (got == null) copy else json.decodeFromString(SharedState.serializer(), got.text)
+            val there = if (got == null) copy else SharedState.asSent(got.text, json)
             if (merged == there) return "Up to date"
             val now = put(merged, version) ?: return@repeat // 412: someone wrote first
             agreed(now, merged)

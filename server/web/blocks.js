@@ -216,10 +216,13 @@ export function limitNotes(doc, block, now) {
   return [...days, step, left >= 60_000 && `${minutes(left)} min left over`].filter(Boolean);
 }
 
+/** The devices' records of [block]'s use: apart for a block with caps or a wind-down alone (§2.4). */
+const recordsOf = (doc, block) => Object.values(doc.allowance?.[block.id] ?? doc.moreUse?.[block.id] ?? {});
+
 /** The devices' records of [block]'s use on their today. */
 function usesToday(doc, block, now) {
   const day = today(doc, now).epochDay;
-  return Object.values(doc.allowance?.[block.id] ?? {}).filter((u) => dayOf(doc, u.dayStartWall) === day);
+  return recordsOf(doc, block).filter((u) => dayOf(doc, u.dayStartWall) === day);
 }
 
 /** [figures] of the devices together, or, each device its own (I33), the one that has used the most. */
@@ -260,13 +263,13 @@ export function windDownLeft(doc, block, now) {
   if (!(block.windDownMs > 0) || !hours || !scheduleActive(hours, clockOf(doc, now))) return 0;
   const began = hoursBegan(doc, hours, now);
   if (began == null || now.getTime() - began >= WIND_DOWN_SPAN_MS) return 0;
-  const rows = Object.values(doc.allowance?.[block.id] ?? {}).filter((u) => u.windStartWall === began);
+  const rows = recordsOf(doc, block).filter((u) => u.windStartWall === began);
   return Math.max(0, block.windDownMs - together(block, rows.map((u) => u.windMs ?? 0)));
 }
 
 /** When what holds [block] until a time (I21, I69) ends, or 0: a lockdown, on a block of any kind. */
 function heldUntil(doc, block, wall) {
-  const l = doc.lockdowns?.[block.id];
+  const l = doc.lockdowns?.[block.id] ?? doc.holds?.[block.id];
   return l && wall < l.startedAtWall + l.durationMs ? l.startedAtWall + l.durationMs : 0;
 }
 
@@ -279,7 +282,7 @@ function paused(doc, block, wall) {
 
 /** I32: the end of a forced break on any device, or 0. */
 function rowBreakUntil(doc, block) {
-  return Math.max(0, ...Object.values(doc.allowance?.[block.id] ?? {}).map((u) => u.run?.breakUntilWall ?? 0));
+  return Math.max(0, ...recordsOf(doc, block).map((u) => u.run?.breakUntilWall ?? 0));
 }
 
 /** When minutes bought past this block (I34) run out, or 0; none count while it's locked (I50). */

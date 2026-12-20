@@ -377,7 +377,7 @@ class SharedSync(
                 conn.setRequestProperty("If-Match", ifMatch)
                 // Every minute a limit is being used up, it goes: gzipped, a quarter of it does.
                 conn.setRequestProperty("Content-Encoding", "gzip")
-                val body = gzipped(json.encodeToString(SharedState.serializer(), state).encodeToByteArray())
+                val body = gzipped(SharedState.toServer(state, json).encodeToByteArray())
                 conn.outputStream.use { it.write(body) }
                 val code = conn.responseCode
                 if (code == HttpURLConnection.HTTP_PRECON_FAILED) return null

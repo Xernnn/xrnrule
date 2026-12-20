@@ -345,6 +345,16 @@ mức) thì không máy nào chiếu nữa, kể cả bản của máy khác, n�
 2026-12-12). Test: `SharedStateTest.allowance_aDeletedBlocksReportsGoAndTheDevicesSettle`,
 `allowance_reportsOfABlockGoneBeforeThisDeviceCameAreDroppedToo`.
 
+**Bản trên server tách những gì xrnrule trước 0.12 vứt đi** (`SharedState.toServer`, `asSent`, `fromServer`).
+Máy cũ không đếm phút của một block chỉ có hạn mức riêng từng target (I64) hay phút nghỉ dần (I66), và
+không biết giữ một block không phải `LOCKDOWN` (I69): thấy chúng trong `allowance` và `lockdowns` thì nó
+bỏ ra và ghi lại, máy mới thêm vào, hai máy ghi qua lại chừng nào cả hai còn chạy. Vì vậy trên server các
+bản ghi đó nằm ở `moreUse` và `holds`, hai field máy cũ không đọc; máy mới gộp lại khi đọc, nên trong máy
+(`World`, phép trộn, `base`) vẫn chỉ có một `allowance` và một `lockdowns`. Block có ở cả hai chỗ (máy cũ vừa
+cho nó hạn mức) thì theo từng thiết bị lấy bản mới hơn. Trang trạng thái, server và hub đọc cả hai chỗ.
+Luật mới nào làm máy cũ bỏ đi thứ nó vẫn biết đọc cũng phải đi theo cách này. Test:
+`RulesThatStayTest.anOlderDeviceAndANewerOneStopWritingToEachOther`, `useInBothPlacesKeepsEachDevicesNewer`.
+
 **Máy đã đi** (cài lại, id mới): bản ghi của một máy mà ngày (`dayStartWall`) sau ngày mới nhất của
 block đó quá 30 ngày (`Defaults.GONE_DEVICE_MS`) thì bỏ khi trộn. Ngày mới nhất chỉ tính trong những
 ngày đã bắt đầu theo đồng hồ máy đang trộn, như bảng trên. Máy còn dùng thì ngày nào cũng chiếu bản ghi

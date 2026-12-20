@@ -48,7 +48,44 @@ data class SharedState(
     val loosenLog: Map<String, Long> = emptyMap(),
     /** I65: what yesterday left of the limits that carry over, by block. */
     val carry: Map<String, CarryOver> = emptyMap(),
+    /** Part of [allowance], set apart on the server only ([forServer]); empty on a device. */
+    val moreUse: Map<String, Map<String, AllowanceUse>> = emptyMap(),
+    /** Part of [lockdowns], set apart on the server only ([forServer]); empty on a device. */
+    val holds: Map<String, Lockdown> = emptyMap(),
 ) {
+    /**
+     * This state as the server keeps it (§2.4): what an xrnrule before 0.12 throws out of [allowance]
+     * and [lockdowns] goes in fields of its own, which such a device doesn't read. It counts no use
+     * of a block with nothing but caps (I64) or a wind-down (I66), and knows no hold on a block that
+     * isn't a LOCKDOWN one (I69): found in the old fields, it would take them out and a newer device
+     * put them back, the two writing to each other for as long as both run.
+     */
+    private fun forServer(): SharedState {
+        val (counted, more) = allowance.entries.partition { (id, _) -> blocks[id]?.let { !it.countsUse || it.hasOwnLimit } ?: true }
+        val (locked, held) = lockdowns.entries.partition { (id, _) -> blocks[id]?.let { it.mode == BlockMode.LOCKDOWN } ?: true }
+        return copy(
+            allowance = counted.associate { it.toPair() },
+            lockdowns = locked.associate { it.toPair() },
+            moreUse = more.associate { it.toPair() },
+            holds = held.associate { it.toPair() },
+        )
+    }
+
+    /** [forServer] undone: how a device has it. A block in both (an older device gave it a limit) keeps each device's newer use. */
+    private fun together(): SharedState {
+        if (moreUse.isEmpty() && holds.isEmpty()) return this
+        val newer = newerUse(Long.MAX_VALUE)
+        return copy(
+            allowance = allowance + moreUse.mapValues { (id, uses) ->
+                val others = allowance[id].orEmpty()
+                (others.keys + uses.keys).associateWith { listOfNotNull(others[it], uses[it]).maxWith(newer) }
+            },
+            lockdowns = lockdowns + holds.mapValues { (id, l) -> listOfNotNull(lockdowns[id], l).maxBy { it.startedAtWall + it.durationMs } },
+            moreUse = emptyMap(),
+            holds = emptyMap(),
+        )
+    }
+
     /**
      * This state without what moves while something is in use (ALLOWANCE use, I19; a self-paced
      * unlock's use, I41): a change to that alone isn't worth a sync round of its own.
@@ -172,11 +209,17 @@ data class SharedState(
             val filled = keepUnsent(
                 json.parseToJsonElement(text),
                 descriptor,
-                base?.let { json.encodeToJsonElement(serializer(), it) },
-                json.encodeToJsonElement(serializer(), local),
+                base?.let { json.encodeToJsonElement(serializer(), it.forServer()) },
+                json.encodeToJsonElement(serializer(), local.forServer()),
             )
-            return json.decodeFromJsonElement(serializer(), filled)
+            return json.decodeFromJsonElement(serializer(), filled).together()
         }
+
+        /** The server's copy ([text]) as it is, with what an older device left out of it missing: what a round compares its own with. */
+        fun asSent(text: String, json: Json = this.json): SharedState = json.decodeFromString(serializer(), text).together()
+
+        /** [state] as it's written to the server. */
+        fun toServer(state: SharedState, json: Json = this.json): String = json.encodeToString(serializer(), state.forServer())
 
         /** What a record began at: one that differs there is another record (another unlock, another day). */
         private val STAMPS = listOf("startedAtWall", "earnedAtWall", "dayStartWall", "setAtWall")

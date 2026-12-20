@@ -1165,6 +1165,78 @@ class RulesThatStayTest {
         assertEquals(was.blocks.getValue("b").copy(name = "Renamed", editedAtWall = b.editedAtWall), b)
     }
 
+    /**
+     * A round of a laptop still on 0.11 against the server's [text]: it reads the fields it knows, has no
+     * use of a block it sees no limit on and no hold on one that isn't a LOCKDOWN block, and writes when
+     * that isn't what it read. Null if it has nothing to write.
+     */
+    private fun olderRound(text: String): String? {
+        val read = old(SharedState.json.parseToJsonElement(text)).jsonObject.let { JsonObject(it - setOf("moreUse", "holds")) }
+        val blocks = read.getValue("blocks").jsonObject.mapValues { SharedState.json.decodeFromJsonElement(Block.serializer(), it.value) }
+        fun only(name: String, keep: (Block) -> Boolean) =
+            name to JsonObject(read.getValue(name).jsonObject.filterKeys { id -> blocks[id]?.let(keep) == true })
+        val own = JsonObject(read + only("allowance") { it.hasOwnLimit } + only("lockdowns") { it.mode == BlockMode.LOCKDOWN })
+        return own.toString().takeIf { own != read }
+    }
+
+    @Test
+    fun anOlderDeviceAndANewerOneStopWritingToEachOther() {
+        val hours = everyDay(22 * 60, 6 * 60)
+        val phone = One(
+            listOf(
+                always("wind", setOf("com.wind")).copy(schedule = hours, windDownMs = 10 * min),
+                checklistBlock("caps").copy(targetSites = setOf("reddit.com"), caps = listOf(TargetCap(5 * min, sites = setOf("reddit.com")))),
+                limited(30, "held", setOf("com.held")),
+            ),
+            clockAt(22),
+        )
+        phone.world = phone.world.copy(deviceId = "phone")
+        phone.open("com.wind")
+        phone.pass(3 * min)
+        phone.open("browser", "reddit.com")
+        phone.pass(2 * min)
+        phone.on(BlockEvent.StartLockdown("held", at(23)))
+
+        var text = SharedState.toServer(SharedState())
+        var base: SharedState? = null
+        fun round(): Boolean {
+            val remote = SharedState.fromServer(text, base, SharedState.of(phone.world))
+            phone.on(BlockEvent.SharedStateMerged(base, remote))
+            base = remote
+            val merged = SharedState.of(phone.world)
+            if (merged == SharedState.asSent(text)) return false
+            text = SharedState.toServer(merged)
+            base = merged
+            return true
+        }
+        repeat(3) {
+            round()
+            olderRound(text)?.let { text = it }
+        }
+        assertFalse("the newer one has nothing to add", round())
+        assertNull("nor has the older one anything to take out", olderRound(text))
+
+        // And nothing is lost on the way: another newer device reads it all.
+        val there = SharedState.asSent(text)
+        assertEquals(3 * min, there.allowance.getValue("wind").getValue("phone").windMs)
+        assertEquals(2 * min, there.allowance.getValue("caps").getValue("phone").targets["site:reddit.com"])
+        assertEquals(hour - 5 * min, there.lockdowns.getValue("held").durationMs)
+        assertEquals(SharedState.of(phone.world), there)
+    }
+
+    @Test
+    fun useInBothPlacesKeepsEachDevicesNewer() {
+        // An older device gave a block of caps daily minutes: it counts there, and the rest comes from the base.
+        val caps = checklistBlock("b").copy(targetSites = setOf("reddit.com"), caps = listOf(TargetCap(5 * min, sites = setOf("reddit.com"))))
+        val use = AllowanceUse(midnight, 2 * min, targets = mapOf("site:reddit.com" to 2 * min))
+        val agreed = SharedState(blocks = mapOf("b" to caps), allowance = mapOf("b" to mapOf("phone" to use)))
+        val doc = old(SharedState.json.parseToJsonElement(SharedState.toServer(agreed.copy(blocks = mapOf("b" to caps.copy(dailyAllowanceMs = 30 * min)))))).jsonObject
+        val text = JsonObject(doc - setOf("moreUse", "holds") + ("allowance" to SharedState.json.parseToJsonElement("""{"b":{"laptop":{"dayStartWall":$midnight,"ms":60000}}}"""))).toString()
+        val read = SharedState.fromServer(text, agreed, agreed)
+        assertEquals(mapOf("phone" to use, "laptop" to AllowanceUse(midnight, min)), read.allowance.getValue("b"))
+        assertTrue(read.moreUse.isEmpty())
+    }
+
     @Test
     fun twoDevicesAlwaysSettleWhateverIsDone() {
         val from = System.getProperty("mixed.from")?.toInt() ?: 0

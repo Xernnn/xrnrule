@@ -257,7 +257,7 @@ class FakeServer(var state: SharedState = SharedState()) {
     val etag: String get() = "\"$version\""
 
     fun write(next: SharedState) {
-        state = next
+        state = SharedState.asSent(SharedState.toServer(next)) // as text, as on the wire
         version++
     }
 

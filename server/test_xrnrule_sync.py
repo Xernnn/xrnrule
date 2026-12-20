@@ -754,6 +754,11 @@ class SyncServerTest(unittest.TestCase):
         got = json.loads(body)["limits"]["yt"]
         self.assertEqual({str(day1): 900000, str(day2): 120000}, got["phone-1"])
         self.assertEqual({str(day1): 60000}, got["laptop-1"], "a day's use only grows: the largest stays")
+        # A block with nothing but caps or a wind-down has its use apart (moreUse).
+        self.call("PUT", "/state", {**state({}), "moreUse": {"caps": {"phone-1": use(day2, 180000)}}}, {"If-Match": "*"})
+        got = json.loads(self.call("GET", "/limits")[1])["limits"]
+        self.assertEqual({str(day2): 180000}, got["caps"]["phone-1"])
+        self.assertIn("yt", got)
 
     def test_limit_use_that_makes_no_sense_is_skipped_and_the_write_still_goes(self):
         now = int(time.time() * 1000)

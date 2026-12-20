@@ -361,9 +361,9 @@ class SharedSyncClient(
             saveBase(Base(etag, remote, world.seenSettings)) // it's all in here now; a retry mustn't undo the other side
             val merged = SharedState.of(world)
             // Compared with the copy as it is, so the server gets back what such a device left out.
-            if (merged == json.decodeFromString(SharedState.serializer(), got.body())) return "Up to date"
+            if (merged == SharedState.asSent(got.body(), json)) return "Up to date"
             val put = withContext(Dispatchers.IO) {
-                http.send("${config.ruleUrl}/state", "PUT", json.encodeToString(SharedState.serializer(), merged), mapOf("If-Match" to etag))
+                http.send("${config.ruleUrl}/state", "PUT", SharedState.toServer(merged, json), mapOf("If-Match" to etag))
             }
             if (put.statusCode() == 412) return@repeat
             check(put.statusCode() == 200) { "server answered ${put.statusCode()}" }

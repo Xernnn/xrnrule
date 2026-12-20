@@ -975,14 +975,18 @@ def load_limits(user):
 
 
 def note_limits(user, data):
-    """Keeps each block's limit use per device and day out of a state document's `allowance`
-    (SharedState.allowance: block -> device id -> {dayStartWall, ms, ...}). A device reports only
+    """Keeps each block's limit use per device and day out of a state document's `allowance` and
+    `moreUse` (SharedState: block -> device id -> {dayStartWall, ms, ...}). A device reports only
     its current day, so the day before is gone from the state once its next day starts: kept here,
     the history pages can show a block's use against its limit day by day. The largest use seen
     for a day stays (a day's use only grows). Anything malformed is skipped: this never stands in
     the way of a write."""
-    allowance = data.get("allowance") if isinstance(data, dict) else None
-    if not isinstance(allowance, dict):
+    if not isinstance(data, dict):
+        return
+    allowance = {}
+    for part in (data.get("moreUse"), data.get("allowance")):
+        allowance.update(part if isinstance(part, dict) else {})
+    if not allowance:
         return
     cutoff = int((time.time() - EVENTS_KEEP_DAYS * 86400) * 1000)
     latest = int(time.time() * 1000) + EVENTS_AHEAD_MS

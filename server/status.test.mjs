@@ -193,6 +193,10 @@ test("the first minutes of blocked hours can be free ones (I66)", () => {
   // A used-up limit holds through them, and a SCHEDULE block's hours have them too.
   assert.match(status(doc(used(30 * MIN)), { ...b, dailyAllowanceMs: 30 * MIN })[1], /Used up/);
   assert.deepEqual(status(doc(), block({ mode: "SCHEDULE", schedule: hours(12, 14), windDownMs: 5 * MIN })), ["open", "Open · 5 min to wind down"]);
+  // Where devices keep the use of a block with no limit of its own (§2.4).
+  const free = block({ mode: "SCHEDULE", schedule: hours(12, 14), windDownMs: 5 * MIN });
+  const { allowance: moreUse } = wind(DAY_START + 12 * 60 * MIN, 3 * MIN);
+  assert.equal(windDownLeft(doc({ moreUse }), free, NOW), 2 * MIN);
   // Hours past midnight began the evening before.
   const late = new Date(DAY_START + 30 * MIN);
   const night = { ...b, blockedHours: { ...EVERY_DAY, activeWindow: { startMinuteOfDay: 23 * 60 + 45, endMinuteOfDay: 6 * 60 } } };
@@ -207,6 +211,7 @@ test("held until a time, a block of any kind is shut, whatever it allows (I69)",
     assert.notEqual(status({ ...d, ...held(MIN) }, b)[0], "blocked", "and not once it's over");
   }
   assert.match(status(doc(held(20 * 60 * MIN)), limit())[1], /^Locked down until Thu \d\d:\d\d$/);
+  assert.equal(status(doc({ holds: held(60 * MIN).lockdowns }), limit())[0], "blocked", "where devices keep it for a block of another kind");
   // A lockdown block that isn't running still has its blocked hours.
   assert.deepEqual(status(doc(), block({ mode: "LOCKDOWN" })), ["idle", "Not running"]);
   assert.deepEqual(status(doc(), block({ mode: "LOCKDOWN", blockedHours: hours(11, 13) })), ["blocked", "Blocked by its hours"]);
