@@ -18,9 +18,10 @@ enum class CallRole { PHONE, APP }
  * through its block. Android doesn't say whose call it is, only that there is one, so an app
  * counts when it's in front, says in its manifest that it makes calls ([role]), and runs a
  * foreground service begun for it ([serving]: what any app needs to keep the microphone).
- * While no such service is known, the first such app in front since the call began counts. So a
- * call in one app opens no other blocked one that could make calls too, however soon it's opened.
- * Forgotten when the call ends.
+ * While no such service is known, the first such app in front since the call began counts, unless
+ * the app that was in front as it began runs one: then it's that app's call (a browser's, say,
+ * which doesn't say it makes any). So a call in one app opens no other blocked one that could make
+ * calls too, however soon it's opened. Forgotten when the call ends.
  */
 internal class CallOwner(
     private val role: (String) -> CallRole?,
@@ -28,6 +29,7 @@ internal class CallOwner(
     private val serving: (Long) -> Set<String>,
 ) {
     private var since: Long? = null
+    private var atStart: String? = null
     private val callers = HashSet<String>()
 
     /** The app ringing or in a call, if it's [front]. [mode]: `AudioManager.MODE_…`. */
@@ -38,13 +40,16 @@ internal class CallOwner(
             callers.clear()
             return null
         }
-        val began = since ?: nowMono.also { since = it }
+        val began = since ?: nowMono.also {
+            since = it
+            atStart = front
+        }
         val pkg = front ?: return null
         val makes = role(pkg) ?: return null
         if (mode in PHONE_CALL_MODES) { // the phone's own call
             if (makes != CallRole.PHONE) return null
         } else if (pkg !in callers) {
-            val inCalls = serving(nowMono - began + RINGING_MS).filter { role(it) != null }
+            val inCalls = serving(nowMono - began + RINGING_MS).filter { role(it) != null || it == atStart }
             if (if (inCalls.isEmpty()) callers.isNotEmpty() else pkg !in inCalls) return null
         }
         callers += pkg

@@ -66,6 +66,12 @@ class CallsTest {
         assertNull(owner.of(talking, "com.example.meet", 12_000))
         serving = setOf("com.example.meet")
         assertEquals("com.example.meet", owner.of(talking, "com.example.meet", 13_000))
+
+        // A browser's call, which no manifest tells of: it runs a service, and was in front as it began.
+        assertNull(owner.of(AudioManager.MODE_NORMAL, null, 20_000))
+        serving = setOf("com.example.browser")
+        assertNull(owner.of(talking, "com.example.browser", 21_000))
+        assertNull("so it opens nothing else", owner.of(talking, "com.example.chat", 25_000))
     }
 
     @Test
