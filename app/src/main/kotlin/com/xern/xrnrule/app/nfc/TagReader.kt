@@ -44,7 +44,8 @@ object TagReader {
         _registering.value = null
     }
 
-    fun adapter(context: Context): NfcAdapter? = NfcAdapter.getDefaultAdapter(context)
+    // Where there is no NFC service at all (a preview), asking throws.
+    fun adapter(context: Context): NfcAdapter? = runCatching { NfcAdapter.getDefaultAdapter(context) }.getOrNull()
     fun hasNfc(context: Context) = adapter(context) != null
     fun isOn(context: Context) = adapter(context)?.isEnabled == true
     fun settingsIntent() = Intent(Settings.ACTION_NFC_SETTINGS)

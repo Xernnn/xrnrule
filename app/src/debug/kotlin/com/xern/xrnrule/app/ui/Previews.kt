@@ -1,5 +1,7 @@
 package com.xern.xrnrule.app.ui
 
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.SystemClock
 import androidx.compose.foundation.Image
@@ -40,20 +42,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xern.xrnrule.app.R
 import com.xern.xrnrule.app.block.OverlayShieldPort
+import com.xern.xrnrule.app.data.InstalledApp
 import com.xern.xrnrule.app.data.TelemetryEvent
 import com.xern.xrnrule.app.data.UsageDay
+import com.xern.xrnrule.app.data.WorldStore
+import com.xern.xrnrule.app.hardcore.NoopHardcoreGuard
 import com.xern.xrnrule.app.ui.theme.DataColor
 import com.xern.xrnrule.app.ui.theme.MiSans
 import com.xern.xrnrule.app.ui.theme.XrnruleTheme
+import com.xern.xrnrule.app.web.WebsiteMonitor
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.BlockDraft
+import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockTexts
+import com.xern.xrnrule.domain.Clock
+import com.xern.xrnrule.domain.DayWindow
+import com.xern.xrnrule.domain.HabitProgress
+import com.xern.xrnrule.domain.PendingEdit
+import com.xern.xrnrule.domain.PersistPort
+import com.xern.xrnrule.domain.RuleChange
+import com.xern.xrnrule.domain.Schedule
+import com.xern.xrnrule.domain.Settings
+import com.xern.xrnrule.domain.Suggestions
+import com.xern.xrnrule.domain.TargetCap
+import com.xern.xrnrule.domain.Telemetry
+import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
+import com.xern.xrnrule.domain.World
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 
 // Made-up data for drawing the screens without a phone (`android preview render "?:app@sideloadDebug"`).
 
@@ -453,3 +476,183 @@ fun FontPreview() = Frame {
         Text("1111 / 8888", style = TextStyle(fontFamily = MiSans, fontWeight = FontWeight.Bold, fontSize = 20.sp))
     }
 }
+
+// ---- Rules that stay -----------------------------------------------------------------------------
+
+private object PreviewClock : Clock {
+    override fun nowMonotonicMs() = 100 * 24 * 60 * MIN
+    override fun nowWallMs() = now
+    override fun zone(): ZoneId = com.xern.xrnrule.app.ui.zone
+}
+
+private object NoLog : Telemetry {
+    override fun onBlockedImpression(pkg: String, atWallMs: Long) = Unit
+    override fun onSiteBlocked(host: String, atWallMs: Long) = Unit
+    override fun onHabitCompleted(blockId: String, atWallMs: Long) = Unit
+    override fun onUnlockConsumed(blockId: String, ms: Long, atWallMs: Long, startedAtWall: Long) = Unit
+    override fun onMinutesBought(blockIds: Set<String>, ms: Long, atWallMs: Long) = Unit
+    override fun onBreakTaken(ms: Long, atWallMs: Long) = Unit
+}
+
+private fun storeOf(world: World) = WorldStore(
+    BlockEngine(),
+    object : PersistPort {
+        override fun loadWorld() = world
+        override fun save(world: World) = Unit
+    },
+    NoLog, PreviewClock, CoroutineScope(Dispatchers.Unconfined),
+)
+
+private object NoWebsites : WebsiteMonitor {
+    override fun isSupported() = true
+    override fun isEnabled(context: Context) = true
+    override fun settingsIntent() = Intent()
+}
+
+private val previewLabels = mapOf("com.google.android.youtube" to "YouTube", "com.instagram.android" to "Instagram", "com.reddit.frontpage" to "Reddit")
+private val previewApps = previewLabels.map { (pkg, label) -> InstalledApp(pkg, label) }
+private val previewKinds = mapOf("game" to setOf("com.example.chess", "com.example.racer", "com.example.words"), "video" to setOf("com.google.android.youtube"), "social" to setOf("com.instagram.android", "com.reddit.frontpage"))
+
+private val capped = block("feeds", "Feeds", BlockMode.ALLOWANCE, apps = setOf("com.instagram.android", "com.reddit.frontpage"), sites = setOf("reddit.com", "x.com"), allowanceMin = 35).copy(
+    caps = listOf(TargetCap(8 * MIN, apps = setOf("com.reddit.frontpage"), sites = setOf("reddit.com")), TargetCap(15 * MIN, sites = setOf("x.com"))),
+    blockedHours = Schedule((1..7).toSet(), TimeWindow(0, 14 * 60), listOf(DayWindow((1..7).toSet(), TimeWindow(23 * 60, 0)))),
+)
+
+private val cards: World = run {
+    val off = block("video", "Evening video", BlockMode.ALLOWANCE, sites = setOf("video.example.com"), allowanceMin = 30)
+    World(
+        blocks = listOf(
+            capped,
+            sampleBlocks[0].copy(limitByDay = mapOf(6 to 60 * MIN, 7 to 60 * MIN), carryHalf = true, lockHours = Schedule((1..7).toSet(), TimeWindow(22 * 60, 7 * 60))),
+            sampleBlocks[4].copy(watchSinceWall = at(9, 10, 0)),
+            sampleBlocks[2].copy(schedule = Schedule((1..7).toSet(), TimeWindow(22 * 60, 7 * 60)), windDownMs = 15 * MIN),
+            off.copy(enabled = false, offUntilWall = at(-3, 0, 0), offAtWall = at(0, 9, 0)),
+            block("play", "Games", BlockMode.ALLOWANCE, allowanceMin = 45).copy(targetCategories = setOf("game")),
+        ),
+        progress = mapOf(
+            "feeds" to HabitProgress("feeds", 17 * MIN, at(0, 0, 0), 0, targetMs = mapOf("app:com.reddit.frontpage" to 6 * MIN, "site:x.com" to 11 * MIN)),
+            "yt" to HabitProgress("yt", 22 * MIN, at(0, 0, 0), 0),
+            "news" to HabitProgress("news", 4 * MIN, at(0, 0, 0), 0),
+        ),
+        pendingEdits = mapOf("news" to PendingEdit(sampleBlocks[4], null, madeAtWall = now, dueWall = at(-1, 6, 0))),
+        categoryApps = previewKinds,
+    )
+}
+
+@Composable
+private fun Cards(world: World, would: Map<String, Int> = emptyMap()) {
+    val store = storeOf(world)
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ForgottenCard("Short videos", 12, {}, {}, {})
+        world.blocks.forEach { b ->
+            BlockCard(
+                b, world, store, previewLabels, onOpen = {}, onFocus = { _, _ -> }, onEnabledChange = {}, onDelete = {},
+                guard = NoopHardcoreGuard, onUnhardcore = {}, onLoosen = {}, wouldBlock = would[b.id],
+            )
+        }
+    }
+}
+
+@Preview(name = "Cards", widthDp = 393, heightDp = 1250, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun CardsPreview() = Frame { Cards(cards, mapOf("news" to 23)) }
+
+@Preview(name = "Cards light", widthDp = 393, heightDp = 1250, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun CardsLightPreview() = Frame { Cards(cards, mapOf("news" to 23)) }
+
+@Composable
+private fun Form(draft: BlockDraft) = Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+    BlockPage(BlockFormState(draft), previewApps, NoWebsites, storeOf(cards), 120)
+}
+
+private val simpleDraft: BlockDraft = BlockDraft.of(null, emptyList(), emptyList(), 20_000).copy(apps = setOf("com.google.android.youtube"), sites = setOf("youtube.com"), limitOn = true)
+
+@Preview(name = "Form, a simple limit", widthDp = 393, heightDp = 1500, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun FormSimplePreview() = Frame { Form(simpleDraft) }
+
+@Preview(name = "Form, everything", widthDp = 393, heightDp = 2500, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun FormMorePreview() = Frame {
+    Form(BlockDraft.of(capped, emptyList(), emptyList(), 20_000).copy(byDay = mapOf(6 to 60, 7 to 60), stepOn = true, carryHalf = true, categories = setOf("game", "news"), windDownMinutes = 10, watchSinceWall = now))
+}
+
+@Preview(name = "Form, everything, light", widthDp = 393, heightDp = 2500, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun FormMoreLightPreview() = Frame {
+    Form(BlockDraft.of(capped, emptyList(), emptyList(), 20_000).copy(byDay = mapOf(6 to 60, 7 to 60), stepOn = true, carryHalf = true, categories = setOf("game", "news"), windDownMinutes = 10, watchSinceWall = now))
+}
+
+@Preview(name = "Turn off, for how long", widthDp = 393, heightDp = 760, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun TurnOffPreview() = Frame {
+    Dimmed {
+        LoosenWait(
+            "Turn YouTube off?", "", listOf("YouTube" to Color(BlockColors.PALETTE[0])), DataColor, 98_000, usePassword = false, totalMs = 2 * MIN,
+            choices = listOf("Today", "3 days", "A week", "Until I turn it on"), chosen = 0, onGoAhead = {}, onCancel = {},
+        )
+    }
+}
+
+@Preview(name = "Turn off in the morning, light", widthDp = 393, heightDp = 760, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun TurnOffMorningPreview() = Frame {
+    Dimmed {
+        LoosenWait(
+            "Turn YouTube off?", "", listOf("YouTube" to Color(BlockColors.PALETTE[0])), DataColor, 0, usePassword = false, startsAt = "tomorrow 06:00",
+            choices = listOf("Tomorrow", "3 days", "A week", "Until I turn it on"), chosen = 1, onGoAhead = {}, onCancel = {},
+        )
+    }
+}
+
+@Preview(name = "Lock hours", widthDp = 393, heightDp = 620, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun LockHoursPreview() = Frame {
+    Dimmed { LockHoursContent(null, PreviewClock, {}, {}) }
+}
+
+@Preview(name = "Lock hours, on now, light", widthDp = 393, heightDp = 620, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun LockHoursNowPreview() = Frame {
+    Dimmed { LockHoursContent(Schedule((1..5).toSet(), TimeWindow(21 * 60, 7 * 60)), PreviewClock, {}, {}) }
+}
+
+@Preview(name = "Easier edits", widthDp = 393, heightDp = 200, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun EasierEditsPreview() = Frame {
+    Column(Modifier.padding(16.dp)) { EasierEdits(Settings(loosenNextDay = true), "Changes tomorrow 06:00", {}, {}) }
+}
+
+private val changeEvents = InsightsModel.merge(
+    phoneLog + listOf(
+        TelemetryEvent.RuleChanged(RuleChange("yt", "YouTube", RuleChange.OFF, 3 * 24 * 60 * MIN), at(0, 20, 12)),
+        TelemetryEvent.RuleChanged(RuleChange("old", "Short videos", RuleChange.DELETE), at(1, 9, 5)),
+        TelemetryEvent.RuleChanged(RuleChange("reddit", "Reddit at night", RuleChange.EASE), at(2, 18, 40)),
+        TelemetryEvent.WouldBlock("news", "news.example.com", at(0, 20, 30)),
+        TelemetryEvent.WouldBlock("news", "news.example.com", at(0, 20, 20)),
+    ),
+    laptopLog + TelemetryEvent.RuleChanged(RuleChange("news", "News", RuleChange.LOCK, 7 * 24 * 60 * MIN), at(3, 11, 0)),
+    sampleEmergencies, sampleBlocks,
+)
+
+private val suggested = listOf(
+    Suggestions.Suggestion("app:com.example.shorts", 82 * MIN, 45),
+    Suggestions.Suggestion("site:forum.example.com", 41 * MIN, 25),
+)
+
+@Preview(name = "Insights, suggestions and changes", widthDp = 393, heightDp = 1200, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun InsightsChangesPreview() = Frame { Insights(sampleUi(changeEvents, InsightRange.WEEK).copy(suggestions = suggested), InsightRange.WEEK, scrolledTo = 100_000) }
+
+@Preview(name = "Insights, suggestions and changes, light", widthDp = 393, heightDp = 1200, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun InsightsChangesLightPreview() = Frame { Insights(sampleUi(changeEvents, InsightRange.WEEK).copy(suggestions = suggested), InsightRange.WEEK, scrolledTo = 100_000) }
+
+@Preview(name = "Combine", widthDp = 393, heightDp = 700, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun CombinePreview() = Frame { Box(Modifier.fillMaxSize()) { CombineDialog(cards.blocks.filter(BlockDraft::combinable), previewLabels, {}, {}) } }
+
+@Preview(name = "Lock sheet, light", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun LockSheetPreview() = Frame { Box(Modifier.fillMaxSize()) { LockDialog(cards.blocks[1], storeOf(cards), NoopHardcoreGuard, {}, {}, {}) } }

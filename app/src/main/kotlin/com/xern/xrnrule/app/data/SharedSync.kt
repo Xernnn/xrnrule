@@ -40,6 +40,9 @@ import java.net.URL
 class SyncSettings(context: Context) {
     private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
 
+    /** This app's version, named with every request to the server ([VERSION_HEADER]). */
+    val appVersion: String by lazy { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
+
     val url: String get() = prefs.getString(KEY_URL, "").orEmpty().trim().trimEnd('/')
     val user: String get() = prefs.getString(KEY_USER, "").orEmpty().trim()
     val password: String get() = prefs.getString(KEY_PASSWORD, "").orEmpty()
@@ -64,6 +67,9 @@ class SyncSettings(context: Context) {
         const val KEY_EVENTS_SENT = "events_sent_until"
     }
 }
+
+/** The header every request to the sync server names the app's version in: its status page shows it. */
+const val VERSION_HEADER = "X-Version"
 
 /** How the last round went, for the Settings screen. */
 data class SharedSyncStatus(val atWallMs: Long, val ok: Boolean, val message: String)
@@ -257,6 +263,18 @@ class SharedSync(
                                 put("ms", e.ms)
                                 if (e.startedAtWall > 0) put("start", e.startedAtWall)
                             }
+                            is TelemetryEvent.RuleChanged -> {
+                                put("t", "rule")
+                                put("block", e.change.blockId)
+                                put("name", e.change.name)
+                                put("what", e.change.what)
+                                if (e.change.ms > 0) put("ms", e.change.ms)
+                            }
+                            is TelemetryEvent.WouldBlock -> {
+                                put("t", "would")
+                                put("block", e.blockId)
+                                put("target", e.target)
+                            }
                         }
                     }
                 },
@@ -421,6 +439,7 @@ class SharedSync(
                 readTimeout = TIMEOUT_MS
                 setRequestProperty("Authorization", auth)
                 setRequestProperty("X-Device", DEVICE)
+                setRequestProperty(VERSION_HEADER, settings.appVersion)
             }
 
         private fun check(conn: HttpURLConnection, code: Int) {

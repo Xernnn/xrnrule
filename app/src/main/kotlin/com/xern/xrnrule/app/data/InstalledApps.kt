@@ -2,6 +2,7 @@ package com.xern.xrnrule.app.data
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 
@@ -32,12 +33,18 @@ object InstalledApps {
         }
         return resolveInfos
             .asSequence()
-            .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(pm).toString(), it.activityInfo.applicationInfo.category) }
+            .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(pm).toString(), categoryOf(it.activityInfo.applicationInfo)) }
             .filter { it.packageName != context.packageName }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
             .toList()
     }
+
+    /** The app's own category; a game from before there were any only says it's one. */
+    @Suppress("DEPRECATION")
+    private fun categoryOf(info: ApplicationInfo): Int =
+        if (info.category == ApplicationInfo.CATEGORY_UNDEFINED && info.flags and ApplicationInfo.FLAG_IS_GAME != 0) ApplicationInfo.CATEGORY_GAME
+        else info.category
 
     /**
      * The [packages] this phone has, in the order of their names in [labels] (the launchable apps

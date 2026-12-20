@@ -56,6 +56,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="xrnrule" android:host="open" />
             </intent-filter>
+            <!-- "Limit this site" in its toolbar popup: the form, filled in and unsaved. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="xrnrule" android:host="new" />
+            </intent-filter>
         </activity>
 
         <!-- NFC tags that unlock blocks (contract I43): a read anywhere ticks and finishes at once. -->
@@ -106,6 +113,18 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_lock"
             android:label="Lock down"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings: the day's break, through the app's own wait. -->
+        <service
+            android:name=".block.BreakTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_break"
+            android:label="Take a break"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

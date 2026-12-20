@@ -59,7 +59,7 @@ class AppContainer(context: Context) {
 
     /** The blocked apps' and sites' logos, sent to the sync server for the laptop's pages. */
     val icons = IconUpload(
-        server = { shared.settings.takeIf { it.isConfigured }?.let { IconUpload.Server(it.url, it.user, it.password) } },
+        server = ::syncServer,
         world = store.world,
         render = AppIconRender(context, siteIcons),
         sentFile = File(context.filesDir, "icons-sent.json"),
@@ -68,7 +68,7 @@ class AppContainer(context: Context) {
 
     /** This phone's screen time, sent to the sync server for the laptop's pages, the status page and the hub. */
     val usageUpload = UsageUpload(
-        server = { shared.settings.takeIf { it.isConfigured }?.let { IconUpload.Server(it.url, it.user, it.password) } },
+        server = ::syncServer,
         source = PhoneUsage(context, siteUsage, clock, shieldSpans),
         prefs = context.getSharedPreferences("usage_upload", Context.MODE_PRIVATE),
         clock = clock,
@@ -86,6 +86,9 @@ class AppContainer(context: Context) {
 
     /** The fingerprint step in front of the app's screens. */
     val appLock = AppLock(context)
+
+    private fun syncServer(): IconUpload.Server? =
+        shared.settings.takeIf { it.isConfigured }?.let { IconUpload.Server(it.url, it.user, it.password, it.appVersion) }
 
     /**
      * Books any clock or zone change ([ClockGuard.check]), then shares the zone the phone set

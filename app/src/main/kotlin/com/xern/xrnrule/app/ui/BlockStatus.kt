@@ -110,7 +110,7 @@ private fun limitStatus(block: Block, world: World, engine: BlockEngine, clock: 
     val blocking = engine.isBlocking(world, block, clock)
     val reason = engine.blockReason(world, block, clock)
     val used = engine.allowanceUsedMs(world, block, clock)
-    val allowance = block.dailyAllowanceMs
+    val allowance = engine.limitTodayMs(world, block, clock)
     val rowBreak = engine.rowBreakRemainingMs(world, block, clock)
     val bought = engine.overrideRemainingMs(world, block.id, clock)
     val row = if (block.hasRowRule) "${formatRemaining(block.sessionMs - engine.rowUsedMs(world, block, clock))} of ${formatDuration(block.sessionMs)} in a row left" else null

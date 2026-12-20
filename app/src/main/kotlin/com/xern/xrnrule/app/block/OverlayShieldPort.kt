@@ -53,6 +53,7 @@ import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.ShieldPlan
 import com.xern.xrnrule.domain.ShieldPort
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.Target
 import com.xern.xrnrule.domain.World
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -183,10 +184,12 @@ class OverlayShieldPort(
         if (appBlocked) AppIcons.load(context, foregroundPkg)
         val blockers = engine.blockersOf(world, foregroundPkg.takeIf { appBlocked }, foregroundSite.takeIf { !appBlocked }, clock)
         val blockerIds = blockers.map { it.id }.toSet()
-        val block = BlockTexts.leading(engine, world, blockers, clock)
+        // What's being opened: a cap of one app or site says which minutes ran out (I64).
+        val target = Target(foregroundPkg.takeIf { appBlocked }, foregroundSite.takeIf { !appBlocked })
+        val block = BlockTexts.leading(engine, world, blockers, clock, target)
         val pending = world.pendingOverride?.takeIf { it.blockIds == blockerIds }
         val subject = if (appBlocked) appLabel(foregroundPkg) else Sites.hostOf(foregroundSite!!)
-        val reason = block?.let { engine.blockReason(world, it, clock) }
+        val reason = block?.let { engine.blockReason(world, it, clock, target) }
         val ui = OverlayUi(
             subject = subject,
             // I53: the pause before an app opens isn't a try at getting past a block.
@@ -204,7 +207,7 @@ class OverlayShieldPort(
             habitAppLabel = block?.trigger?.habitPackages
                 ?.takeIf { it.isNotEmpty() }
                 ?.joinToString(" or ") { appLabel(it) },
-            back = block?.let { held -> { BlockTexts.back(engine, world, held, clock) } },
+            back = block?.let { held -> { BlockTexts.back(engine, world, held, clock, target) } },
             openWaitLeftMs = block?.let { held -> { engine.openWaitRemainingMs(world, held.id, clock) } },
             timerMs = block?.let { world.progress[it.id]?.accumulatedMs } ?: 0,
             timerRunning = block?.let { world.progress[it.id]?.timerRunning } == true,

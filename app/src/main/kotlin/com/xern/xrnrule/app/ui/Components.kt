@@ -159,7 +159,7 @@ private fun Color.luminanceIsDark(): Boolean =
 
 /** A block's apps and websites at a glance: "Instagram + youtube.com", "Reddit + 2 more". */
 fun targetSummary(block: Block, labels: Map<String, String>): String =
-    summarizeNames(block.targetPackages.map { labels[it] ?: it } + block.targetSites.sorted(), empty = "Nothing")
+    summarizeNames(kindNames(block.targetCategories) + block.targetPackages.map { labels[it] ?: it } + block.targetSites.sorted(), empty = "Nothing")
 
 fun summarizeNames(names: List<String>, empty: String): String {
     if (names.isEmpty()) return empty

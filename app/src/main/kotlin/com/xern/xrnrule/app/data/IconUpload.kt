@@ -37,7 +37,7 @@ class IconUpload(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     /** Where xrnrule-sync is (its `/xrnrule` URL) and the login; [UsageUpload] goes by it too. */
-    class Server(val url: String, val user: String, val password: String)
+    class Server(val url: String, val user: String, val password: String, val appVersion: String = "")
 
     /** This phone's logos, each a PNG of at most 96 px, or null when it has none. */
     interface Render {
@@ -156,6 +156,7 @@ class IconUpload(
             readTimeout = TIMEOUT_MS
             setRequestProperty("Authorization", SyncLogin.authorization(to.user, to.password))
             setRequestProperty("X-Device", "phone")
+            setRequestProperty(VERSION_HEADER, to.appVersion)
         }
 
     companion object {

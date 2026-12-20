@@ -60,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,7 @@ import com.xern.xrnrule.app.nfc.TagReader
 import com.xern.xrnrule.app.ui.theme.KindColors
 import com.xern.xrnrule.app.ui.theme.LocalKinds
 import com.xern.xrnrule.app.web.WebsiteMonitor
+import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.CombineMode
@@ -103,6 +105,7 @@ import com.xern.xrnrule.domain.TagDraft
 import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.WhenMode
 import com.xern.xrnrule.domain.deleteBlock
+import com.xern.xrnrule.domain.epochDay
 import com.xern.xrnrule.domain.withBlock
 import com.xern.xrnrule.domain.withHabit
 import java.util.UUID
@@ -117,11 +120,14 @@ fun NewBlockScreen(
     websites: WebsiteMonitor,
     guard: HardcoreGuard,
     onDone: () -> Unit,
+    /** Filled in already: from a link, a suggested rule, or blocks being made one (I64). */
+    start: BlockDraft? = null,
 ) {
     val context = LocalContext.current
     val apps = remember { InstalledApps.launchable(context) }
     val world by store.world.collectAsStateWithLifecycle()
-    val form = remember { BlockFormState(null, emptyList(), world.habits) }
+    val form = remember { BlockFormState(start ?: BlockDraft.of(null, emptyList(), world.habits, store.clock.epochDay())) }
+    val replaces = start?.replaces.orEmpty()
     LaunchedEffect(world.habits) { form.knownHabits = world.habits }
     val cap = world.settings.dailyCapMs / 60_000
     val hint = form.hint(cap)
@@ -132,16 +138,21 @@ fun NewBlockScreen(
         val block = form.toBlock(id, autoName(form, apps))
         val items = form.toItems(id, emptyList())
         val apply = {
-            store.edit { it.withBlock(block, items).withLockdownStarted(id, store.clock) } // "for a while" starts now
+            store.editGuarded { w ->
+                val made = if (replaces.isEmpty()) w.withBlock(block, items) else w.madeOne(store.engine, block, items, replaces, store.clock)
+                made.withLockdownStarted(id, store.clock) // "for a while" starts now
+            }
             onDone()
         }
         // I6: a habit block on another one's targets is a way past that one, so it asks that one's guard.
-        val request = openingRequest(store, BlockEdits.opens(store.world.value, null, block), "Save this block?") { apply() }
+        val opened = BlockEdits.opens(store.world.value, null, block).filter { it.id !in replaces }
+        val request = if (replaces.isEmpty()) openingRequest(store, opened, "Save this block?") { apply() }
+        else combineRequest(store, replaces, opened) { apply() }
         if (request == null) apply() else loosen = request
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        FormBar("New block", canSave = hint == null, onCancel = onDone, onSave = ::save)
+        FormBar(if (replaces.isEmpty()) "New block" else "Combine", canSave = hint == null, onCancel = onDone, onSave = ::save)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             if (hint != null) FormHint(hint, MaterialTheme.colorScheme.onSurfaceVariant)
             BlockPage(form, apps, websites, store, cap)
@@ -184,13 +195,17 @@ private fun FormHint(text: String, color: Color) {
  * only "when", which is a schedule; with either, "Blocked hours" go on top of it.
  */
 @Composable
-private fun BlockPage(form: BlockFormState, apps: List<InstalledApp>, websites: WebsiteMonitor, store: WorldStore, cap: Long) {
-    NameCard(form, apps)
+internal fun BlockPage(form: BlockFormState, apps: List<InstalledApp>, websites: WebsiteMonitor, store: WorldStore, cap: Long) {
+    val labels = remember(apps) { apps.associate { it.packageName to it.label } }
+    // Not the whole world: that changes every second while something is open.
+    val world = store.world.collectAsStateWithLifecycle()
+    val byKind by remember { derivedStateOf { world.value.categoryApps } }
+    NameCard(form, apps, byKind)
     FormSection(Icons.Filled.GridView, "What to block") {
-        TargetsCard(form, apps, websites, framed = false)
+        TargetsCard(form, apps, websites, framed = false, kinds = byKind)
     }
     Gap(14)
-    DevicesCard(form)
+    DevicesCard(form, now = { store.clock.nowWallMs() })
     if (form.existing?.mode == BlockMode.LOCKDOWN) {
         Gap(12)
         FormSection(Icons.Outlined.HourglassTop, "How long") { WhenSection(form) }
@@ -204,7 +219,7 @@ private fun BlockPage(form: BlockFormState, apps: List<InstalledApp>, websites: 
         FormSection(Icons.Outlined.CalendarMonth, "When it blocks") { WhenSection(form) }
         Gap(14)
     }
-    LimitCard(form)
+    LimitCard(form, labels)
     FormSection(Icons.Outlined.VpnKey, "What opens it") {
         UnlockSections(form, apps, store)
     }
@@ -222,7 +237,7 @@ private fun BlockPage(form: BlockFormState, apps: List<InstalledApp>, websites: 
 /** "Instagram", "Instagram + YouTube", "Instagram + 2 more": a name until you give it one. */
 private fun autoName(form: BlockFormState, apps: List<InstalledApp>): String {
     val labels = apps.associate { it.packageName to it.label }
-    val names = InstalledApps.onThisPhone(form.apps, labels).map(labels::getValue) + form.sites.sorted()
+    val names = kindNames(form.categories) + InstalledApps.onThisPhone(form.apps, labels).map(labels::getValue) + form.sites.sorted()
     return summarizeNames(names, empty = "Block")
 }
 
@@ -243,7 +258,7 @@ fun EditBlockScreen(
         return
     }
     val oldItems = remember { world.items(blockId) }
-    val form = remember { BlockFormState(existing, oldItems, world.habits) }
+    val form = remember { BlockFormState(existing, oldItems, world.habits, store.clock.epochDay()) }
     LaunchedEffect(world.habits) { form.knownHabits = world.habits }
     val apps = remember { InstalledApps.launchable(context) }
     val cap = world.settings.dailyCapMs / 60_000
@@ -267,8 +282,8 @@ fun EditBlockScreen(
             // After the wait, what this form changed goes onto the block and its checklist as they
             // are by then (§2.3, as on the laptop): a site or a task the laptop added meanwhile,
             // or a limit it lowered, stays; ticks made meanwhile stay too.
-            store.edit { w ->
-                val current = w.block(stored.id) ?: return@edit w // deleted meanwhile
+            store.editGuarded { w ->
+                val current = w.block(stored.id) ?: return@editGuarded w // deleted meanwhile
                 w.withBlock(BlockEdits.rebased(stored, updated, current), BlockEdits.rebasedItems(storedItems, madeItems, w.items(stored.id)))
             }
             onDone()
@@ -305,7 +320,7 @@ fun EditBlockScreen(
                 onClick = {
                     if (BlockEdits.guardNeeded(store.engine, store.world.value, existing, store.clock)) {
                         loosen = LoosenRequest("Delete ${existing.name}?", "It stops blocking for good.", hardcore(), listOf(existing.id)) {
-                            store.edit { it.deleteBlock(existing.id) }
+                            store.editGuarded { it.deleteBlock(existing.id) }
                             onDone()
                         }
                     } else {
@@ -345,11 +360,18 @@ fun EditBlockScreen(
  * the edit page puts it in a titled one.
  */
 @Composable
-private fun TargetsCard(form: BlockFormState, apps: List<InstalledApp>, websites: WebsiteMonitor, framed: Boolean = true) {
+private fun TargetsCard(
+    form: BlockFormState,
+    apps: List<InstalledApp>,
+    websites: WebsiteMonitor,
+    framed: Boolean = true,
+    /** I67: this phone's apps of each kind. */
+    kinds: Map<String, Set<String>> = emptyMap(),
+) {
     var picking by remember { mutableStateOf(false) }
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
     val content: @Composable ColumnScope.() -> Unit = {
-        val empty = form.apps.isEmpty() && form.sites.isEmpty()
+        val empty = form.apps.isEmpty() && form.sites.isEmpty() // apps and sites of its own: kinds have their own row
         Row(
             Modifier
                 .fillMaxWidth()
@@ -382,6 +404,8 @@ private fun TargetsCard(form: BlockFormState, apps: List<InstalledApp>, websites
                 Sites.shown(form.sites.sorted()).forEach { SiteIcon(it, size = 26.dp) }
             }
         }
+        Gap(10)
+        KindsRow(form.categories, kinds) { form.categories = it }
         // The other half of a service: the usual way around a block, usually without meaning to.
         Companions.appsFor(form.sites, form.apps, labels.keys).forEach { pkg ->
             Gap(10)
@@ -421,12 +445,12 @@ private fun TargetsCard(form: BlockFormState, apps: List<InstalledApp>, websites
 
 /** The edit page's first card: the block's icon and its name, which you can type over. */
 @Composable
-private fun NameCard(form: BlockFormState, apps: List<InstalledApp>) {
+private fun NameCard(form: BlockFormState, apps: List<InstalledApp>, kinds: Map<String, Set<String>>) {
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
     HFCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AppTile(
-                packages = InstalledApps.onThisPhone(form.apps, labels),
+                packages = InstalledApps.onThisPhone(form.apps + form.categories.flatMap { kinds[it].orEmpty() }, labels),
                 fallback = Icons.Filled.Shield,
                 sites = form.sites.sorted(),
             )
@@ -624,7 +648,7 @@ private fun UnlockSections(form: BlockFormState, apps: List<InstalledApp>, store
 
 /** A daily limit and at most so long in a row. */
 @Composable
-private fun LimitCard(form: BlockFormState) {
+private fun LimitCard(form: BlockFormState, labels: Map<String, String>) {
     val kinds = LocalKinds.current
     KindCard(
         icon = Icons.Outlined.HourglassBottom,
@@ -636,10 +660,12 @@ private fun LimitCard(form: BlockFormState) {
             if (form.rowOn) "${formatDuration(form.rowMinutes * 60_000)} in a row" else null,
             if (form.opensOn) "${form.opensPerDay} opens a day" else null,
             if (form.openWaitS > 0) "${form.openWaitS} s pause" else null,
+            if (form.caps.isNotEmpty()) "${form.caps.size} with less" else null,
         ).joinToString(" · "),
         onToggle = { form.setKind(FormKind.LIMIT, it) },
     ) {
         LimitEditor(form, kinds.limit)
+        LimitMore(form, kinds.limit, labels)
     }
 }
 
@@ -707,7 +733,7 @@ private fun LimitEditor(form: BlockFormState, kind: KindColors) {
 }
 
 @Composable
-private fun ToggleLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -791,7 +817,10 @@ private fun WhenSection(form: BlockFormState) {
     val kinds = LocalKinds.current
     when (form.whenMode) {
         WhenMode.ALWAYS -> Unit
-        WhenMode.SCHEDULE -> ScheduleEditor(form)
+        WhenMode.SCHEDULE -> {
+            ScheduleEditor(form)
+            WindDownLine(form)
+        }
         WhenMode.FOR_A_WHILE -> {
             MinuteChips(listOf(30, 60, 120, 240), form.lockdownMinutes, kinds.strict, format = ::shortMinutes) { form.lockdownMinutes = it }
         }
@@ -973,7 +1002,7 @@ private fun TagScanDialog(onDismiss: () -> Unit, onScanned: (String) -> Unit) {
  * both. The other device still shows it and can unlock it.
  */
 @Composable
-private fun DevicesCard(form: BlockFormState) {
+private fun DevicesCard(form: BlockFormState, now: () -> Long) {
     HFCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1010,6 +1039,15 @@ private fun DevicesCard(form: BlockFormState) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // I63: it counts and says what it would have blocked. A lockdown holds or isn't there.
+        if (form.mode != BlockMode.LOCKDOWN) {
+            Gap(12)
+            Hairline()
+            Gap(8)
+            ToggleLine("Only watch", form.watchSinceWall > 0) { on ->
+                form.watchSinceWall = if (on) form.existing?.watchSinceWall?.takeIf { it > 0 } ?: now() else 0
+            }
+        }
     }
 }
 
@@ -1082,6 +1120,7 @@ private fun HoursCard(form: BlockFormState) {
             more = form.hoursMore,
             onMore = { form.hoursMore = it },
         )
+        WindDownLine(form)
     }
 }
 
@@ -1104,7 +1143,7 @@ private fun ScheduleEditor(form: BlockFormState, onChange: () -> Unit = {}) {
 
 /** The days, "Specify time" or its hours, and more times with their own days. */
 @Composable
-private fun TimesEditor(
+internal fun TimesEditor(
     days: Set<Int>,
     onDays: (Set<Int>) -> Unit,
     timeOn: Boolean,

@@ -20,6 +20,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.xern.xrnrule.app.block.Notifications
 import com.xern.xrnrule.app.data.SyncSettings
+import com.xern.xrnrule.app.data.VERSION_HEADER
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -332,6 +333,7 @@ class ApkUpdater(context: Context, private val sync: SyncSettings) : AppUpdates 
             readTimeout = TIMEOUT_MS
             setRequestProperty("Authorization", "Basic " + Base64.encodeToString("${sync.user}:${sync.password}".toByteArray(), Base64.NO_WRAP))
             setRequestProperty("X-Device", "phone")
+            setRequestProperty(VERSION_HEADER, sync.appVersion)
         }
 
     private fun report(ok: Boolean, message: String) {

@@ -1,6 +1,7 @@
 package com.xern.xrnrule.app.data
 
 import androidx.core.util.AtomicFile
+import com.xern.xrnrule.domain.RuleChange
 import com.xern.xrnrule.domain.Telemetry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -33,6 +34,12 @@ sealed interface TelemetryEvent {
 
     /** An unlock ended after [ms] of use; [startedAtWall] names the session (0 in old lines). */
     data class UnlockUsed(val blockId: String, val ms: Long, override val atWallMs: Long, val startedAtWall: Long = 0) : TelemetryEvent
+
+    /** I59: a block's rules changed. [name] is the block's then: it can be gone, or renamed, since. */
+    data class RuleChanged(val change: RuleChange, override val atWallMs: Long) : TelemetryEvent
+
+    /** I63: [blockId], which only watches, would have blocked [target] (a package or a host). [label]: its name, from another device. */
+    data class WouldBlock(val blockId: String, val target: String, override val atWallMs: Long, val label: String? = null) : TelemetryEvent
 }
 
 /**
@@ -57,7 +64,11 @@ fun eventsFromElsewhere(body: String, thisDevice: String): List<TelemetryEvent> 
             "break" -> ms?.let { TelemetryEvent.BreakTaken(it, at) }
             "habit" -> e.text("block")?.let { TelemetryEvent.HabitDone(it, at) }
             "unlock" -> e.text("block")?.let { block -> ms?.let { TelemetryEvent.UnlockUsed(block, it, at, e.number("start") ?: 0) } }
-            else -> null
+            "rule" -> e.text("block")?.let { block ->
+                e.text("what")?.let { TelemetryEvent.RuleChanged(RuleChange(block, e.text("name").orEmpty(), it, ms ?: 0), at) }
+            }
+            "would" -> e.text("block")?.let { block -> e.text("target")?.let { TelemetryEvent.WouldBlock(block, it, at, e.text("name") ?: it) } }
+            else -> null // a kind from a newer version
         }
     }
 }
@@ -83,8 +94,16 @@ fun limitsFrom(body: String): Map<String, Map<String, Map<Long, Long>>> {
     }.toMap()
 }
 
-/** A day of a device's screen time: app id -> ms, host -> ms (docs/laptop-screen-time.md). */
-data class UsageDay(val apps: Map<String, Long> = emptyMap(), val sites: Map<String, Long> = emptyMap()) {
+/**
+ * A day of a device's screen time: app id -> ms, host -> ms (docs/laptop-screen-time.md). [hours]:
+ * the time in use in each of its 24 hours, empty when not known; [marks]: its pickups, first and last use.
+ */
+data class UsageDay(
+    val apps: Map<String, Long> = emptyMap(),
+    val sites: Map<String, Long> = emptyMap(),
+    val hours: List<Long> = emptyList(),
+    val marks: DayMarks? = null,
+) {
     /** A day's time is its apps': a site's is part of its browser's. */
     val totalMs: Long get() = apps.values.sum()
 }
@@ -144,6 +163,11 @@ class LocalTelemetry(private val file: File) : Telemetry {
     override fun onUnlockConsumed(blockId: String, ms: Long, atWallMs: Long, startedAtWall: Long) =
         append("unlock;$blockId;$ms;$atWallMs;$startedAtWall")
 
+    /** The name goes last: it is whatever was typed, with a `;` in it or not. */
+    override fun onRuleChanged(change: RuleChange, atWallMs: Long) =
+        append("rule;${change.blockId};${change.what};${change.ms};$atWallMs;${change.name.replace(LINE_BREAKS, " ")}")
+    override fun onWouldBlock(blockId: String, target: String, atWallMs: Long) = append("would;$blockId;$target;$atWallMs")
+
     @Synchronized
     private fun append(line: String) {
         runCatching { file.appendText(line + "\n") }
@@ -194,7 +218,17 @@ class LocalTelemetry(private val file: File) : Telemetry {
                 val at = f.getOrNull(3)?.toLongOrNull()
                 if (ms != null && at != null) TelemetryEvent.UnlockUsed(f[1], ms, at, f.getOrNull(4)?.toLongOrNull() ?: 0) else null
             }
+            "rule" -> {
+                val ms = f.getOrNull(3)?.toLongOrNull()
+                val at = f.getOrNull(4)?.toLongOrNull()
+                if (ms != null && at != null) TelemetryEvent.RuleChanged(RuleChange(f[1], f.drop(5).joinToString(";"), f[2], ms), at) else null
+            }
+            "would" -> f.getOrNull(3)?.toLongOrNull()?.let { TelemetryEvent.WouldBlock(f[1], f[2], it) }
             else -> null
         }
+    }
+
+    private companion object {
+        val LINE_BREAKS = Regex("[\\r\\n]+")
     }
 }

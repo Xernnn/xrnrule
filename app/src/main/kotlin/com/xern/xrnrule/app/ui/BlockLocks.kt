@@ -111,6 +111,8 @@ fun LockDialog(
     store: WorldStore,
     guard: HardcoreGuard,
     onUnhardcore: () -> Unit,
+    /** Lock hours made fewer (I60), which go through the guard. */
+    onLoosen: (LoosenRequest) -> Unit,
     onDismiss: () -> Unit,
     /** A length picked already, from the card's menu: straight to its confirmation. */
     lengthMs: Long? = null,
@@ -124,6 +126,11 @@ fun LockDialog(
     val hardcore = current.enforcementTier == EnforcementTier.HARDCORE
     var picked by remember { mutableStateOf(lengthMs?.let { lockDaysLabel(it) to it }) }
     var settingPassword by remember { mutableStateOf(false) }
+    var settingHours by remember { mutableStateOf(false) }
+    if (settingHours) {
+        LockHoursDialog(current, store, onLoosen, onDismiss)
+        return
+    }
 
     fun makeHardcore() {
         store.edit { w -> w.copy(blocks = w.blocks.map { if (it.id == block.id) it.copy(enforcementTier = EnforcementTier.HARDCORE) else it }) }
@@ -193,6 +200,7 @@ fun LockDialog(
                     }
                 }
                 choices.forEach { c -> LockChoice(c.first) { picked = c } }
+                LockChoice(current.lockHours?.let(::lockHoursText) ?: "At set hours") { settingHours = true }
                 if (choices.isEmpty()) {
                     Text("It's already locked for longer than a year.", style = MaterialTheme.typography.bodyMedium)
                 }

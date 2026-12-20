@@ -140,7 +140,7 @@ fun BlockOverlayContent(
                         Gap(24)
                         when {
                             overrideLeft != null -> CountdownRing(overrideLeft, ui.overrideWaitMs, LocalKinds.current.limit.color, size = 150.dp)
-                            openWaitLeft != null && block != null -> CountdownRing(openWaitLeft, block.openWaitS * 1000L, LocalKinds.current.limit.color, size = 150.dp)
+                            openWaitLeft != null && block != null -> CountdownRing(openWaitLeft, block.openWaitS * 1000L, LocalKinds.current.limit.color, size = 150.dp, breathing = true)
                             else -> SubjectIcon(ui, block, strict)
                         }
                         Gap(24)

@@ -1,7 +1,13 @@
 package com.xern.xrnrule.app.ui
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -16,6 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -36,9 +44,11 @@ import com.xern.xrnrule.app.ui.theme.TABULAR
  * A wait counted down on a ring: the arc is what's left of [totalMs], the seconds sit in the
  * middle in MiSans's tabular figures (so the number doesn't jitter). At zero the ring closes in
  * the green with a tick. It only shows the wait; whoever owns the wait decides when it's over.
+ * [breathing]: a soft disc inside it swells and settles at the pace of a slow breath, still when
+ * the phone's animations are off.
  */
 @Composable
-fun CountdownRing(leftMs: Long, totalMs: Long, color: Color, modifier: Modifier = Modifier, size: Dp = 168.dp) {
+fun CountdownRing(leftMs: Long, totalMs: Long, color: Color, modifier: Modifier = Modifier, size: Dp = 168.dp, breathing: Boolean = false) {
     val done = leftMs <= 0
     val target = if (done || totalMs <= 0) 0f else (leftMs.toFloat() / totalMs).coerceIn(0f, 1f)
     // Eased over the ticker's step, so the arc runs smoothly rather than in quarter-second jumps.
@@ -50,6 +60,7 @@ fun CountdownRing(leftMs: Long, totalMs: Long, color: Color, modifier: Modifier 
         modifier.size(size).clearAndSetSemantics { contentDescription = if (done) "Done" else "$seconds seconds left" },
         contentAlignment = Alignment.Center,
     ) {
+        if (breathing && !done) Breath(color)
         Canvas(Modifier.fillMaxSize()) {
             val stroke = (this.size.minDimension * 0.075f).coerceAtLeast(6.dp.toPx())
             val inset = stroke / 2
@@ -65,18 +76,35 @@ fun CountdownRing(leftMs: Long, totalMs: Long, color: Color, modifier: Modifier 
             Icon(Icons.Filled.Check, contentDescription = null, tint = green, modifier = Modifier.size(size * 0.36f))
         } else {
             Row(verticalAlignment = Alignment.Bottom) {
+                val minutes = seconds > 60 // a wait of minutes (I62) reads as a clock until its last one
                 Text(
-                    seconds.toString(),
-                    style = TextStyle(fontSize = (size.value * 0.32f).sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR),
+                    if (minutes) "%d:%02d".format(seconds / 60, seconds % 60) else seconds.toString(),
+                    style = TextStyle(fontSize = (size.value * if (minutes) 0.25f else 0.32f).sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    "s",
-                    style = TextStyle(fontSize = (size.value * 0.12f).sp, fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = (size.value * 0.06f).dp, start = 2.dp),
-                )
+                if (!minutes) {
+                    Text(
+                        "s",
+                        style = TextStyle(fontSize = (size.value * 0.12f).sp, fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = (size.value * 0.06f).dp, start = 2.dp),
+                    )
+                }
             }
         }
     }
+}
+
+/** Four seconds in, four out. */
+@Composable
+private fun Breath(color: Color) {
+    val moves = remember { ValueAnimator.areAnimatorsEnabled() }
+    val scale = if (moves) {
+        rememberInfiniteTransition(label = "breath").animateFloat(
+            0.52f, 0.84f, infiniteRepeatable(tween(4_000, easing = EaseInOutSine), RepeatMode.Reverse), label = "breath",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.68f) }
+    }
+    Canvas(Modifier.fillMaxSize()) { drawCircle(color.copy(alpha = 0.16f), radius = size.minDimension / 2 * scale.value) }
 }

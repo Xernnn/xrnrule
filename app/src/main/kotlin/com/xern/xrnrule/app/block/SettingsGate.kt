@@ -31,10 +31,14 @@ object SettingsGate {
         "com.samsung.android.sm.devicesecurity",
     )
 
-    /** The blocks that make [pkg] wait before it opens: it's Settings or such an app, and they are on, held here and locked at [nowWall]. */
+    /**
+     * The blocks that make [pkg] wait before it opens: it's Settings or such an app, and they are
+     * held here and locked at [nowWall]. One that's off or only watching too: it can come back by
+     * itself (I58) while its lock still runs.
+     */
     fun lockedBy(pkg: String?, world: World, nowWall: Long): List<Block> =
         if (pkg !in GUARDED_PACKAGES) emptyList()
-        else world.blocks.filter { it.enabled && world.appliesHere(it) && BlockEdits.locked(it, nowWall) }
+        else world.blocks.filter { world.appliesHere(it) && BlockEdits.locked(it, nowWall) }
 }
 
 /**

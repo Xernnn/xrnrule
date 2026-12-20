@@ -21,18 +21,26 @@ import java.util.UUID
  * The phone's block form as Compose state: one observable field per [BlockDraft] field, so the
  * screens can read and set them directly. Everything the form decides (the block's kind, the
  * hints, the [Block] and checklist it makes, whether a save loosens) is [BlockDraft]'s, in
- * `:domain`, where it is tested.
+ * `:domain`, where it is tested. A new block's can come filled in ([start]): from a link, a rule
+ * Insights suggests, or blocks being made one (I64).
  */
 @Stable
-class BlockFormState(val existing: Block?, existingItems: List<ChecklistItem>, habits: List<Habit> = emptyList()) {
+class BlockFormState(private val start: BlockDraft) {
+    constructor(existing: Block?, existingItems: List<ChecklistItem>, habits: List<Habit> = emptyList(), today: Long = 0) :
+        this(BlockDraft.of(existing, existingItems, habits, today))
+
+    val existing: Block? = start.existing
     val editing get() = existing != null
-    private val start = BlockDraft.of(existing, existingItems, habits)
 
     var name by mutableStateOf(start.name)
     var apps by mutableStateOf(start.apps)
     var sites by mutableStateOf(start.sites)
     var exceptSites by mutableStateOf(start.exceptSites)
+    /** I67: kinds of app. */
+    var categories by mutableStateOf(start.categories)
     var devices by mutableStateOf(start.devices)
+    /** I63: it only watches, since when (wall ms); 0 = it blocks. */
+    var watchSinceWall by mutableLongStateOf(start.watchSinceWall)
 
     // ---- what unlocks it ----
     var appTimeOn by mutableStateOf(start.appTimeOn)
@@ -65,6 +73,14 @@ class BlockFormState(val existing: Block?, existingItems: List<ChecklistItem>, h
     var perDevice by mutableStateOf(start.perDevice)
     /** I44: with a habit and a daily limit, the habit comes first. */
     var habitFirst by mutableStateOf(start.habitFirst)
+    /** I64: minutes of their own for some of its apps and sites. */
+    var caps by mutableStateOf(start.caps)
+    /** I65: some weekdays' minutes, less each week, and half of what's left carried over. */
+    var byDay by mutableStateOf(start.byDay)
+    var stepOn by mutableStateOf(start.stepOn)
+    var stepTo by mutableLongStateOf(start.stepTo)
+    var stepBy by mutableLongStateOf(start.stepBy)
+    var carryHalf by mutableStateOf(start.carryHalf)
 
     // ---- blocked hours (I44) ----
     var hoursOn by mutableStateOf(start.hoursOn)
@@ -73,6 +89,8 @@ class BlockFormState(val existing: Block?, existingItems: List<ChecklistItem>, h
     var hoursStart by mutableIntStateOf(start.hoursStart)
     var hoursEnd by mutableIntStateOf(start.hoursEnd)
     var hoursMore by mutableStateOf(start.hoursMore)
+    /** I66: free minutes in the first hour of its blocked hours. */
+    var windDownMinutes by mutableLongStateOf(start.windDownMinutes)
 
     // ---- when ----
     var whenMode by mutableStateOf(start.whenMode)
@@ -90,8 +108,10 @@ class BlockFormState(val existing: Block?, existingItems: List<ChecklistItem>, h
     var hardcore by mutableStateOf(start.hardcore)
 
     /** The form as it stands. */
-    fun draft() = BlockDraft(
+    fun draft() = start.copy(
         existing = existing, habits = knownHabits, name = name, apps = apps, sites = sites, exceptSites = exceptSites, devices = devices,
+        categories = categories, watchSinceWall = watchSinceWall, caps = caps, byDay = byDay, stepOn = stepOn, stepTo = stepTo,
+        stepBy = stepBy, carryHalf = carryHalf, windDownMinutes = windDownMinutes,
         appTimeOn = appTimeOn, appTimeApps = appTimeApps, appTimeMinutes = appTimeMinutes, timerOn = timerOn,
         timerMinutes = timerMinutes, tasks = tasks, timerIds = timerIds, focusOn = focusOn,
         links = links, loopOn = loopOn, combineMode = combineMode, tagOn = tagOn, tags = tags, limitOn = limitOn, dailyOn = dailyOn,
