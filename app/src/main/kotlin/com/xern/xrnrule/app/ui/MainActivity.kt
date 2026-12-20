@@ -272,9 +272,10 @@ private fun XrnruleScreens(container: AppContainer) {
     val newLink by AppLinks.newBlock.collectAsStateWithLifecycle()
     LaunchedEffect(newLink) {
         newLink?.let { link ->
-            AppLinks.newBlock.value = null
             val installed = withContext(Dispatchers.IO) { InstalledApps.launchable(context).mapTo(HashSet()) { it.packageName } }
             openDraft(draftOf(link, store.world.value, installed, store.clock.epochDay()))
+            // Last: taking it out ends this effect, and with it whatever of it is still to do.
+            AppLinks.newBlock.compareAndSet(link, null)
         }
     }
     val breakLink by AppLinks.takeBreak.collectAsStateWithLifecycle()
