@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.random.Random
 
@@ -727,6 +728,22 @@ class RulesThatStayTest {
         assertEquals(0L, block.dailyAllowanceMs)
         assertEquals(setOf(10 * min, 20 * min), block.caps.map { it.ms }.toSet())
         assertTrue(block.hasLimit)
+    }
+
+    /** A cap has the same minutes every day: the ones of the block's strictest, whichever day they are combined on. */
+    @Test
+    fun i64_combiningOnAGenerousDayDoesntMakeItEveryDays() {
+        val tuesday = LocalDate.of(2027, 1, 19).toEpochDay()
+        val video = limited(20, "v", setOf("com.video")).copy(limitByDay = mapOf(6 to 60 * min, 7 to 90 * min))
+        val chat = limited(45, "c", setOf("com.chat")).copy(limitByDay = mapOf(1 to 10 * min))
+        val everyDayItsOwn = limited(5, "d", setOf("com.daily")).copy(limitByDay = (1..7).associateWith { (10L + it) * min })
+        val goingDown = limited(40, "g", setOf("com.game")).copy(stepDown = StepDown(toMs = 15 * min, stepMs = 5 * min, fromDay = tuesday - 14))
+        for (day in tuesday..tuesday + 6) {
+            val made = BlockDraft.combining(listOf(video, chat, everyDayItsOwn), emptyList(), day)
+            assertEquals("day $day", listOf(20L, 10L, 11L), made.caps.map { it.minutes })
+        }
+        val made = BlockDraft.combining(listOf(video, goingDown), emptyList(), tuesday)
+        assertEquals("where it has come down to", listOf(20L, 30L), made.caps.map { it.minutes })
     }
 
     // ---- I65: what a day's limit is --------------------------------------------------------

@@ -441,6 +441,7 @@ data class BlockDraft(
         /**
          * I64: the form for one block in place of [blocks]: every target, each block's minutes as a
          * cap on its own targets, under the minutes of the one that covers them all, if one does.
+         * A cap is the same every day, so one whose minutes differ by weekday gets its fewest.
          * Hours they agree on are the new block's; where they differ, whoever saves it picks.
          */
         fun combining(blocks: List<Block>, habits: List<Habit>, today: Long = 0): BlockDraft {
@@ -449,6 +450,11 @@ data class BlockDraft(
             val whole = blocks.firstOrNull { it.dailyAllowanceMs > 0 && targets(it).containsAll(everything) }
             val parts = blocks.filter { it.id != whole?.id && it.dailyAllowanceMs > 0 }
             val hours = blocks.mapNotNull { if (it.mode == BlockMode.SCHEDULE) it.schedule else it.blockedHours }.distinct().singleOrNull()
+            fun fewest(b: Block): Long {
+                val own = b.limitByDay.filter { (day, ms) -> day in 1..7 && ms > 0 }.values
+                val least = (if (own.size < 7) own + b.dailyAllowanceMs else own).min()
+                return b.copy(dailyAllowanceMs = least, limitByDay = emptyMap()).limitOn(today)
+            }
             // A host is left alone only where every block on it leaves it alone (I31).
             val except = blocks.flatMap { it.exceptSites }.toSet().filterTo(mutableSetOf()) { host -> blocks.none { it.coversSite(host) } }
             val limit = whole?.let { DayLimitForm.of(it, today) }
@@ -468,7 +474,7 @@ data class BlockDraft(
                 stepTo = limit?.stepTo ?: 15,
                 stepBy = limit?.stepBy ?: 5,
                 carryHalf = whole?.carryHalf == true,
-                caps = parts.map { CapDraft(it.id, it.limitOn(today) / 60_000, it.targetPackages, it.targetDesktopApps, it.targetSites) },
+                caps = parts.map { CapDraft(it.id, fewest(it) / 60_000, it.targetPackages, it.targetDesktopApps, it.targetSites) },
                 hardcore = blocks.any { it.enforcementTier == EnforcementTier.HARDCORE },
                 today = today,
                 replaces = blocks.mapTo(linkedSetOf()) { it.id },
