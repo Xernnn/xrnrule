@@ -93,7 +93,10 @@ class BlockerForegroundService : LifecycleService() {
     /** I68: what the phone's sound is doing (`AudioManager.MODE_…`), and whose call it is. */
     private val audioMode = MutableStateFlow(AudioManager.MODE_NORMAL)
     private var modeListener: Any? = null
-    private val calls = CallOwner { CallApps.role(this, it) }
+    private val calls = CallOwner({ CallApps.role(this, it) }) { ms ->
+        val now = System.currentTimeMillis()
+        runCatching { servingApps(this, now - ms, now) }.getOrDefault(emptySet())
+    }
     private lateinit var overlay: OverlayShieldPort
     private lateinit var settingsGuard: SettingsGuardOverlay
     private lateinit var cornerClock: CornerClockOverlay
@@ -326,11 +329,17 @@ class BlockerForegroundService : LifecycleService() {
     /** I68: the app in front, while it's the one ringing or in a call, gets through its block. */
     private suspend fun followCalls(container: AppContainer) {
         var told: String? = null
-        combine(audioMode, foreground) { mode, fg -> mode to fg.pkg }.collect { (mode, pkg) ->
-            val caller = withContext(Dispatchers.Default) { calls.of(mode, pkg, SystemClock.elapsedRealtime()) }
-            if (caller == told) return@collect
-            told = caller
-            container.store.dispatch(BlockEvent.CallChanged(caller))
+        combine(audioMode, foreground) { mode, fg -> mode to fg.pkg }.distinctUntilChanged().collectLatest { (mode, pkg) ->
+            // An app may come to the front a moment before the service its call runs in: look again for a while.
+            for (wait in CALL_LOOKS_MS) {
+                delay(wait)
+                val caller = withContext(Dispatchers.Default) { calls.of(mode, pkg, SystemClock.elapsedRealtime()) }
+                if (caller != told) {
+                    told = caller
+                    container.store.dispatch(BlockEvent.CallChanged(caller))
+                }
+                if (caller != null || mode <= AudioManager.MODE_NORMAL) break
+            }
         }
     }
 
@@ -621,6 +630,9 @@ class BlockerForegroundService : LifecycleService() {
         /** How long a browser may be in front without a word from the extension. */
         private const val BROWSER_SETTLE_MS = 3_000L
         private const val EXTENSION_GRACE_MS = 10_000L
+
+        /** The waits between looks at whose call it is, once a call or the app in front changed. */
+        private val CALL_LOOKS_MS = longArrayOf(0, 500, 1_000, 2_000, 4_000)
 
         /**
          * Android 12+ refuses foreground-service starts from a process that came up in the

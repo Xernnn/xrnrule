@@ -1,5 +1,7 @@
 package com.xern.xrnrule.app.block
 
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -14,11 +16,17 @@ enum class CallRole { PHONE, APP }
 /**
  * I68: which app a call belongs to, out of the phone's audio mode and the app in front, so it gets
  * through its block. Android doesn't say whose call it is, only that there is one, so an app
- * counts when it's in front, says in its manifest that it makes calls ([role]), and was there
- * within [SETTLE_MS] of the call starting (or is the first such app since): a call held in the
- * background opens no other blocked app that could make calls too. Forgotten when the call ends.
+ * counts when it's in front, says in its manifest that it makes calls ([role]), and runs a
+ * foreground service begun for it ([serving]: what any app needs to keep the microphone).
+ * While no such service is known, the first such app in front since the call began counts. So a
+ * call in one app opens no other blocked one that could make calls too, however soon it's opened.
+ * Forgotten when the call ends.
  */
-internal class CallOwner(private val role: (String) -> CallRole?) {
+internal class CallOwner(
+    private val role: (String) -> CallRole?,
+    /** The apps that began a foreground service in the last so many ms, and still run it. */
+    private val serving: (Long) -> Set<String>,
+) {
     private var since: Long? = null
     private val callers = HashSet<String>()
 
@@ -33,8 +41,12 @@ internal class CallOwner(private val role: (String) -> CallRole?) {
         val began = since ?: nowMono.also { since = it }
         val pkg = front ?: return null
         val makes = role(pkg) ?: return null
-        if (mode in PHONE_CALL_MODES && makes != CallRole.PHONE) return null // the phone's own call
-        if (pkg !in callers && callers.isNotEmpty() && nowMono - began > SETTLE_MS) return null
+        if (mode in PHONE_CALL_MODES) { // the phone's own call
+            if (makes != CallRole.PHONE) return null
+        } else if (pkg !in callers) {
+            val inCalls = serving(nowMono - began + RINGING_MS).filter { role(it) != null }
+            if (if (inCalls.isEmpty()) callers.isNotEmpty() else pkg !in inCalls) return null
+        }
         callers += pkg
         return pkg
     }
@@ -44,11 +56,28 @@ internal class CallOwner(private val role: (String) -> CallRole?) {
     fun holds(pkg: String): Boolean = pkg in callers
 
     companion object {
-        const val SETTLE_MS = 60_000L
+        /** How long before the sound of a call its app may have begun its service: while it rang. */
+        const val RINGING_MS = 120_000L
 
         /** In a phone call, or one being screened or handed over by the phone. */
         private val PHONE_CALL_MODES = setOf(AudioManager.MODE_IN_CALL, 4, 5) // MODE_CALL_SCREENING, MODE_CALL_REDIRECT (API 30, 33)
     }
+}
+
+/** The apps that began a foreground service between [from] and [to] (wall ms) and still run it, as the usage events tell. */
+internal fun servingApps(context: Context, from: Long, to: Long): Set<String> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptySet()
+    val events = context.getSystemService(UsageStatsManager::class.java)?.queryEvents(from, to) ?: return emptySet()
+    val event = UsageEvents.Event()
+    val running = HashMap<String, MutableSet<String?>>()
+    while (events.hasNextEvent()) {
+        events.getNextEvent(event)
+        when (event.eventType) {
+            UsageEvents.Event.FOREGROUND_SERVICE_START -> running.getOrPut(event.packageName) { HashSet() } += event.className
+            UsageEvents.Event.FOREGROUND_SERVICE_STOP -> running[event.packageName]?.remove(event.className)
+        }
+    }
+    return running.filterValues { it.isNotEmpty() }.keys
 }
 
 /** What an app's manifest says about calls. Cached; [forget] when it's updated. */

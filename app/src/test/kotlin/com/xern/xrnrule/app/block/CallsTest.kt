@@ -9,13 +9,14 @@ import org.junit.Test
 
 /** I68: calls get through, and nothing else does because of one. */
 class CallsTest {
-    private val owner = CallOwner { pkg ->
+    private var serving = emptySet<String>()
+    private val owner = CallOwner({ pkg ->
         when (pkg) {
             "com.example.dialer" -> CallRole.PHONE
             "com.example.chat", "com.example.meet" -> CallRole.APP
             else -> null
         }
-    }
+    }) { serving }
     private val talking = AudioManager.MODE_IN_COMMUNICATION
 
     @Test
@@ -32,7 +33,7 @@ class CallsTest {
     fun aCallHeldInTheBackgroundOpensNoOtherApp() {
         assertEquals("com.example.chat", owner.of(talking, "com.example.chat", 1_000))
         assertNull("a feed makes no calls", owner.of(talking, "com.example.feed", 2_000))
-        assertNull("another that could, long after it began", owner.of(talking, "com.example.meet", 1_000 + CallOwner.SETTLE_MS + 1))
+        assertNull("another that could, right after it began", owner.of(talking, "com.example.meet", 3_000))
         assertEquals("back to the call", "com.example.chat", owner.of(talking, "com.example.chat", 200_000))
     }
 
@@ -47,7 +48,24 @@ class CallsTest {
         // Ringing with another app in front; the call screen comes up once it's answered.
         assertNull(owner.of(AudioManager.MODE_RINGTONE, "com.example.feed", 0))
         assertNull(owner.of(AudioManager.MODE_RINGTONE, null, 1_000))
-        assertEquals("com.example.meet", owner.of(talking, "com.example.meet", CallOwner.SETTLE_MS + 30_000))
+        assertEquals("com.example.meet", owner.of(talking, "com.example.meet", 90_000))
+    }
+
+    @Test
+    fun theAppRunningTheCallIsTheOneThatCounts() {
+        // Answered with another app that could call in front: it isn't its call, and the one it is gets through.
+        serving = setOf("com.example.player", "com.example.meet")
+        assertNull(owner.of(talking, "com.example.chat", 0))
+        assertEquals("com.example.meet", owner.of(talking, "com.example.meet", 2_000))
+        assertNull("nor does the call open it later", owner.of(talking, "com.example.chat", 5_000))
+
+        // Nothing known yet, the wrong one in front first: the one in the call still gets through.
+        assertNull(owner.of(AudioManager.MODE_NORMAL, "com.example.chat", 10_000))
+        serving = emptySet()
+        assertEquals("com.example.chat", owner.of(talking, "com.example.chat", 11_000))
+        assertNull(owner.of(talking, "com.example.meet", 12_000))
+        serving = setOf("com.example.meet")
+        assertEquals("com.example.meet", owner.of(talking, "com.example.meet", 13_000))
     }
 
     @Test
