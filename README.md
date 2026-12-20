@@ -232,12 +232,16 @@ server behind HTTPS, under a path such as `/xrnrule`. It keeps no logic of its o
   isn't the copy or "unchanged" (the server restarting, its copy unreadable) makes it wait 10 s
   before asking again.
 - **History** (`POST`/`GET /events`, `GET /limits`): blocked tries, habits, unlocks, bought
-  minutes and breaks from both devices, and each limit's use a day, kept 120 days, for Insights
-  and the weekly review in the habits web app.
-- **Screen time** (`POST`/`GET /usage`): each device's minutes per app and site a day, for the
-  pages' Insights, kept 120 days, the largest figure a day winning
-  ([docs/laptop-screen-time.md](docs/laptop-screen-time.md)).
-- **Logos** (`/icons`), **check-ins** (`/devices`) and **releases** (`/update/…`: the extension's
+  minutes, breaks, changes to the rules and what a watching block would have stopped, from both
+  devices, and each limit's use a day, kept 120 days, for Insights and the weekly review in the
+  habits web app.
+- **Screen time** (`POST`/`GET /usage`): each device's minutes per app and site a day, and per
+  hour, with the phone's pickups, for the pages' Insights, kept 120 days, the largest figure a day
+  winning ([docs/laptop-screen-time.md](docs/laptop-screen-time.md)). Each month's totals stay for
+  good (`GET /usage/months`).
+- **Daily copies** of these files, the last 14 of each, in the user's `backups/` (the state) and
+  `copies/` (the rest, gzipped).
+- **Logos** (`/icons`), **check-ins** with each device's app version (`/devices?versions=1`) and **releases** (`/update/…`: the extension's
   signed `.crx`, the phone app's `.apk`; see [Updates](#updates)).
 - **The status page** (`/`): the blocks both devices share, live, with Insights, after one
   sign-in (see [Security](#security)).

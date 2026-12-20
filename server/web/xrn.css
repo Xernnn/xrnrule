@@ -176,6 +176,7 @@ h3.section, .section { margin: 0 0 12px; font-size: 14px; font-weight: 600; colo
 .checkin::before { content: ""; width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: var(--open); }
 .checkin.stale::before { background: var(--warn); }
 .checkin b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.checkin small { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* ---- logos: what a block covers, by its own icons ----------------------------------------- */
 /* A site's, an app's or a laptop app's icon at a fixed size (a class per size: the pages allow no
@@ -259,6 +260,8 @@ h3.section, .section { margin: 0 0 12px; font-size: 14px; font-weight: 600; colo
 .rrow.done .rbar i { background: var(--muted); }
 .rrow .acts { display: flex; gap: 6px; align-items: center; }
 .rrow .acts:empty { display: none; }
+.rrow .shut { display: grid; color: var(--blocked); }
+.rrow .shut .icon { width: 16px; height: 16px; }
 /* A ring to tick, filled once done: green, or a habit's own colour. */
 .tick { appearance: none; width: 24px; height: 24px; margin: 0; border-radius: 50%; border: 1.5px solid var(--outline); display: grid; place-items: center; cursor: pointer; background: none; flex: none; }
 .tick:checked { background: var(--open); border-color: var(--open); }

@@ -4,10 +4,12 @@
 //     node --test server        (from the repo root)
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // Viewed from a browser in another zone than the devices': its day and hours are not theirs.
 process.env.TZ = "America/Los_Angeles";
-const { blockStatus, chips, today } = await import("./web/blocks.js");
+const { blockStatus, chips, today, limitToday, limitNotes, capsToday, windDownLeft, inForce, dayTime } = await import("./web/blocks.js");
+const { limitOn } = await import("./web/ui.js");
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -100,4 +102,112 @@ test("the card says where a block holds and while it's locked (I39, I42)", () =>
   assert.deepEqual(chips(block(), NOW), ["habit"]);
   assert.deepEqual(chips(block({ devices: "LAPTOP", lock: locked, enforcementTier: "HARDCORE" }), NOW), ["habit", "hardcore", "laptop", "locked"]);
   assert.deepEqual(chips(block({ mode: "SCHEDULE", devices: "PHONE", lock: { untilWall: 1, setAtWall: 0 } }), NOW), ["schedule", "phone"]);
+});
+
+// ---- rules that stay (I58-I69) ----------------------------------------------------------------
+
+test("a day's limit is the engine's, case by case (I65, docs/limit-cases.json)", () => {
+  const { cases } = JSON.parse(readFileSync(new URL("../docs/limit-cases.json", import.meta.url)));
+  assert.ok(cases.length >= 16);
+  for (const c of cases) assert.equal(limitOn(c.block, c.day), c.limitMs, c.name);
+});
+
+const TODAY_DAY = Date.UTC(2026, 10, 18) / DAY; // a Wednesday
+const limit = (over = {}) => block({ mode: "ALLOWANCE", dailyAllowanceMs: 30 * MIN, ...over });
+
+test("the day's own limit, with what yesterday left, is what a block runs on (I65)", () => {
+  const wednesday = limit({ limitByDay: { 3: 45 * MIN } });
+  assert.deepEqual(status(doc(used(40 * MIN)), wednesday), ["open", "5 of 45 min left today"]);
+  const carry = (day, ms = 10 * MIN) => ({ carry: { b: { day, ms } } });
+  const keeps = limit({ carryHalf: true });
+  assert.deepEqual(status(doc({ ...used(35 * MIN), ...carry(TODAY_DAY) }), keeps), ["open", "5 of 40 min left today"]);
+  assert.match(status(doc({ ...used(40 * MIN), ...carry(TODAY_DAY) }), keeps).join(" "), /^blocked Used up: 40 of 40/);
+  assert.equal(limitToday(doc(carry(TODAY_DAY - 1)), keeps, NOW), 30 * MIN, "yesterday's is over");
+  assert.equal(limitToday(doc(carry(TODAY_DAY)), limit(), NOW), 30 * MIN, "not one that carries nothing over");
+  assert.equal(limitToday(doc(carry(TODAY_DAY)), { ...keeps, perDevice: true }, NOW), 30 * MIN, "nor with a limit each");
+  assert.deepEqual(limitNotes(doc(carry(TODAY_DAY, 12.5 * MIN)), limit({
+    carryHalf: true, limitByDay: { 7: 60 * MIN, 6: 60 * MIN, 5: 90 * MIN, 1: 0 }, stepDown: { toMs: 15 * MIN, stepMs: 5 * MIN, fromDay: TODAY_DAY },
+  }), NOW), ["Fri 1 h 30 min", "Weekends 1 h", "5 min less each week, to 15 min", "13 min left over"]);
+  assert.deepEqual(limitNotes(doc(), limit(), NOW), []);
+});
+
+test("a cap shuts its own targets, and the block stays open (I64)", () => {
+  const cap = { ms: 10 * MIN, apps: ["com.example.feed"], desktopApps: ["feed"], sites: ["example.org"] };
+  const b = limit({ caps: [cap, { ms: 5 * MIN, sites: ["x.com"] }, { ms: 0, sites: ["none.example"] }] });
+  const rows = (d, of = b) => capsToday(d, of, NOW).map((c) => [c.usedMs / MIN, c.shut]);
+  const use = (phone, laptop) => ({ allowance: { b: {
+    phone: { dayStartWall: DAY_START, ms: 12 * MIN, targets: phone }, laptop: { dayStartWall: DAY_START, ms: MIN, targets: laptop },
+    old: { dayStartWall: DAY_START - DAY, ms: MIN, targets: { "site:x.com": 60 * MIN } },
+  } } });
+  const d = doc(use({ "app:com.example.feed": 4 * MIN, "site:example.org": 3 * MIN }, { "desk:feed": 3 * MIN, "site:x.com": MIN }));
+  assert.deepEqual(rows(d), [[10, true], [1, false]], "every device's use of any of its targets");
+  assert.deepEqual(status(d, b), ["open", "17 of 30 min left today"]);
+  assert.deepEqual(rows(d, { ...b, perDevice: true }), [[7, false], [1, false]], "each device its own: the one that used most");
+  // What opens a daily limit opens it: a break, bought minutes, a habit with its limit first.
+  assert.deepEqual(rows({ ...d, pause })[0], [10, false]);
+  assert.deepEqual(rows({ ...d, overrides: { b: { startedAtWall: NOW.getTime() - MIN, durationMs: 10 * MIN } } })[0], [10, false]);
+  const habit = { ...b, mode: "HABIT" };
+  assert.equal(rows(d, habit)[0][1], true);
+  assert.equal(status(d, { ...habit, dailyAllowanceMs: 0 })[1], "Open", "only caps: the habit isn't asked for yet");
+  assert.equal(rows({ ...d, sessions: session }, habit)[0][1], false);
+  assert.equal(rows({ ...d, sessions: session }, { ...habit, habitFirst: true })[0][1], true, "a limit on top of the habit holds");
+  assert.equal(rows(d, { ...b, watchSinceWall: 1 })[0][1], false);
+  assert.deepEqual(rows(d, { ...b, mode: "SCHEDULE" }), [], "a block that goes by its hours has no limit to cap");
+  assert.equal(rows(d, { ...b, schedule: hours(13, 14) })[0][1], false, "outside its schedule");
+});
+
+test("a block off until a day says which, and is on once it has come (I58)", () => {
+  const at = (days, hour = 0) => DAY_START + days * DAY + hour * 60 * MIN;
+  const off = (until) => status(doc(used(0)), limit({ enabled: false, offUntilWall: until }));
+  assert.deepEqual(off(0), ["idle", "Turned off"]);
+  assert.deepEqual(off(at(1)), ["idle", "Off until tomorrow"]);
+  assert.deepEqual(off(at(5)), ["idle", "Off until Mon"]);
+  assert.deepEqual(off(at(5, 14)), ["idle", "Off until Mon 14:00"]);
+  assert.deepEqual(off(at(0, 18)), ["idle", "Off until 18:00"], "the devices' hours, not this browser's");
+  assert.deepEqual(off(at(47)), ["idle", "Off until Mon 4 Jan"]);
+  assert.equal(dayTime(doc(), at(1, 9), NOW), "tomorrow 09:00");
+  assert.deepEqual(off(NOW.getTime()), ["open", "30 of 30 min left today"]);
+});
+
+test("a block that only watches blocks nothing, whatever it would (I63)", () => {
+  const b = limit({ watchSinceWall: NOW.getTime() - DAY, blockedHours: hours(11, 13) });
+  const d = doc({ ...used(60 * MIN), lockdowns: { b: { startedAtWall: NOW.getTime() - MIN, durationMs: DAY } } });
+  assert.deepEqual(status(d, b), ["idle", "Watching"]);
+  assert.equal(inForce(b, NOW), false);
+  assert.deepEqual(status(doc(), { ...b, enabled: false }), ["idle", "Turned off"]);
+});
+
+test("the first minutes of blocked hours can be free ones (I66)", () => {
+  const wind = (began, ms) => ({ allowance: { b: { phone: { dayStartWall: DAY_START, ms: 0, windStartWall: began, windMs: ms } } } });
+  const noon = NOW.getTime();
+  const b = limit({ dailyAllowanceMs: 0, sessionMs: 10 * MIN, sessionBreakMs: 5 * MIN, blockedHours: hours(12, 14), windDownMs: 20 * MIN });
+  assert.deepEqual(status(doc(), b), ["open", "Open · 20 min to wind down"]);
+  assert.deepEqual(status(doc(wind(noon, 90_000)), b), ["open", "Open · 19 min to wind down"]);
+  assert.equal(windDownLeft(doc(wind(noon - DAY, 20 * MIN)), b, NOW), 20 * MIN, "yesterday's hours had their own");
+  assert.deepEqual(status(doc(wind(noon, 20 * MIN)), b), ["blocked", "Blocked by its hours"]);
+  // Only in their first hour; windows that follow one another are one stretch.
+  assert.equal(status(doc(), { ...b, blockedHours: hours(11, 14) })[0], "blocked");
+  const joined = { ...hours(9, 12), moreWindows: [{ days: [3], window: { startMinuteOfDay: 720, endMinuteOfDay: 840 } }] };
+  assert.equal(status(doc(), { ...b, blockedHours: joined })[0], "blocked");
+  assert.equal(status(doc(), { ...b, blockedHours: { ...joined, activeDays: [1] } })[0], "open", "that one is another day's");
+  // A used-up limit holds through them, and a SCHEDULE block's hours have them too.
+  assert.match(status(doc(used(30 * MIN)), { ...b, dailyAllowanceMs: 30 * MIN })[1], /Used up/);
+  assert.deepEqual(status(doc(), block({ mode: "SCHEDULE", schedule: hours(12, 14), windDownMs: 5 * MIN })), ["open", "Open · 5 min to wind down"]);
+  // Hours past midnight began the evening before.
+  const late = new Date(DAY_START + 30 * MIN);
+  const night = { ...b, blockedHours: { ...EVERY_DAY, activeWindow: { startMinuteOfDay: 23 * 60 + 45, endMinuteOfDay: 6 * 60 } } };
+  assert.equal(windDownLeft(doc(wind(DAY_START - 15 * MIN, 5 * MIN)), night, late), 15 * MIN);
+});
+
+test("held until a time, a block of any kind is shut, whatever it allows (I69)", () => {
+  const held = (ms) => ({ lockdowns: { b: { blockId: "b", startedAtWall: NOW.getTime() - MIN, durationMs: ms } } });
+  for (const b of [limit(), block(), block({ mode: "SCHEDULE", schedule: hours(18, 20) })]) {
+    const d = doc({ ...used(0), ...held(60 * MIN), pause, sessions: session, overrides: { b: { startedAtWall: NOW.getTime() - MIN, durationMs: 10 * MIN } } });
+    assert.match(status(d, b).join(" "), /^blocked Locked down until \d\d:\d\d$/);
+    assert.notEqual(status({ ...d, ...held(MIN) }, b)[0], "blocked", "and not once it's over");
+  }
+  assert.match(status(doc(held(20 * 60 * MIN)), limit())[1], /^Locked down until Thu \d\d:\d\d$/);
+  // A lockdown block that isn't running still has its blocked hours.
+  assert.deepEqual(status(doc(), block({ mode: "LOCKDOWN" })), ["idle", "Not running"]);
+  assert.deepEqual(status(doc(), block({ mode: "LOCKDOWN", blockedHours: hours(11, 13) })), ["blocked", "Blocked by its hours"]);
 });

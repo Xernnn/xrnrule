@@ -4,13 +4,15 @@
 // /api/history) and this status page. The logic is plain functions (server/insights.test.mjs);
 // renderInsights draws it.
 //
-// Events, as the server keeps them: {d: device, t: "blocked"|"habit"|"unlock"|"bought"|"break",
-// at: ms, target?, name?, block?, ms?, start?}. A blocked try names what was tried (an app's
-// package or laptop id, or a site's host), not the block: the block is the first in the list
-// that covers it. A habit done or an unlock is shared, so each device logs it; one of each is
-// kept. The rules are the phone's (app/.../ui/InsightsModel.kt), so both show the same figures.
+// Events, as the server keeps them: {d: device, t: "blocked"|"habit"|"unlock"|"bought"|"break"|
+// "rule"|"would", at: ms, target?, name?, block?, ms?, start?, what?}. A blocked try names what was
+// tried (an app's package or laptop id, or a site's host), not the block: the block is the first in
+// the list that covers it. A habit done or an unlock is shared, so each device logs it; one of each
+// is kept. A rule changed (I59) is logged by the device it was changed on. A "would" is a try a
+// block that only watches let through (I63), and counts as no blocked try. The rules are the
+// phone's (app/.../ui/InsightsModel.kt), so both show the same figures.
 
-import { h, s, icon, deviceIcon, deviceOf, duration, toneAt, toneDot, OTHER_TONE, limitTone, meter, blockLogos, cluster, logo, siteKey, targetKey } from "./ui.js";
+import { h, s, icon, deviceIcon, deviceOf, duration, toneAt, toneDot, OTHER_TONE, limitTone, meter, blockLogos, cluster, logo, siteKey, targetKey, limitOn, ruleChange } from "./ui.js";
 
 export const RANGES = { today: 1, week: 7, month: 30 };
 const DAY = 86_400_000;
@@ -24,8 +26,9 @@ const RUN_MS = 30 * 60_000;
 /**
  * The blocks as the insights need them, in list order with their tones (ui.js TONES) and their
  * icons (ui.js blockLogos, or [logos] as the page worked them out), from either page's shape: the
- * laptop's /api/history ({id, name, apps, sites, except, dailyMs, perDevice}) or the shared
- * state's ({id, name, targetPackages, targetDesktopApps, targetSites, exceptSites, …}).
+ * laptop's /api/history ({id, name, apps, sites, except, dailyMs, limitByDay, stepDown, perDevice})
+ * or the shared state's ({id, name, targetPackages, targetDesktopApps, targetSites, exceptSites, …}).
+ * [limitOn]: the daily limit on a day, days since 1970-01-01, by the rules as they are now (I65).
  */
 export function normalizeBlocks(list) {
   return (list ?? []).map((b, i) => ({
@@ -36,6 +39,7 @@ export function normalizeBlocks(list) {
     sites: (b.sites ?? b.targetSites ?? []).map((x) => String(x).split("/")[0].toLowerCase()),
     except: (b.except ?? b.exceptSites ?? []).map((x) => String(x).toLowerCase()),
     dailyMs: b.dailyMs ?? b.dailyAllowanceMs ?? 0,
+    limitOn: (day) => limitOn({ ...b, dailyAllowanceMs: b.dailyAllowanceMs ?? b.dailyMs ?? 0 }, day),
     perDevice: !!b.perDevice,
     logos: b.logos ?? blockLogos(b),
   }));
@@ -168,8 +172,8 @@ const boughtBlocks = (e) => String(e.block ?? "").split(",").filter(Boolean);
 
 /**
  * The block an event is about, as far as can be told, or null: a blocked try's first covering
- * block, the first block a purchase names that is still there, or the block a habit, an unlock
- * or an emergency unlock names. A break is about none.
+ * block, the first block a purchase names that is still there, or the block a habit, an unlock, an
+ * emergency unlock, a rule changed or a try let through names. A break is about none.
  */
 function blockFor(e, blocks) {
   const known = (id) => (blocks.some((b) => b.id === id) ? id : null);
@@ -190,7 +194,8 @@ const eventBlocks = (e, blocks) => {
  *
  * input: {events (merged, mergeShared), blocks (normalizeBlocks), limits ({block: {device id:
  * {day start ms: ms}}}), now, zone, usedToday? ({block: ms}, today's limit use as the shared state
- * has it: what a limit shows, as today's, when the server has kept no day of it)}
+ * has it: what a limit shows, as today's, when the server has kept no day of it), limitToday?
+ * ({block: ms}, today's limit with what yesterday left of it, I65)}
  */
 export function compute(input, { range = "week", device = "all", block = null } = {}) {
   const { events = [], blocks = [], limits = {}, now, zone } = input;
@@ -258,7 +263,7 @@ export function compute(input, { range = "week", device = "all", block = null } 
   // A limit's use a day, from the server's record (GET /limits); with no day of it there (a
   // server from before /limits, or nothing kept yet), today's as the shared state has it.
   const limitOf = (b) => {
-    const use = limitUse(limits[b.id], b, { zone, first, today, device });
+    const use = limitUse(limits[b.id], b, { zone, first, today, device, limitToday: input.limitToday?.[b.id] });
     const used = input.usedToday?.[b.id];
     return !use.tracked && device === "all" && Number.isFinite(used) ? { ...use, today: used } : use;
   };
@@ -303,15 +308,17 @@ export function compute(input, { range = "week", device = "all", block = null } 
     )
     : null;
 
-  return { today, first, days: n, range, nowHour, figures, before, bars: barList, heat, heatMax, peak, perBlock, top, screen, timeline: timeline(inRange, blocks, zone), byId };
+  return { today, first, days: n, range, nowHour, figures, before, bars: barList, heat, heatMax, peak, perBlock, top, screen, timeline: timeline(inRange, blocks, zone, input.usageNames), byId };
 }
 
 /**
  * A block's limit use day by day ({used, allowance, days: [{day, used}]}), from the server's
  * record: a block shared by the devices adds their use up, one with a limit each (I33) goes by
- * the device that used the most, as the engine does.
+ * the device that used the most, as the engine does. Each day against its own limit (I65); [daily]
+ * is a day's on average.
  */
-export function limitUse(record, block, { zone, first, today, device = "all" }) {
+export function limitUse(record, block, { zone, first, today, device = "all", limitToday = null }) {
+  const limitOf = (day) => (day === today && limitToday > 0 ? limitToday : block.limitOn?.(day) ?? block.dailyMs);
   const byDay = new Map();
   for (const [dev, days] of Object.entries(record ?? {})) {
     if (device !== "all" && deviceOf(dev) !== device) continue;
@@ -325,30 +332,38 @@ export function limitUse(record, block, { zone, first, today, device = "all" }) 
   const days = [];
   for (let d = first; d <= today; d++) days.push({ day: d, used: byDay.get(d) ?? null });
   const tracked = days.filter((x) => x.used != null);
+  const allowance = tracked.length ? tracked.reduce((a, x) => a + limitOf(x.day), 0) : limitOf(today);
   return {
     used: tracked.reduce((a, x) => a + x.used, 0),
-    allowance: block.dailyMs * Math.max(1, tracked.length),
-    daily: block.dailyMs,
-    over: tracked.filter((x) => x.used >= block.dailyMs).length,
+    allowance,
+    daily: allowance / Math.max(1, tracked.length),
+    over: tracked.filter((x) => x.used >= limitOf(x.day)).length,
     tracked: tracked.length,
     days,
   };
 }
 
-/** The history, newest first, day by day; tries at one thing in a run are one row. */
-export function timeline(events, blocks, zone) {
+/**
+ * The history, newest first, day by day; tries at one thing in a run are one row, and so are ones
+ * let through. These name an app by its id alone: its name is another try's at it, or [names]'.
+ */
+export function timeline(events, blocks, zone, names = {}) {
   const rows = [];
+  const called = new Map();
+  for (const e of events) if (e.t === "blocked" && e.name) called.set(e.target, e.name);
+  const isTry = (e) => e.t === "blocked" || e.t === "would";
   for (const e of [...events].sort((a, b) => b.at - a.at)) {
     const last = rows[rows.length - 1];
-    if (e.t === "blocked" && last?.t === "blocked" && last.target === e.target && last.dev === e.dev && last.from - e.at <= RUN_MS &&
+    if (isTry(e) && last?.t === e.t && last.block === e.block && last.target === e.target && last.dev === e.dev && last.from - e.at <= RUN_MS &&
       dayOf(zone, last.from) === dayOf(zone, e.at)) {
       last.n++;
       last.from = e.at;
       continue;
     }
     const ids = eventBlocks(e, blocks).filter(Boolean);
-    const site = e.t === "blocked" && isSite(e, blocks);
-    rows.push({ ...e, n: 1, from: e.at, blocks: ids, site, icon: e.t === "blocked" ? tryKey(e, blocks) : null });
+    const site = isTry(e) && isSite(e, blocks);
+    const name = e.t === "would" ? called.get(e.target) ?? names?.[e.target] ?? e.name : e.name;
+    rows.push({ ...e, ...(name && { name }), n: 1, from: e.at, blocks: ids, site, icon: isTry(e) ? tryKey(e, blocks) : null });
   }
   const days = [];
   for (const r of rows) {
@@ -371,17 +386,19 @@ export function timeline(events, blocks, zone) {
 }
 
 /**
- * Each block's day so far ({tries, unlocks, unlockedMs, boughtMs} by id), for the Blocks tab's
- * cards: the same counting as compute's, without the rest.
+ * Each block's day so far ({tries, unlocks, unlockedMs, boughtMs, would} by id), for the Blocks
+ * tab's cards: the same counting as compute's, without the rest, and the tries it let through
+ * while it only watches.
  */
 export function dayByBlock({ events = [], blocks = [], now, zone }) {
   const from = dayStart(zone, dayOf(zone, now));
-  const out = new Map(blocks.map((b) => [b.id, { tries: 0, unlocks: 0, unlockedMs: 0, boughtMs: 0 }]));
+  const out = new Map(blocks.map((b) => [b.id, { tries: 0, unlocks: 0, unlockedMs: 0, boughtMs: 0, would: 0 }]));
   for (const e of events) {
     if (e.at < from || e.at > now) continue;
     const day = out.get(blockFor(e, blocks));
     if (!day) continue;
     if (e.t === "blocked") day.tries++;
+    else if (e.t === "would") day.would++;
     else if (e.t === "unlock") {
       day.unlocks++;
       day.unlockedMs += e.ms ?? 0;
@@ -390,11 +407,15 @@ export function dayByBlock({ events = [], blocks = [], now, zone }) {
   return out;
 }
 
-/** "4 tries · 12 min open · 5 min bought": a block's day in one line, nothing that is nought but its tries. */
+/**
+ * "4 tries · 12 min open · 5 min bought": a block's day in one line, nothing that is nought but its
+ * tries; for one that only watched today, "4 let through".
+ */
 export function dayLine(day) {
   if (!day) return "";
   return [
-    `${day.tries} ${day.tries === 1 ? "try" : "tries"}`,
+    (day.tries > 0 || !day.would) && `${day.tries} ${day.tries === 1 ? "try" : "tries"}`,
+    day.would > 0 && `${day.would} let through`,
     day.unlockedMs > 0 && `${duration(day.unlockedMs)} open`,
     day.boughtMs > 0 && `${duration(day.boughtMs)} bought`,
   ].filter(Boolean).join(" · ");
@@ -767,6 +788,8 @@ function rowText(r) {
     case "bought": return [h("span", { class: "what" }, "Bought"), h("span", { class: "times" }, duration(r.ms ?? 0))];
     case "break": return [h("span", { class: "what" }, "Break"), h("span", { class: "times" }, duration(r.ms ?? 0))];
     case "emergency": return h("span", { class: "what" }, "Emergency unlock");
+    case "rule": return h("span", { class: "what" }, ruleChange(r.what, r.ms));
+    case "would": return [h("span", { class: "what" }, r.site ? bare(r.target) : r.name || r.target), h("span", { class: "times" }, r.n > 1 ? `Let through ×${r.n}` : "Let through")];
     default: return h("span", { class: "what" }, r.t);
   }
 }
@@ -779,6 +802,19 @@ const KIND = {
   bought: ["moreTime", "k-amber"],
   break: ["coffee", "k-blue"],
   emergency: ["warning", "k-amber"],
+  would: ["eye", ""],
+};
+/** A rule change's, by what was done: green for what holds more, amber for what holds less. */
+const RULE_KIND = {
+  add: ["add", "k-green"],
+  delete: ["delete", "k-amber"],
+  off: ["pause", "k-amber"],
+  on: ["play", "k-green"],
+  watch: ["eye", "k-amber"],
+  lock: ["lock", "k-green"],
+  unlock: ["lockOpen", "k-amber"],
+  ease: ["edit", "k-amber"],
+  edit: ["edit", "k-blue"],
 };
 
 /** A day's tries as one thin strip, each block its share, as long as the day is busy against the busiest. */
@@ -814,14 +850,16 @@ function historyList(data, view, actions, zone) {
           triesStrip(d, data, most),
           h("span", { class: "hday-figs" }, dayFigures(d))),
         open && h("div", { class: "hrows" }, d.rows.map((r) => {
-          const [kindIcon, kindTone] = KIND[r.t] ?? ["globe", ""];
-          // A try shows what was tried, by its own icon; everything else its kind's.
+          const [kindIcon, kindTone] = (r.t === "rule" ? RULE_KIND[r.what] : KIND[r.t]) ?? ["edit", ""];
+          // A try shows what was tried, by its own icon; everything else its kind's. A rule change
+          // says its block's name as it was: the block may be gone.
+          const shown = r.blocks.filter((id) => data.byId.has(id)).slice(0, 1);
           return h("div", { class: `hrow k-${r.t}` },
             h("span", { class: "htime" }, r.n > 1 ? `${clock.format(r.from)}–${clock.format(r.at)}` : clock.format(r.at)),
             h("span", { class: "hdev", title: r.dev === "phone" ? "Phone" : r.dev === "laptop" ? "Laptop" : "Both" }, deviceIcon(r.dev)),
-            r.t === "blocked" && r.icon ? h("span", { class: "hkind" }, logo(r.icon, 20)) : h("span", { class: `hkind ${kindTone}`.trim() }, icon(kindIcon)),
+            r.icon ? h("span", { class: "hkind" }, logo(r.icon, 20)) : h("span", { class: `hkind ${kindTone}`.trim() }, icon(kindIcon)),
             h("span", { class: "htext" }, rowText(r)),
-            h("span", { class: "hblock" }, r.blocks.filter((id) => data.byId.has(id)).slice(0, 1).map((id) => named(data, id))));
+            h("span", { class: "hblock" }, shown.map((id) => named(data, id)), r.t === "rule" && !shown.length && r.name && h("span", { class: "bname" }, r.name)));
         })));
     }),
     data.timeline.length > view.historyDays && h("button", { type: "button", class: "btn more", onclick: actions.more }, "More"),

@@ -289,11 +289,74 @@ test("a block's day so far, for its card: its tries, unlocks and their time, min
     { d: "phone", t: "bought", block: "yt", ms: 5 * MIN, at: TODAY + 4 * HOUR },
   ]);
   const days = dayByBlock({ events, blocks, now: NOW, zone: ZONE });
-  assert.deepEqual(days.get("social"), { tries: 2, unlocks: 1, unlockedMs: 12 * MIN, boughtMs: 0 });
-  assert.deepEqual(days.get("yt"), { tries: 0, unlocks: 0, unlockedMs: 0, boughtMs: 5 * MIN });
+  assert.deepEqual(days.get("social"), { tries: 2, unlocks: 1, unlockedMs: 12 * MIN, boughtMs: 0, would: 0 });
+  assert.deepEqual(days.get("yt"), { tries: 0, unlocks: 0, unlockedMs: 0, boughtMs: 5 * MIN, would: 0 });
   assert.equal(dayLine(days.get("social")), "2 tries · 12 min open");
   assert.equal(dayLine(days.get("yt")), "0 tries · 5 min bought");
   assert.equal(dayLine({ tries: 1, unlocks: 0, unlockedMs: 0, boughtMs: 0 }), "1 try");
+});
+
+test("what a block that only watches let through is no blocked try, and is said apart (I63)", () => {
+  const would = (d, target, at, block = "social") => ({ d, t: "would", block, target, at });
+  const events = mergeShared([
+    tried("phone", "com.instagram.android", TODAY - DAY, "Instagram"),
+    would("phone", "com.instagram.android", TODAY + HOUR),
+    would("phone", "com.instagram.android", TODAY + HOUR + 5 * MIN),
+    would("phone", "reddit.com", TODAY + 2 * HOUR),
+    would("laptop", "steam", TODAY + 3 * HOUR, "games"),
+  ]);
+  const input = { events, blocks, now: NOW, zone: ZONE, usageNames: { steam: "Steam" } };
+  assert.equal(compute(input, { range: "today" }).figures.tries, 0);
+  assert.equal(compute(input, { range: "today" }).perBlock.find((p) => p.id === "social").streak, 1, "nor does it end its clean days");
+  const days = dayByBlock({ events, blocks, now: NOW, zone: ZONE });
+  assert.equal(dayLine(days.get("social")), "3 let through");
+  assert.equal(dayLine({ ...days.get("social"), tries: 2 }), "2 tries · 3 let through");
+  // In the history, a run of them is a row, with the app's name though the event has only its id.
+  const [day] = compute(input, { range: "week" }).timeline;
+  assert.deepEqual(day.rows.map((r) => [r.t, r.name ?? r.target, r.n, r.site, r.icon, r.blocks]), [
+    ["would", "Steam", 1, false, "desk:steam", ["games"]],
+    ["would", "reddit.com", 1, true, "site:reddit.com", ["social"]],
+    ["would", "Instagram", 2, false, "app:com.instagram.android", ["social"]],
+  ]);
+  assert.equal(day.tries, 0);
+});
+
+test("a rule changed is a row of the history, under its block, on the device it was changed on (I59)", () => {
+  const rule = (what, block, at, more = {}) => ({ d: "phone", t: "rule", what, block, name: "Feeds", at, ...more });
+  const events = mergeShared([
+    rule("off", "social", TODAY + HOUR, { ms: DAY }),
+    rule("off", "social", TODAY + HOUR + MIN, { ms: DAY, d: "laptop" }), // the other device's is another change
+    rule("delete", "gone", TODAY + 2 * HOUR),
+    tried("phone", "reddit.com", TODAY + 3 * HOUR),
+  ]);
+  const data = compute({ events, blocks, now: NOW, zone: ZONE }, { range: "today" });
+  assert.deepEqual(data.timeline[0].rows.map((r) => [r.t, r.what, r.dev, r.blocks, r.name]), [
+    ["blocked", undefined, "phone", ["social"], "reddit.com"],
+    ["rule", "delete", "phone", [], "Feeds"], // its block is gone: the name it had
+    ["rule", "off", "laptop", ["social"], "Feeds"],
+    ["rule", "off", "phone", ["social"], "Feeds"],
+  ]);
+  assert.equal(data.figures.tries, 1);
+  const one = compute({ events, blocks, now: NOW, zone: ZONE }, { range: "today", block: "social", device: "laptop" });
+  assert.deepEqual(one.timeline[0].rows.map((r) => [r.t, r.dev]), [["rule", "laptop"]]);
+});
+
+test("each day's use goes against that day's own limit (I65)", () => {
+  const TODAY_DAY = dayOf(ZONE, NOW); // a Wednesday
+  const of = (b) => normalizeBlocks([{ id: "yt", name: "YouTube", dailyAllowanceMs: 30 * MIN, ...b }])[0];
+  const record = { "phone-1": { [TODAY]: 25 * MIN, [TODAY - DAY]: 35 * MIN } };
+  const range = { zone: ZONE, first: TODAY_DAY - 6, today: TODAY_DAY };
+  const tuesday = limitUse(record, of({ limitByDay: { 2: 60 * MIN } }), range);
+  assert.deepEqual([tuesday.allowance, tuesday.daily, tuesday.over], [90 * MIN, 45 * MIN, 0]);
+  const down = limitUse(record, of({ stepDown: { toMs: 10 * MIN, stepMs: 10 * MIN, fromDay: TODAY_DAY - 7 } }), range);
+  assert.deepEqual([down.allowance, down.over], [50 * MIN, 2], "20 min from today, 30 before");
+  assert.equal(limitUse({}, of({ limitByDay: { 3: 20 * MIN } }), range).daily, 20 * MIN, "today's, with no day of it kept");
+  // The laptop's /api/history says the everyday minutes as dailyMs too.
+  assert.equal(normalizeBlocks([{ id: "x", dailyMs: 5 * MIN, limitByDay: { 3: 9 * MIN } }])[0].limitOn(TODAY_DAY), 9 * MIN);
+  // What yesterday left is today's alone.
+  const input = { events: [], blocks: [of({})], limits: { yt: record }, now: NOW, zone: ZONE, limitToday: { yt: 40 * MIN } };
+  assert.equal(compute(input, { range: "today" }).perBlock[0].limit.daily, 40 * MIN);
+  assert.equal(compute(input, { range: "week" }).perBlock[0].limit.daily, 35 * MIN);
 });
 
 test("a history day's head: its tries by block, unlocks and their time, minutes bought", () => {
