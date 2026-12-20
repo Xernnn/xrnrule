@@ -282,7 +282,7 @@ lấy bên đó (kể cả xóa — nên credit đã dùng ở máy kia không s
 | `emergencyLog` | hợp, không bao giờ bớt (I40) |
 | `loosenLog` | theo khóa, ba chiều: mục không bao giờ đổi, chỉ thêm, hay bị máy nào cũng bỏ khi quá 7 ngày (I62) |
 | `carry` | theo block: ngày lớn hơn (ngày chưa bắt đầu ở đây thua); cùng ngày → số nhỏ hơn (I65). Block đã mất hay không còn mang phút sang thì bỏ |
-| allowance, phần mới | bản ghi mang theo phút từng target (`targets`, I64) và phút nghỉ dần (`windStartWall`, `windMs`, I66). Bằng `ms` và số lần mở thì so tiếp tổng `targets`, rồi lần nghỉ dần muộn hơn, rồi `windMs`: các số này chỉ tăng trong ngày, nên hai máy luôn chọn cùng một bản và các vòng dừng lại |
+| allowance, phần mới | bản ghi mang theo phút từng target (`targets`, I64) và phút nghỉ dần (`windStartWall`, `windMs`, I66). Bằng `ms` và số lần mở thì so tiếp tổng `targets`, rồi lần nghỉ dần muộn hơn, rồi `windMs`: các số này chỉ tăng trong ngày, nên hai máy luôn chọn cùng một bản và các vòng dừng lại. Target mở ra mà chưa tốn phút nào (0 ms) không được chiếu; hai bản vẫn bằng nhau mọi số mà khác `targets` thì lấy theo thứ tự chữ của `targets`, để máy nào cũng chọn cùng một bản |
 | `zones` | theo thiết bị: `atWall` muộn hơn; không bao giờ bớt, nên máy mất world lấy lại múi giờ của nó (I54) |
 
 **Khóa giữ cả thay đổi một bên** (I39). Dữ liệu của laptop và bản trên server sửa tay được (dừng

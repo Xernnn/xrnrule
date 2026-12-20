@@ -114,13 +114,15 @@ data class SharedState(
                 // I64, I66: these too only grow in a day, and go on past a limit that stops the rest.
                 .thenBy { it.targets.values.sum() }.thenBy { it.windStartWall }.thenBy { it.windMs }
                 .thenBy { it.atWall }
+                // What's left is no newer either way, but every device has to take the same one, or they write in turn for good.
+                .thenBy { it.targets.toSortedMap().toString() }
 
         /** This device's own report of its use of [block]'s limit, with progress [p] (I19, I32, I44). */
         fun ownUse(world: World, block: Block, p: HabitProgress): AllowanceUse {
             val run = world.runs[p.blockId]
             return AllowanceUse(
                 p.windowStart, p.limitUsed(block), run, run?.lastActiveWall ?: 0, p.opens,
-                targets = p.targetMs, windStartWall = p.windStartWall, windMs = p.windMs,
+                targets = p.targetMs.filterValues { it > 0 }, windStartWall = p.windStartWall, windMs = p.windMs,
             )
         }
 

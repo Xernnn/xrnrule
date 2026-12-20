@@ -1225,6 +1225,24 @@ class RulesThatStayTest {
     }
 
     @Test
+    fun aTargetOpenedForNoTimeDoesNotKeepTheDevicesWriting() {
+        val (phone, laptop, server) = pair(social)
+        phone.on(BlockEvent.ForegroundChanged("browser", "reddit.com"))
+        phone.on(BlockEvent.ForegroundChanged("com.launcher"))
+        assertEquals(emptyMap<String, Long>(), SharedState.of(phone.world).allowance.getValue("b").getValue("phone").targets)
+        settle(server, phone, laptop)
+        // Nor does a copy that has it as 0, or the same minutes on other targets: both devices take the same one.
+        val use = server.state.allowance.getValue("b").getValue("phone")
+        for ((one, other) in listOf(
+            use to use.copy(targets = mapOf("site:x.com" to 0L)),
+            use.copy(targets = mapOf("site:x.com" to min, "site:reddit.com" to 2 * min)) to use.copy(targets = mapOf("site:x.com" to 2 * min, "site:reddit.com" to min)),
+        )) {
+            val newer = SharedState.newerUse(at(23, 59))
+            assertEquals(listOf(one, other).maxWith(newer), listOf(other, one).maxWith(newer))
+        }
+    }
+
+    @Test
     fun useInBothPlacesKeepsEachDevicesNewer() {
         // An older device gave a block of caps daily minutes: it counts there, and the rest comes from the base.
         val caps = checklistBlock("b").copy(targetSites = setOf("reddit.com"), caps = listOf(TargetCap(5 * min, sites = setOf("reddit.com"))))
