@@ -19,6 +19,14 @@ self.Xrn = (() => {
   const MAX_RULES = 999;
   /** How long xrnrule may be gone before everything with a rule is blocked (I48). */
   const FAIL_CLOSED_MS = 60_000;
+  /** How long a page stays greyed and paused before the block page, even if it ignores the leave (plan #26). */
+  const BLOCK_PAUSE_MS = 3_000;
+  /** Last minute: the page is greyed so the countdown is hard to miss (plan #26). */
+  const GREY_MS = 60_000;
+  /** I71 / I72: caps on what a focused beat may say about channels and the playing video. */
+  const MAX_CHANNELS = 8;
+  const MAX_CHANNEL_CHARS = 64;
+  const MAX_VIDEO_KEY = 300;
   /**
    * How long a call to xrnrule may take before it counts as not answered. It answers on the same
    * device within milliseconds; one that takes the call and never answers (stopped, or hung) is
@@ -101,7 +109,10 @@ self.Xrn = (() => {
   function redirectRules(rules, page, ownPage, base, engine) {
     const out = [];
     const add = (rule) => { if (out.length < MAX_RULES) out.push({ id: base + out.length, ...rule }); };
-    const local = (rules?.blocked ?? []).some((r) => LOCAL_HOSTS.some((h) => matches(h, hostPart(r.domain))));
+    const blocked = rules?.blocked ?? [];
+    const all = !!rules?.all;
+    const allExcept = rules?.allExcept || [];
+    const local = all || blocked.some((r) => LOCAL_HOSTS.some((h) => matches(h, hostPart(r.domain))));
     if (engine && local) {
       const port = new URL(engine).port;
       add({
@@ -124,7 +135,27 @@ self.Xrn = (() => {
         ...(hosts.length ? { excludedRequestDomains: hosts } : {}),
       };
     };
-    for (const r of rules?.blocked ?? []) {
+    // I70: every site but [allExcept] and the engine's own pages.
+    if (all) {
+      const hosts = allExcept.filter((e) => !e.includes("/"));
+      add({
+        priority: 1,
+        action: { type: "redirect", redirect: { regexSubstitution: blockUrl(page, ownPage, "*", "\\0") } },
+        condition: {
+          regexFilter: "^https?://.*",
+          resourceTypes: ["main_frame"],
+          ...(hosts.length ? { excludedRequestDomains: hosts } : {}),
+        },
+      });
+      for (const e of allExcept.filter((x) => x.includes("/"))) {
+        add({
+          priority: 2,
+          action: { type: "allow" },
+          condition: { regexFilter: urlPattern(e), requestDomains: [hostPart(e)], resourceTypes: ["main_frame", "sub_frame"] },
+        });
+      }
+    }
+    for (const r of blocked) {
       add({
         priority: 1,
         // \\0 is the whole URL asked for: the block page goes back there once the site opens.
@@ -139,7 +170,7 @@ self.Xrn = (() => {
         });
       }
     }
-    for (const r of rules?.blocked ?? []) {
+    for (const r of blocked) {
       add({ priority: 1, action: { type: "block" }, condition: { ...where(r), resourceTypes: ["sub_frame"] } });
     }
     return out;
@@ -148,7 +179,7 @@ self.Xrn = (() => {
   /**
    * I48: the rule list once xrnrule has been gone a minute: every site with a rule (`watched`),
    * and still whatever it last said was blocked, which a list from an older xrnrule may leave out.
-   * A domain on both keeps only the exceptions both give it.
+   * A domain on both keeps only the exceptions both give it. I70: with [watchedAll], every site.
    */
   function failClosed(rules) {
     if (!rules) return rules;
@@ -158,13 +189,53 @@ self.Xrn = (() => {
       const was = byDomain.get(r.domain);
       byDomain.set(r.domain, { domain: r.domain, except: was ? was.except.filter((e) => except.includes(e)) : except });
     }
-    return { ...rules, blocked: [...byDomain.values()] };
+    const watchedAll = rules.watchedAll;
+    return {
+      ...rules,
+      blocked: [...byDomain.values()],
+      all: !!(rules.all || watchedAll),
+      allExcept: watchedAll ? (watchedAll.except || []) : (rules.allExcept || []),
+    };
   }
 
   /** The rule blocking [host] in the engine's last rule list, or null: a domain matches and none of its exceptions. */
   function blockedBy(rules, host) {
     if (!rules || !host) return null;
-    return (rules.blocked || []).find((r) => matches(host, r.domain) && !(r.except || []).some((e) => matches(host, e))) || null;
+    const named = (rules.blocked || []).find((r) => matches(host, r.domain) && !(r.except || []).some((e) => matches(host, e)));
+    if (named) return named;
+    // I70: every site but allExcept and the engine's own pages (127.0.0.1 / localhost).
+    if (rules.all) {
+      const h = hostPart(host);
+      if (LOCAL_HOSTS.includes(h)) return null;
+      if ((rules.allExcept || []).some((e) => matches(host, e))) return null;
+      return { domain: "*", except: rules.allExcept || [] };
+    }
+    return null;
+  }
+
+  /**
+   * I71: channel keys from xrntube's mark on the page (`data-xrntube-channels`), capped as the
+   * heartbeat protocol allows. Empty when the mark is missing or too long.
+   */
+  function pageChannels(raw) {
+    if (typeof raw !== "string" || !raw) return [];
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length > MAX_CHANNELS) return [];
+    return parts.filter((p) => p.length <= MAX_CHANNEL_CHARS).slice(0, MAX_CHANNELS);
+  }
+
+  /**
+   * I72: the playing <video>'s remaining time at the current playback rate, or null. [key] is the
+   * page's video id when known; without one the beat says nothing about a video.
+   */
+  function pageVideo(media, key) {
+    if (!key || typeof key !== "string" || key.length > MAX_VIDEO_KEY) return null;
+    const v = media?.find?.((m) => m && !m.paused && !m.ended && Number.isFinite(m.duration) && m.duration > 0);
+    if (!v) return null;
+    const rate = v.playbackRate > 0 ? v.playbackRate : 1;
+    const leftMs = Math.max(0, ((v.duration - v.currentTime) / rate) * 1000);
+    if (!Number.isFinite(leftMs)) return null;
+    return { key: key.slice(0, MAX_VIDEO_KEY), leftMs: Math.round(leftMs) };
   }
 
   /**
@@ -270,5 +341,11 @@ self.Xrn = (() => {
     }
   }
 
-  return { DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl, mmss, warning };
+  return {
+    DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, STRONG_MS, LAST_MS, GREY_MS, BLOCK_PAUSE_MS,
+    MAX_CHANNELS, MAX_CHANNEL_CHARS, MAX_VIDEO_KEY,
+    strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS,
+    hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, pageChannels, pageVideo,
+    onEngine, enginePage, pairKeyIn, signature, blockUrl, mmss, warning,
+  };
 })();

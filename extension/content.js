@@ -57,11 +57,19 @@
    * (I47): an inner frame's player or WebAudio, which this script can't see.
    */
   let tabSounding = false;
+  let leaving = false;
   try {
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg?.type !== "audible") return;
-      tabSounding = !!msg.audible;
-      beat();
+    chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+      if (msg?.type === "audible") {
+        tabSounding = !!msg.audible;
+        beat();
+        return;
+      }
+      // Plan #26: grey for [ms], then answer so the background can move the tab.
+      if (msg?.type === "pauseBeforeBlock") {
+        pauseBeforeLeave(msg.ms ?? X.BLOCK_PAUSE_MS).then(() => reply({ ok: true }));
+        return true;
+      }
     });
   } catch {} // orphaned: send() stops this copy
 
@@ -69,19 +77,35 @@
   const sounding = () => tabSounding || [...document.querySelectorAll("video, audio")]
     .some((m) => !m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 2);
 
+  /** I71 / I72: what a focused beat may add, from xrntube's mark and the playing <video>. */
+  function beatExtras(front) {
+    if (!front) return {};
+    const extras = {
+      channels: X.pageChannels(document.documentElement?.getAttribute?.("data-xrntube-channels") || ""),
+    };
+    const media = [...document.querySelectorAll("video")];
+    const search = typeof location.search === "string" ? location.search : "";
+    const path = typeof location.pathname === "string" ? location.pathname : "";
+    const id = (search.match(/[?&]v=([\w-]{11})/) || path.match(/\/(?:shorts|live|embed|v)\/([\w-]{11})/) || [])[1];
+    const video = X.pageVideo(media, id || null);
+    extras.video = video; // null clears a previous video on the daemon
+    return extras;
+  }
+
   /**
    * A page out of sight says nothing, unless it's playing: that's use like any other (I47), and
    * if the site gets blocked this is what stops it. Sound also keeps its timers running.
    */
   async function beat() {
-    if (stopped) return;
+    if (stopped || leaving) return;
     const front = inFront();
     const playing = !front && sounding();
     if ((embedded || document.visibilityState !== "visible") && !playing) return;
-    handle(await send({ type: "beat", host: X.locationOf(location.href), focused: front, playing }));
+    const msg = { type: "beat", host: X.locationOf(location.href), focused: front, playing, ...beatExtras(front) };
+    handle(await send(msg));
   }
 
-  function handle(v) {
+  async function handle(v) {
     if (!v || stopped) return;
     if (v.engine) {
       // One of xrnrule's own pages (its page, the block page it serves): nothing to say or draw.
@@ -92,9 +116,10 @@
     if (v.blocked) {
       // Not stopped here: a page can refuse to go (beforeunload, "Stay on page"), and then this
       // copy must beat on and send it off again, or it would never be counted or blocked again.
-      // What it plays stops meanwhile.
+      // What it plays stops meanwhile. Plan #26: grey for 3 s first.
       clearTimeout(deadline);
       for (const m of document.querySelectorAll("video, audio")) m.pause();
+      await pauseBeforeLeave(X.BLOCK_PAUSE_MS);
       location.replace(X.blockUrl(v.page, OWN_PAGE, v.site || X.locationOf(location.href), location.href));
       return;
     }
@@ -115,6 +140,18 @@
     }
     paint();
     warn();
+  }
+
+  /** Grey the page for [ms] (and stop media). Resolves when the pause is over. */
+  function pauseBeforeLeave(ms) {
+    leaving = true;
+    for (const m of document.querySelectorAll("video, audio")) m.pause();
+    setGrey(true);
+    return new Promise((resolve) => setTimeout(() => {
+      setGrey(false);
+      leaving = false;
+      resolve();
+    }, Math.max(0, ms | 0)));
   }
 
   /** What's left now: use-kinds run down while the page is in front, the rest by the clock. */
@@ -193,6 +230,11 @@
     .crit .dot { background: #e2705a; }
     .t { font-weight: 600; font-size: 12.5px; }
     .lbl { font-size: 10.5px; opacity: .65; }
+    .grey {
+      display: none; position: fixed; inset: 0; z-index: 2147483646;
+      background: rgba(0,0,0,.55); pointer-events: none;
+    }
+    .grey.on { display: block; }
   `;
 
   function ensureShadow() {
@@ -206,9 +248,17 @@
     shadow = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = CSS;
-    shadow.append(style, el("div", "toast"), el("div", "clock"));
+    shadow.append(style, el("div", "toast"), el("div", "clock"), el("div", "grey"));
     root.appendChild(host);
     return shadow;
+  }
+
+  /** Plan #26: grey the page for the last minute, and while pausing before the block page. */
+  function setGrey(on) {
+    if (!on && !host) return; // don't load fonts just to clear a grey that was never drawn
+    const sh = ensureShadow();
+    if (!sh) return;
+    sh.querySelector(".grey").className = on ? "grey on" : "grey";
   }
 
   function el(tag, cls, text) {
@@ -239,6 +289,8 @@
   function paint() {
     const left = leftNow();
     const show = base?.showClock && left != null && !document.fullscreenElement;
+    // Plan #26: grey the page through the last minute so the countdown is hard to miss.
+    if (!leaving) setGrey(left != null && left <= X.GREY_MS && inFront());
     if (!show && !host) return;
     const sh = ensureShadow();
     if (!sh) return;

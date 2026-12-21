@@ -45,6 +45,33 @@ test("a minute without xrnrule blocks every rule's site and still what it said w
   assert.equal(X.failClosed(null), null);
 });
 
+test("I70: every site but allExcept, and watchedAll while xrnrule is gone", () => {
+  const rules = { v: "2", blocked: [], all: true, allExcept: ["docs.example.org"], watchedAll: { domain: "*", except: ["docs.example.org"] } };
+  assert.ok(X.blockedBy(rules, "news.example.com"));
+  assert.equal(X.blockedBy(rules, "docs.example.org"), null);
+  assert.equal(X.blockedBy(rules, "127.0.0.1"), null);
+  const closed = X.failClosed({ v: "2", blocked: [], watched: [], watchedAll: { domain: "*", except: ["maps.example.org"] } });
+  assert.equal(closed.all, true);
+  assert.deepEqual(closed.allExcept, ["maps.example.org"]);
+  assert.ok(X.blockedBy(closed, "news.example.com"));
+  assert.equal(X.blockedBy(closed, "maps.example.org"), null);
+  const out = X.redirectRules(rules, null, "own.html", 1000);
+  assert.equal(out[0].condition.regexFilter, "^https?://.*");
+  assert.deepEqual([...out[0].condition.excludedRequestDomains], ["docs.example.org"]);
+});
+
+test("pageChannels and pageVideo honour the heartbeat caps", () => {
+  assert.equal(JSON.stringify(X.pageChannels("@calm UCabcdefghijklmnopqrstuv")), JSON.stringify(["@calm", "UCabcdefghijklmnopqrstuv"]));
+  assert.equal(JSON.stringify(X.pageChannels("")), "[]");
+  assert.equal(JSON.stringify(X.pageChannels(["a", "b", "c", "d", "e", "f", "g", "h", "i"].join(" "))), "[]");
+  const playing = { paused: false, ended: false, duration: 100, currentTime: 40, playbackRate: 2 };
+  assert.equal(JSON.stringify(X.pageVideo([playing], "abcdefghijk")), JSON.stringify({ key: "abcdefghijk", leftMs: 30_000 }));
+  assert.equal(X.pageVideo([playing], null), null);
+  assert.equal(X.pageVideo([{ ...playing, paused: true }], "abcdefghijk"), null);
+  assert.equal(X.GREY_MS, 60_000);
+  assert.equal(X.BLOCK_PAUSE_MS, 3_000);
+});
+
 test("locationOf keeps the path, without query, case or trailing slash", () => {
   assert.equal(X.locationOf("https://www.YouTube.com/Shorts/?x=1#y"), "youtube.com/shorts");
   assert.equal(X.locationOf("https://m.youtube.com/watch?v=1"), "m.youtube.com/watch");

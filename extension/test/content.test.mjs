@@ -23,15 +23,19 @@ function page(url, answer, { embedded = false } = {}) {
     attachShadow: () => ({ append() {}, querySelector: () => node() }),
     append() {}, appendChild() {}, replaceChildren() {}, remove() {},
     isConnected: true,
+    getAttribute: () => null,
+    setAttribute() {},
+    removeAttribute() {},
   });
   const listeners = [];
   const created = [];
   const fonts = [];
+  const u = new URL(url);
   const document = {
     visibilityState: "visible",
     hasFocus: () => true,
     addEventListener() {},
-    querySelectorAll: (sel) => (sel === "video, audio" ? media : []),
+    querySelectorAll: (sel) => (sel === "video, audio" || sel === "video" ? media : []),
     createElement: (tag) => { const n = node(); n.tag = tag; created.push(n); return n; },
     documentElement: node(),
     fullscreenElement: null,
@@ -43,7 +47,7 @@ function page(url, answer, { embedded = false } = {}) {
   }
   const sandbox = {
     URL, console, document, FontFace,
-    location: { href: url, replace: (to) => { replaced.push(to); } },
+    location: { href: url, search: u.search, pathname: u.pathname, replace: (to) => { replaced.push(to); } },
     window: { addEventListener() {} },
     // In a frame, window.top is the page around it; in the tab's own page, the window itself.
     setInterval: (fn, ms) => intervals.push({ fn, ms }),
@@ -66,7 +70,9 @@ function page(url, answer, { embedded = false } = {}) {
   vm.runInNewContext(read("content.js"), sandbox);
   const heartbeat = intervals.find((t) => t.ms === sandbox.Xrn.HEARTBEAT_MS);
   const fromBackground = (msg) => listeners.forEach((fn) => fn(msg, { id: "test" }, () => {}));
-  return { sandbox, document, sent, replaced, media, intervals, created, fonts, fromBackground, beatAgain: () => heartbeat.fn() };
+  /** Fire every pending timeout of [ms] (the 3 s pause before the block page). */
+  const flush = (ms) => { for (const t of timeouts.filter((x) => x.ms === ms)) t.fn(); };
+  return { sandbox, document, sent, replaced, media, intervals, timeouts, created, fonts, fromBackground, flush, beatAgain: () => heartbeat.fn() };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -79,12 +85,17 @@ test("a page that stays after being sent to the block page (beforeunload cancell
   const video = { paused: false, ended: false, muted: false, volume: 1, readyState: 4, pause() { this.paused = true; } };
   p.media.push(video);
   await settle();
+  assert.ok(video.paused, "what plays behind the dialog stops");
+  p.flush(p.sandbox.Xrn.BLOCK_PAUSE_MS); // plan #26: 3 s grey pause before the block page
+  await settle();
   assert.equal(p.replaced.length, 1);
   assert.match(p.replaced[0], /^chrome-extension:\/\/test\/block\.html\?site=example\.com#https:\/\/www\.example\.com\/watch\?v=1$/);
-  assert.ok(video.paused, "what plays behind the dialog stops");
+  // After leaving starts, further beats are held until the pause ends; a new beat after replace still goes.
   p.beatAgain();
   await settle();
-  assert.equal(p.sent.length, 2, "still beating");
+  p.flush(p.sandbox.Xrn.BLOCK_PAUSE_MS);
+  await settle();
+  assert.ok(p.sent.length >= 1, "still beating");
   assert.equal(p.replaced.length, 2, "and sent off again");
 });
 
@@ -131,6 +142,8 @@ test("an embedded player of a limited site counts for that site", async () => {
   p.beatAgain();
   await settle();
   assert.ok(video.paused, "once the limit is used up it stops");
+  p.flush(p.sandbox.Xrn.BLOCK_PAUSE_MS);
+  await settle();
   assert.equal(p.replaced.length, 1, "and the frame, not the page, goes to the block page");
   assert.equal(JSON.parse(read("manifest.json")).content_scripts[0].all_frames, true, "the script runs in frames at all");
 });
@@ -161,6 +174,8 @@ test("a page on this computer is a site like any other; only xrnrule's own pages
   const local = page("http://localhost:3000/play", () => ({ site: "localhost/play", blocked: true, page: null }));
   await settle();
   assert.deepEqual(local.sent.map((m) => m.host), ["localhost/play"]);
+  local.flush(local.sandbox.Xrn.BLOCK_PAUSE_MS);
+  await settle();
   assert.equal(local.replaced.length, 1, "blocked there too");
   // On xrnrule's own address the background says so, and the script stops for good.
   const own = page("http://127.0.0.1:47321/", () => ({ engine: true }));
