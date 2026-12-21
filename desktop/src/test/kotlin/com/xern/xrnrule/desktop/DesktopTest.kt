@@ -15,10 +15,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -72,6 +74,49 @@ class DesktopTest {
         // The focused tab loses focus: nothing site-wise is in front any more.
         fg.onHeartbeat(Foreground.Heartbeat(host = "www.youtube.com", focused = false))
         assertEquals("helium-browser" to null, fg.current())
+    }
+
+    /** I71 / I72: a focused page's channels and video ride with the heartbeat; a tab switch says neither. */
+    @Test
+    fun focusedBeatCarriesChannelsAndVideo() {
+        val clock = TestClock()
+        val store = Store(BlockEngine(), NoPersist, clock, CoroutineScope(Dispatchers.Unconfined))
+        val fg = Foreground(store)
+        fg.active = AppWindow("helium-browser", "helium", 10)
+        val json = Json { ignoreUnknownKeys = true }
+        fg.onHeartbeat(
+            Foreground.Heartbeat(
+                host = "www.youtube.com",
+                focused = true,
+                channels = json.parseToJsonElement("""["@Calm"]"""),
+                video = json.parseToJsonElement("""{"key":"abcdefghijk","leftMs":90000}"""),
+            ),
+        )
+        assertEquals("helium-browser" to "youtube.com", fg.current())
+        assertEquals(setOf("@calm"), fg.sentChannels)
+        assertEquals("abcdefghijk", fg.sentVideo?.key)
+        // Same video, end moved <5 s: quiet.
+        clock.mono += 1_000
+        fg.onHeartbeat(
+            Foreground.Heartbeat(
+                host = "www.youtube.com",
+                focused = true,
+                channels = json.parseToJsonElement("""["@Calm"]"""),
+                video = json.parseToJsonElement("""{"key":"abcdefghijk","leftMs":89000}"""),
+            ),
+        )
+        assertEquals("abcdefghijk", fg.sentVideo?.key)
+        // Video gone.
+        clock.mono += 1_000
+        fg.onHeartbeat(
+            Foreground.Heartbeat(
+                host = "www.youtube.com",
+                focused = true,
+                channels = json.parseToJsonElement("""[]"""),
+                video = json.parseToJsonElement("null"),
+            ),
+        )
+        assertNull(fg.sentVideo)
     }
 
     /** Screen time as [Foreground] tells it: the app in front, and the site unless a block page or private. */

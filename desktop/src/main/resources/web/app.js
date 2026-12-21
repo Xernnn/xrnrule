@@ -561,8 +561,21 @@ function strictBody(b) {
  */
 function sideAction(b) {
   if (b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection) {
-    return h("button", { class: "btn primary act", type: "button", "data-key": `redeem:${b.id}`, title: `Open for ${min(b.unlockMs)} min`, onclick: () => act({ type: "redeem", blockId: b.id }) },
+    const open = h("button", { class: "btn primary act", type: "button", "data-key": `redeem:${b.id}`, title: `Open for ${min(b.unlockMs)} min`, onclick: () => act({ type: "redeem", blockId: b.id }) },
       icon("lockOpen"), `Open ${min(b.unlockMs)} min`);
+    // I74: Save beside Open when the block banks for the weekend.
+    if (b.bank && b.bankSaveMs > 0) {
+      return h("div", { class: "acts" },
+        open,
+        h("button", { class: "btn outline act", type: "button", "data-key": `save:${b.id}`, title: `Save ${min(b.bankSaveMs)} min for the weekend`, onclick: () => act({ type: "saveCredit", blockId: b.id }) },
+          icon("moreTime"), `Save ${min(b.bankSaveMs)} min`));
+    }
+    return open;
+  }
+  // I74: Open what was saved, on Saturday or Sunday.
+  if (b.mode === "HABIT" && b.bank && b.bankOpenMs > 0) {
+    return h("button", { class: "btn primary act", type: "button", "data-key": `bank:${b.id}`, title: `Open ${min(b.bankOpenMs)} min from what you saved`, onclick: () => act({ type: "openBank", blockId: b.id }) },
+      icon("lockOpen"), `Open saved ${min(b.bankOpenMs)} min`);
   }
   // I63: a week of only watching is enough to go by.
   if (b.watchSinceWall && Date.now() + clockOffset - b.watchSinceWall >= WATCH_DAYS * DAY_MS && !onBlockPage) {
@@ -767,6 +780,7 @@ async function openForm(b, fill = null, replaces = null) {
   message = "";
   const hours = { days: [1, 2, 3, 4, 5, 6, 7], startMin: 540, endMin: 1020, moreWindows: [] };
   const base = { limitOn: false, habitFirst: false, hoursOn: false, hoursAllDay: false, hours, checklist: true, timer: false, combineOr: false, timerMin: 30, unlockMin: 5, selfPaced: true, devices: "BOTH", dailyOn: true, allowanceMin: 30, rowOn: false, rowMin: 15, rowBreakMin: 15, opensOn: false, opensPerDay: 3, openWaitOn: false, openWaitS: 5, perDevice: false, lockdownMin: 60, days: [1, 2, 3, 4, 5], startMin: 540, endMin: 1020, moreWindows: [], allDay: false,
+    everything: false, freeChannelsText: "", finishVideoOn: false, finishVideoMin: 5, followFocus: false, followBed: false, bank: false, moreEarn: false,
     byDayOn: false, byDay: {}, stepOn: false, stepBy: 5, stepTo: 15, carryHalf: false, capsOn: false, caps: [], windDownOn: false, windDownMin: 10, watch: false,
     lockOn: false, lockAllDay: false, lock: { days: [1, 2, 3, 4, 5, 6, 7], startMin: 1260, endMin: 420, moreWindows: [] }, moreLimit: false, moreRest: false };
   form = b
@@ -825,6 +839,14 @@ async function openForm(b, fill = null, replaces = null) {
         openWaitS: b.openWaitS || 5,
         perDevice: b.perDevice,
         lockdownMin: min(b.lockdownMs) || 60,
+        everything: !!b.everything,
+        freeChannelsText: (b.freeChannels ?? []).join("\n"),
+        finishVideoOn: (b.finishVideoMs ?? 0) > 0,
+        finishVideoMin: min(b.finishVideoMs) || 5,
+        followFocus: !!b.followFocus,
+        followBed: !!b.followBed,
+        bank: !!b.bank,
+        moreEarn: !!b.everything || (b.freeChannels ?? []).length > 0 || (b.finishVideoMs ?? 0) > 0 || !!b.followFocus || !!b.followBed || !!b.bank,
         days: b.scheduleDays.length ? b.scheduleDays : base.days,
         startMin: b.scheduleStart ?? base.startMin,
         endMin: b.scheduleEnd ?? base.endMin,
@@ -923,11 +945,15 @@ function buildForm(b) {
           a.name, h("small", {}, a.id))));
   };
   drawList();
+  const everythingCheck = h("label", { class: "check" },
+    h("input", { type: "checkbox", checked: !!d.everything, onchange: (e) => { d.everything = e.target.checked; if (d.everything) { form.apps = new Set(); form.sitesText = ""; drawCaps(); } rebuildForm(); } }),
+    "Everything except a list");
   const targetsGroup = group("What to block",
-    h("input", { type: "search", placeholder: "Find a laptop app", value: form.filter, oninput: (e) => { form.filter = e.target.value; drawList(); } }),
-    list,
-    field("Websites", h("textarea", { value: form.sitesText, placeholder: "youtube.com\nreddit.com", oninput: (e) => (form.sitesText = e.target.value), onchange: () => drawCaps() })),
-    field("Leave these alone", h("textarea", { class: "short", value: form.exceptText, placeholder: "music.youtube.com", oninput: (e) => (form.exceptText = e.target.value) })),
+    everythingCheck,
+    !d.everything && h("input", { type: "search", placeholder: "Find a laptop app", value: form.filter, oninput: (e) => { form.filter = e.target.value; drawList(); } }),
+    !d.everything && list,
+    !d.everything && field("Websites", h("textarea", { value: form.sitesText, placeholder: "youtube.com\nreddit.com", oninput: (e) => (form.sitesText = e.target.value), onchange: () => drawCaps() })),
+    field(d.everything ? "Except these sites" : "Leave these alone", h("textarea", { class: "short", value: form.exceptText, placeholder: "music.youtube.com", oninput: (e) => (form.exceptText = e.target.value) })),
     (b?.phoneApps > 0 || b?.kinds?.length > 0) && h("div", { class: "note" },
       `+ ${[b.phoneApps > 0 && `${b.phoneApps} phone app${b.phoneApps === 1 ? "" : "s"}`, b.kinds?.length > 0 && kindNames(b.kinds)].filter(Boolean).join(" · ")}`),
     field("Blocks on", seg("devices", [["BOTH", "Both"], ["PHONE", "Phone"], ["LAPTOP", "Laptop"]])));
@@ -1026,6 +1052,15 @@ function buildForm(b) {
     locksNote.textContent = until ? `Locks now, until ${until}` : "";
   };
   drawLocks();
+  const limited = mode === "ALLOWANCE" || (mode === "HABIT" && d.limitOn);
+  const earnSet = group(null, more("moreEarn", () => [
+    field("Free channels", h("textarea", { class: "short", value: d.freeChannelsText, placeholder: "@handle or UC…", oninput: (e) => (d.freeChannelsText = e.target.value) })),
+    limited && check("finishVideoOn", "Finish the video"),
+    limited && d.finishVideoOn && field("Minutes left to finish", number("finishVideoMin")),
+    mode !== "LOCKDOWN" && check("followFocus", "Focus events"),
+    mode !== "LOCKDOWN" && check("followBed", "Bedtime"),
+    mode === "HABIT" && check("bank", "Save for the weekend"),
+  ]));
   const restSet = group(null, more("moreRest", () => [
     hasHours && check("windDownOn", "Wind down first"),
     hasHours && d.windDownOn && field("Minutes in the first hour", number("windDownMin")),
@@ -1044,11 +1079,17 @@ function buildForm(b) {
     const linkList = !isNew ? null : Array.isArray(habits)
       ? h("div", { class: "applist short" }, habits.length ? habits.map((x) => {
         const on = d.linked.has(x.uuid);
-        return h("label", {},
-          h("input", { type: "checkbox", checked: on, onchange: (e) => { e.target.checked ? d.linked.set(x.uuid, { uuid: x.uuid, name: x.name, yesterday: false }) : d.linked.delete(x.uuid); rebuildForm(); } }),
-          h("img", { class: "favicon", src: "/xrnloop.svg", alt: "" }),
-          x.name,
-          on && h("small", {}, h("label", { class: "check inline" }, h("input", { type: "checkbox", class: "pick", checked: d.linked.get(x.uuid).yesterday, onchange: (e) => (d.linked.get(x.uuid).yesterday = e.target.checked) }), "yesterday's tick")));
+        const link = on && d.linked.get(x.uuid);
+        return h("div", { class: "link-habit" },
+          h("label", {},
+            h("input", { type: "checkbox", checked: on, onchange: (e) => { e.target.checked ? d.linked.set(x.uuid, { uuid: x.uuid, name: x.name, yesterday: false, unitAmount: 0 }) : d.linked.delete(x.uuid); rebuildForm(); } }),
+            h("img", { class: "favicon", src: "/xrnloop.svg", alt: "" }),
+            x.name),
+          on && h("small", {}, h("label", { class: "check inline" }, h("input", { type: "checkbox", class: "pick", checked: link.yesterday, onchange: (e) => (link.yesterday = e.target.checked) }), "yesterday's tick")),
+          // I73: an amount habit may ask for its own amount per unlock.
+          on && x.numerical && h("label", { class: "inline unit" }, "Every",
+            h("input", { type: "number", class: "short", min: 0, step: 1, value: link.unitAmount > 0 ? link.unitAmount / 1000 : "", placeholder: x.unlockUnit > 0 ? String(x.unlockUnit / 1000) : "0",
+              oninput: (e) => { const n = Number(e.target.value); link.unitAmount = Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : 0; } })));
       }) : h("div", { class: "note" }, "No habits yet"))
       : h("div", { class: "note" }, habits?.error ?? (state?.syncConfigured ? "Loading…" : "Needs sync"));
     rules = group("How it unlocks",
@@ -1098,6 +1139,7 @@ function buildForm(b) {
       rules,
       limitSet,
       hoursSet,
+      earnSet,
       restSet,
       errorBox,
       h("div", { class: "form-foot" },
@@ -1126,9 +1168,15 @@ async function submitForm() {
     replaces: form.replaces ?? [],
     name: d.name,
     mode: formMode(),
-    desktopApps: [...form.apps],
-    sites: form.sitesText.split(/[\s,]+/).filter(Boolean),
+    desktopApps: d.everything ? [] : [...form.apps],
+    sites: d.everything ? [] : form.sitesText.split(/[\s,]+/).filter(Boolean),
     exceptSites: form.exceptText.split(/[\s,]+/).filter(Boolean),
+    everything: !!d.everything,
+    freeChannels: (d.freeChannelsText ?? "").split(/[\s,]+/).filter(Boolean),
+    finishVideoMin: d.finishVideoOn ? d.finishVideoMin : 0,
+    followFocus: !!d.followFocus,
+    followBed: !!d.followBed,
+    bank: !!d.bank,
     checklist: d.checklist,
     timer: d.timer,
     combineOr: d.combineOr,
@@ -1571,8 +1619,13 @@ function blockPageView() {
     still && (words ? words.left && h("p", {}, words.left) : sub?.why && h("p", {}, sub.why)),
     still && tries > 1 && h("p", { class: "tries" }, `${tries} tries today`));
   const buyable = still && sub && !sub.overrideRejection && !sub.overrideReadyAtWall;
+  // One better thing: cards due, else the next open habit (plan #25).
+  const better = still && state.better && (state.better.kind === "cards"
+    ? h("a", { class: "btn outline", href: state.better.href || (state.learnUrl ? `${state.learnUrl}#review` : "#"), target: "_blank", "data-key": "better" }, icon("task"), state.better.label)
+    : h("button", { class: "btn outline", type: "button", "data-key": "better", onclick: () => state.better.habitId && act({ type: "focus", habitId: state.better.habitId }) }, icon("task"), state.better.label));
   const way = still && h("section", { class: "way" },
     h("button", { class: "btn big leave", type: "button", "data-key": "leave", onclick: leaveBlockPage }, blockedApp ? "Close" : "Back"),
+    better,
     buyable && h("button", { class: "quiet", type: "button", "data-key": "buy", onclick: () => buy("begin") }, `Take ${min(state.settings.grantMs)} more minutes`),
     sub?.overrideRejection === "NONE_LEFT" && h("p", { class: "rule" }, "None left to buy today"));
   // Time holds these, so they have nothing to do here: only a habit gets its card.

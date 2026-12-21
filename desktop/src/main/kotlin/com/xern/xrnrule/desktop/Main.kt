@@ -57,12 +57,22 @@ fun main() = runBlocking {
     store.shield = enforcer
     val shared = SharedSyncClient(config, store, telemetry, scope, usage)
     val habits = HabitClient(config, store, scope)
+    val syncHttp = Http(config.user, config.password).takeIf { config.syncConfigured }
+    val outside = OutsideReads(
+        config,
+        http = {
+            syncHttp?.also { it.login(config.user, config.passwordNow() ?: config.password) }
+        },
+        dispatch = { store.dispatch(it) },
+        clock = { clock.nowMonotonicMs() },
+        scope = scope,
+    )
 
     // The blocked apps' and sites' logos: the laptop's own, and the phone's through the server.
     val siteIcons = SiteIconCache(File(config.dataDir, "site-icons"), scope)
     val laptopIcons = LaptopAppIcons()
     val serverIcons = ServerIcons(
-        File(config.dataDir, "server-icons"), config.ruleUrl, Http(config.user, config.password).takeIf { config.syncConfigured },
+        File(config.dataDir, "server-icons"), config.ruleUrl, syncHttp,
         store.world, { world -> ServerIcons.owned(world, siteIcons, laptopIcons) }, scope,
     )
 
@@ -71,10 +81,12 @@ fun main() = runBlocking {
         LocalServer(
             config, store, foreground, enforcer, shared, habits, siteIcons, telemetry,
             laptopIcons = laptopIcons, serverIcons = serverIcons, usage = usage, gate = gate, opener = notifier::openInBrowser,
+            outside = outside,
         ).start()
     }
     shared.start()
     habits.start()
+    outside.start()
     watchLateLogin(config, scope) {
         System.err.println("xrnrule-desktop: ${config.missingPasswordFile?.path} is there now; starting again to sync")
         exitProcess(0)
@@ -150,7 +162,7 @@ fun main() = runBlocking {
         }
         if (seconds % 30 == 0) {
             withContext(Dispatchers.IO) { clock.check() }
-            val missing = foreground.extensionMissing() && world.blocks.any { it.targetSites.isNotEmpty() }
+            val missing = foreground.extensionMissing() && world.blocks.any { it.hasSites }
             if (missing && !extensionAlerted) {
                 if (gate.refusedLately()) {
                     notifier.notify("Website blocking is off", "The xrnrule extension in this browser isn't paired with the laptop. Pair it in Settings on xrnrule's page.", urgent = true)

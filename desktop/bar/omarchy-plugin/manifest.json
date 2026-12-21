@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "@USER@.xrnrule",
+  "name": "xrnrule",
+  "version": "0.1.0",
+  "author": "@USER@",
+  "license": "MIT",
+  "description": "Time left on the app or site in front, from the xrnrule laptop daemon.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "xrnrule",
+    "description": "Minutes left on what's in front; click for the label.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "schema": [
+      { "key": "port", "type": "integer", "label": "xrnrule port", "min": 1024, "max": 65535, "defaultValue": 47321 }
+    ]
+  }
+}

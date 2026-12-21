@@ -2,9 +2,11 @@ package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEvent
+import com.xern.xrnrule.domain.Channels
 import com.xern.xrnrule.domain.ShieldPlan
 import com.xern.xrnrule.domain.ShieldPort
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.VideoNow
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
 import kotlinx.coroutines.runBlocking
@@ -12,7 +14,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.freedesktop.dbus.annotations.DBusInterfaceName
@@ -26,6 +32,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
  * One window as KWin (or Hyprland) reports it: the `.desktop` id when it has one, else its WM
@@ -93,6 +100,14 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         val incognito: Boolean? = null,
         /** This page is in a private window (versions up to 2.3.11 don't say): screen time leaves its site out. */
         val inPrivate: Boolean = false,
+        /**
+         * I71: the channels of the video in the page, as xrntube marks them. Only a focused page's own
+         * beat says, with [video]; null (the extension's beat at a tab switch, or a version up to
+         * 2.4.0) says nothing about either.
+         */
+        val channels: JsonElement? = null,
+        /** I72: the video playing in the page, or null when none is. */
+        val video: JsonElement? = null,
     )
 
     @Volatile var active: AppWindow? = null
@@ -148,6 +163,21 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
     /** The (app, site) last sent to the engine. */
     var sent: Pair<String?, String?>? = null
         private set
+    /** The channels last sent with [sent]. */
+    var sentChannels: Set<String> = emptySet()
+        private set
+    /** The video last sent to the engine (I72). */
+    var sentVideo: VideoNow? = null
+        private set
+
+    /** I71: the channels the focused page last said, for [channelsHost]. */
+    @Volatile private var channels: Set<String> = emptySet()
+    @Volatile private var channelsHost: String? = null
+    /** I72: the video last said to be playing, and when. */
+    @Volatile private var video: VideoNow? = null
+    @Volatile private var videoAtMono = 0L
+    /** I72: what the engine has already heard of the video in front. */
+    private val videos = VideoFollow()
 
     /**
      * Only a focused page speaks for the foreground. A visible but unfocused one (a second browser
@@ -176,6 +206,23 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         if (beat.focused) {
             heartbeat = beat
             heartbeatAtMono = now
+            // A focused page's own beat: channels and video, or nothing about them (tab switch / old).
+            if (beat.channels != null || beat.video != null) {
+                val host = beat.host?.let(Sites::normalizeTarget)
+                if (beat.channels != null) {
+                    channels = PageFacts.channels(beat.channels)
+                    channelsHost = host
+                }
+                if (beat.video != null) {
+                    val pageVideo = PageFacts.video(beat.video)
+                    if (host != null && pageVideo != null) {
+                        video = VideoNow(pageVideo.key, now + pageVideo.leftMs)
+                        videoAtMono = now
+                    } else {
+                        video = null
+                    }
+                }
+            }
         } else if (current != null && current.host == beat.host && current.app == beat.app) {
             heartbeat = null
         }
@@ -206,6 +253,7 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
             playingSent = playing.keys.toSet()
             store.dispatch(BlockEvent.BackgroundChanged(playingSent)) // I47
         }
+        if (video != null && now - videoAtMono > FRESH_MS) video = null
         val beat = heartbeat?.takeIf { it.focused && now - heartbeatAtMono <= FRESH_MS }
         val next: Pair<String?, String?> = when {
             locked -> null to null
@@ -213,13 +261,25 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
             beat != null -> (active?.appId ?: "browser") to beat.host?.let(Sites::normalizeTarget)
             else -> active?.appId to null
         }
-        if (next != sent) {
+        val site = next.second
+        val nextChannels = when {
+            locked || site == null || site != channelsHost || !Channels.onVideoSite(site) -> emptySet()
+            else -> channels
+        }
+        if (next != sent || nextChannels != sentChannels) {
             sent = next
-            store.dispatch(BlockEvent.ForegroundChanged(next.first, next.second))
+            sentChannels = nextChannels
+            store.dispatch(BlockEvent.ForegroundChanged(next.first, site, nextChannels))
+        }
+        // I72: after the front, and only when the key changed, its end moved >5 s, or it went.
+        val seen = video?.takeIf { site != null && channelsHost == site && now - videoAtMono <= FRESH_MS }
+        videos.next(seen, site, now)?.let { event ->
+            sentVideo = event.video
+            store.dispatch(event)
         }
         usage?.let { log ->
-            val (app, site) = inUse(beat)
-            log.show(app, site)
+            val (app, siteInUse) = inUse(beat)
+            log.show(app, siteInUse)
         }
     }
 
@@ -571,7 +631,68 @@ object DesktopApps {
 
 /** Whether [block] has anything to lock on this laptop: the end of a phone game's unlock isn't news here. */
 fun World.locksOnLaptop(block: Block): Boolean =
-    appliesHere(block) && (block.targetSites.isNotEmpty() || block.targetDesktopApps.isNotEmpty())
+    appliesHere(block) && (block.hasSites || block.targetDesktopApps.isNotEmpty())
+
+/**
+ * What a focused page's heartbeat says besides its site: the channels it belongs to (I71) and the
+ * video playing in it (I72). An extension from before them sends neither. Read leniently: a field
+ * that makes no sense is left out, never the heartbeat.
+ */
+object PageFacts {
+    const val MAX_CHANNELS = 8
+    const val MAX_CHANNEL_CHARS = 64
+    const val MAX_KEY_CHARS = 300
+    const val MAX_LEFT_MS = 12L * 60 * 60 * 1000
+
+    fun channels(raw: JsonElement?): Set<String> {
+        val list = raw as? JsonArray ?: return emptySet()
+        if (list.size > MAX_CHANNELS) return emptySet()
+        return list.mapNotNullTo(LinkedHashSet()) { e ->
+            (e as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= MAX_CHANNEL_CHARS }?.let(Channels::key)
+        }
+    }
+
+    fun video(raw: JsonElement?): PageVideo? {
+        val o = raw as? JsonObject ?: return null
+        val key = (o["key"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() && it.length <= MAX_KEY_CHARS } ?: return null
+        val left = (o["leftMs"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull ?: return null
+        if (!left.isFinite() || left < 0 || left > MAX_LEFT_MS) return null
+        return PageVideo(key, left.toLong())
+    }
+}
+
+/** I72: the video a page in front says is playing. */
+data class PageVideo(val key: String, val leftMs: Long)
+
+/**
+ * I72: what the engine hears of the video in front, after [BlockEvent.ForegroundChanged] for the
+ * same front: again only when it's another video, its end moved more than [MOVE_MS], or it went.
+ */
+class VideoFollow {
+    private var told: VideoNow? = null
+    private var toldSite: String? = null
+
+    fun next(seen: VideoNow?, site: String?, nowMono: Long): BlockEvent.VideoChanged? {
+        if (site != toldSite) {
+            toldSite = site
+            told = null
+        }
+        val now = seen?.takeIf { site != null }
+        val last = told
+        if (now == null) {
+            if (last == null) return null
+            told = null
+            return BlockEvent.VideoChanged(null)
+        }
+        if (last != null && last.key == now.key && abs(last.endsAtMonotonic - now.endsAtMonotonic) <= MOVE_MS) return null
+        told = now
+        return BlockEvent.VideoChanged(now)
+    }
+
+    companion object {
+        const val MOVE_MS = 5_000L
+    }
+}
 
 /**
  * The phone can't say it has stopped, so the laptop watches for it: the server notes every device

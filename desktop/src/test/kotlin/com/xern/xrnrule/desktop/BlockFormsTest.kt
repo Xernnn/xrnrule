@@ -71,7 +71,7 @@ class BlockFormsTest {
 
     @Test
     fun theFormSaysWhatsMissing_inThePhonesWords() {
-        assertEquals("Pick a laptop app or add a website to block", reason(BlockForms.create(World(), Form(name = "x", items = listOf("a")), clock)))
+        assertEquals("Pick a laptop app, add a website, or block everything", reason(BlockForms.create(World(), Form(name = "x", items = listOf("a")), clock)))
         assertEquals("Give the block a name", reason(BlockForms.create(World(), Form(sites = listOf("a.com"), items = listOf("a")), clock)))
         assertEquals("Add at least one task", reason(BlockForms.create(World(), Form(name = "x", sites = listOf("a.com")), clock)))
         assertEquals(
@@ -89,7 +89,7 @@ class BlockFormsTest {
         val phoneOnly = ok(BlockForms.create(World(), Form(name = "x", sites = listOf("a.com"), items = listOf("a"), devices = Devices.PHONE), clock))
         assertEquals(Devices.PHONE, phoneOnly.block.devices)
         assertEquals(
-            "Laptop apps aren't blocked on the phone: add a website, or phone apps on the phone",
+            "Laptop apps aren't blocked on the phone: add a website, block everything, or phone apps on the phone",
             reason(BlockForms.create(World(), Form(name = "y", desktopApps = listOf("steam"), items = listOf("a"), devices = Devices.PHONE), clock)),
         )
         val both = ok(BlockForms.edit(phoneOnly.world, Form(id = phoneOnly.block.id, name = "x", sites = listOf("a.com"), items = listOf("a")), clock))
