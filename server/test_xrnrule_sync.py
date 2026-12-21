@@ -7,6 +7,7 @@ import concurrent.futures
 import gzip
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import io
 import json
@@ -65,7 +66,8 @@ class SyncServerTest(unittest.TestCase):
         os.makedirs(web)
         with open(os.path.join(web, "index.html"), "w") as f:
             f.write("<!doctype html>status")
-        srv.args = type("Args", (), {"data": os.path.join(cls.tmp.name, "data"), "users": users, "web": web})()
+        srv.args = type("Args", (), {"data": os.path.join(cls.tmp.name, "data"), "users": users, "web": web,
+                                     "hub": os.path.join(cls.tmp.name, "hub.json")})()
         srv.FAIL_DELAY_S = 0
         srv.session_key = srv.load_session_key()
         cls.httpd = srv.Server(("127.0.0.1", 0), srv.Handler)
@@ -1979,6 +1981,205 @@ class SyncServerTest(unittest.TestCase):
         self.assertIn("/state", log.getvalue())
         for secret in (token[16:], wrong[16:]):
             self.assertNotIn(secret, log.getvalue())
+
+    # ---- the owner's hub (/outside, /cards) -----------------------------------------------------
+
+    def write_hub(self, config):
+        """The hub file as the owner writes it, [config] as it is (a dict as JSON); none for None."""
+        if os.path.exists(srv.args.hub):
+            os.remove(srv.args.hub)
+        if config is not None:
+            with open(srv.args.hub, "w", encoding="utf-8") as f:
+                f.write(config if isinstance(config, str) else json.dumps(config))
+        self.addCleanup(lambda: os.path.exists(srv.args.hub) and os.remove(srv.args.hub))
+        srv.hub_answers.clear()
+        srv.hub_said.clear()
+
+    def fake_hub(self, answers):
+        """A hub on a port of its own answering [answers], {path without its query: (status, body)},
+        a body being JSON or bytes as they are, and the hub file naming it. Returns what it was
+        asked, [(path with its query, Authorization)]; [answers] may change as a test goes."""
+        asked = []
+
+        class Hub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append((self.path, self.headers.get("Authorization")))
+                status, body = answers.get(self.path.partition("?")[0], (404, {"error": "not found"}))
+                data = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_):
+                pass
+
+        hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+        threading.Thread(target=hub.serve_forever, daemon=True).start()
+        self.addCleanup(hub.server_close)
+        self.addCleanup(hub.shutdown)
+        self.write_hub({"user": "alex", "hub": f"http://127.0.0.1:{hub.server_address[1]}/", "token": "xrnhub_test"})
+        return asked
+
+    @staticmethod
+    def event(calendar, title, start, end, description="", all_day=False):
+        """An event as the hub's /api/v1/calendar gives it, its times in Tokyo's offset."""
+        tokyo = srv.timezone(srv.timedelta(hours=9))
+        if all_day:
+            start, end = start.date().isoformat(), end.date().isoformat()
+        else:
+            start, end = (t.astimezone(tokyo).isoformat(timespec="seconds") for t in (start, end))
+        return {"title": title, "calendar": calendar, "allDay": all_day, "start": start, "end": end,
+                "location": "", "description": description}
+
+    def outside(self, **kw):
+        status, body, _ = self.raw("GET", "/xrnrule/outside?kind=focus", **kw)
+        return status, json.loads(body) if status == 200 else body
+
+    def test_focus_hours_are_the_hubs_focus_events_from_a_day_back_to_two_ahead(self):
+        now = srv.datetime.now(srv.timezone.utc).replace(microsecond=0)
+        hour = srv.timedelta(hours=1)
+
+        def ms(t):
+            return int(t.timestamp() * 1000)
+
+        wanted = {
+            "a calendar named Focus": ("Focus", "Deep work", now + hour, now + 3 * hour, ""),
+            "the next day's of the same": ("Focus", "Deep work", now + 25 * hour, now + 27 * hour, ""),
+            "in progress": ("focus", "Thesis", now - 2 * hour, now + hour, ""),
+            "tagged in its title": ("Work", "Write the report #Focus", now + 4 * hour, now + 5 * hour, ""),
+            "tagged in its notes": ("Work", "Review", now + 6 * hour, now + 7 * hour, "chapter two\n#focus"),
+            "ended within the day": ("Focus", "Early", now - 23 * hour, now - 22 * hour, ""),
+        }
+        left_out = [
+            self.event("FOCUS", "A whole day", now, now + 24 * hour, all_day=True),
+            self.event("Work", "Standup", now + hour, now + 2 * hour),
+            self.event("Work", "#focusgroup notes", now + hour, now + 2 * hour),
+            self.event("Focus", "Long gone", now - 27 * hour, now - 25 * hour),
+            self.event("Focus", "Far ahead", now + 49 * hour, now + 50 * hour),
+            self.event("Focus", "Ends as it starts", now + hour, now + hour),
+        ]
+        events = [self.event(*w[:4], description=w[4]) for w in wanted.values()] + left_out
+        asked = self.fake_hub({"/api/v1/calendar": (200, {"ready": True, "calendars": [], "events": events})})
+        before = time.time()
+        status, answer = self.outside()
+        after = time.time()
+        self.assertEqual(200, status, answer)
+        self.assertEqual("focus", answer["kind"])
+        self.assertEqual(sorted((ms(w[2]), ms(w[3])) for w in wanted.values()),
+                         sorted((h["start"], h["end"]) for h in answer["hours"].values()))
+        self.assertEqual(len(wanted), len(set(answer["hours"])), "each occurrence an id of its own")
+        self.assertFalse([i for i in answer["hours"] if ":" in i])
+        # One request to the hub, with the token, for the days the window touches on this machine.
+        self.assertEqual(1, len(asked))
+        path, auth = asked[0]
+        self.assertEqual("Bearer xrnhub_test", auth)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        days = {k: {srv.datetime.fromtimestamp(t + d).date().isoformat() for t in (before, after)}
+                for k, d in (("from", -86400), ("to", 2 * 86400))}
+        self.assertTrue(path.startswith("/api/v1/calendar?"))
+        self.assertIn(query["from"][0], days["from"])
+        self.assertIn(query["to"][0], days["to"])
+        # The ids stay the same on the next read of the hub.
+        srv.hub_answers.clear()
+        self.assertEqual(answer["hours"], self.outside()[1]["hours"])
+
+    def test_the_hub_is_read_at_most_once_a_minute_and_a_refused_answer_is_not_kept(self):
+        now = srv.datetime.now(srv.timezone.utc)
+        focus = self.event("Focus", "Deep work", now, now + srv.timedelta(hours=1))
+        answers = {"/api/v1/calendar": (200, {"ready": False, "calendars": [], "events": []}),
+                   "/api/v1/cards": (200, {"day": "2026-11-18", "decks": [{"name": "A", "new": 1, "learning": 0, "due": 2}]})}
+        asked = self.fake_hub(answers)
+        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(503, self.outside()[0])
+        answers["/api/v1/calendar"] = (200, {"ready": True, "calendars": [], "events": [focus]})
+        self.assertEqual(1, len(self.outside()[1]["hours"]), "asked again: the calendar not read yet wasn't kept")
+        self.assertEqual(200, self.raw("GET", "/cards")[0])
+        answers["/api/v1/calendar"] = (200, {"ready": True, "calendars": [], "events": []})
+        answers["/api/v1/cards"] = (500, {"error": "down"})
+        self.assertEqual(1, len(self.outside()[1]["hours"]))
+        self.assertEqual(200, self.raw("GET", "/cards")[0])
+        self.assertEqual(3, len(asked), "the second of each came from what was read")
+        with unittest.mock.patch.object(srv, "HUB_CACHE_S", 0):
+            self.assertEqual({}, self.outside()[1]["hours"])
+            with unittest.mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(503, self.raw("GET", "/cards")[0])
+
+    def test_no_hub_or_a_hub_that_cant_be_read_is_never_an_empty_answer(self):
+        # A device takes an empty /outside as no focus hours planned, and lets through what they block.
+        def both():
+            return self.outside()[0], self.raw("GET", "/cards")[0]
+
+        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            self.write_hub(None)
+            self.assertEqual((503, 503), both())
+            self.assertNotIn("hub:", log.getvalue(), "no file is no hub, not a problem")
+            for wrong in ("{not json", json.dumps({"user": "alex", "hub": "http://127.0.0.1:1"}),
+                          json.dumps({"user": "alex", "hub": "file:///etc/passwd", "token": "xrnhub_x"}), "[]"):
+                self.write_hub(wrong)
+                self.assertEqual((503, 503), both(), wrong)
+            closed = socket.socket()
+            closed.bind(("127.0.0.1", 0))
+            port = closed.getsockname()[1]
+            closed.close()
+            self.write_hub({"user": "alex", "hub": f"http://127.0.0.1:{port}", "token": "xrnhub_test"})
+            self.assertEqual((503, 503), both())
+            answers = {"/api/v1/calendar": (500, {"error": "boom"}), "/api/v1/cards": (500, {"error": "boom"})}
+            self.fake_hub(answers)
+            self.assertEqual((503, 503), both())
+            for calendar, cards in (
+                    (b"<html>", b"<html>"),
+                    ({"ready": False, "calendars": [], "events": []}, {"day": None, "decks": []}),
+                    ({"calendars": [], "events": []}, {"day": "2026-11-18", "decks": [{"name": "A", "new": "1", "learning": 0, "due": 0}]}),
+                    ({"ready": True, "events": {}}, {"day": "2026-11-18", "decks": [{"name": "A", "new": True, "learning": 0, "due": 0}]}),
+                    ({"ready": True}, {"day": "2026-11-18", "decks": [{"name": "A", "new": -1, "learning": 0, "due": 0}]})):
+                answers.update({"/api/v1/calendar": (200, calendar), "/api/v1/cards": (200, cards)})
+                srv.hub_answers.clear()
+                self.assertEqual((503, 503), both(), (calendar, cards))
+        self.assertEqual(1, log.getvalue().count("hub: /api/v1/calendar: no calendar read yet"), "said once, not per request")
+        self.assertEqual(200, self.call("GET", "/state")[0], "nothing else changes")
+
+    def test_only_the_hubs_own_user_is_answered(self):
+        now = srv.datetime.now(srv.timezone.utc)
+        asked = self.fake_hub({"/api/v1/calendar": (200, {"ready": True, "events": [
+            self.event("Focus", "Deep work", now, now + srv.timedelta(hours=1))]})})
+        for path in ("/outside?kind=focus", "/cards"):
+            self.assertEqual(503, self.raw("GET", path, login="other:secret2")[0])
+        self.assertEqual([], asked)
+        self.assertEqual(200, self.outside()[0])
+
+    def test_a_kind_it_doesnt_know_is_a_bad_request_and_a_login_comes_first(self):
+        asked = self.fake_hub({})
+        for query in ("?kind=bed", "?kind=Focus", ""):
+            self.assertEqual(400, self.raw("GET", "/outside" + query)[0], query)
+        guesser = {"X-Forwarded-For": "203.0.113.91"}
+        for path in ("/outside?kind=focus", "/outside?kind=bed", "/cards"):
+            self.assertEqual(401, self.raw("GET", path, headers=guesser, login=None)[0], path)
+        self.assertEqual([], asked)
+
+    def test_cards_left_and_due_add_up_the_topmost_decks(self):
+        decks = [{"id": 1, "name": "Languages", "cards": 900, "new": 5, "learning": 2, "due": 10},
+                 {"id": 2, "name": "Languages::Japanese", "cards": 400, "new": 3, "learning": 1, "due": 4},
+                 {"id": 3, "name": "Languages::Japanese::Kana", "cards": 100, "new": 1, "learning": 0, "due": 2},
+                 {"id": 4, "name": "Maths", "cards": 50, "new": 0, "learning": 0, "due": 3}]
+        asked = self.fake_hub({"/api/v1/cards": (200, {"day": "2026-11-18", "decks": decks})})
+        status, body, _ = self.raw("GET", "/xrnrule/cards")
+        self.assertEqual((200, {"left": 20, "due": 15}), (status, json.loads(body)))
+        self.assertEqual([("/api/v1/cards", "Bearer xrnhub_test")], asked)
+        self.fake_hub({"/api/v1/cards": (200, {"day": "2026-11-18", "decks": []})})
+        self.assertEqual({"left": 0, "due": 0}, json.loads(self.raw("GET", "/cards")[1]), "decks read, none left")
+
+    def test_a_device_token_and_the_pages_cookie_read_them_as_the_state(self):
+        token, entry = self.a_token()
+        self.write_tokens([entry])
+        self.fake_hub({"/api/v1/cards": (200, {"day": "2026-11-18", "decks": [{"name": "A", "new": 1, "learning": 1, "due": 1}]})})
+        status, body, _ = self.device_call(f"Bearer {token}", "198.18.7.40", path="/xrnrule/cards")
+        self.assertEqual((200, {"left": 3, "due": 2}), (status, json.loads(body)))
+        self.assertEqual(200, self.web("GET", "/cards", self.sign_in())[0])
+        other, other_entry = self.a_token(services=("xrnwal",))
+        self.write_tokens([entry, other_entry])
+        self.assertEqual(403, self.device_call(f"Bearer {other}", "198.18.7.41", path="/cards")[0])
 
 
 if __name__ == "__main__":

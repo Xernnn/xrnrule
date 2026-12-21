@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 
 // Viewed from a browser in another zone than the devices': its day and hours are not theirs.
 process.env.TZ = "America/Los_Angeles";
-const { blockStatus, chips, today, limitToday, limitNotes, capsToday, windDownLeft, inForce, dayTime } = await import("./web/blocks.js");
+const { blockStatus, chips, today, limitToday, limitNotes, capsToday, windDownLeft, inForce, dayTime, outsideOn, bankLeft } = await import("./web/blocks.js");
 const { limitOn } = await import("./web/ui.js");
 
 const MIN = 60_000;
@@ -218,4 +218,30 @@ test("held until a time, a block of any kind is shut, whatever it allows (I69)",
   // A lockdown block that isn't running still has its blocked hours.
   assert.deepEqual(status(doc(), block({ mode: "LOCKDOWN" })), ["idle", "Not running"]);
   assert.deepEqual(status(doc(), block({ mode: "LOCKDOWN", blockedHours: hours(11, 13) })), ["blocked", "Blocked by its hours"]);
+});
+
+test("a focus event or bedtime blocks as its hours do, with no wind-down (I76)", () => {
+  const focus = { "focus:1": { kind: "focus", startWall: NOW.getTime() - MIN, endWall: NOW.getTime() + 60 * MIN } };
+  const b = block({ mode: "ALLOWANCE", dailyAllowanceMs: 30 * MIN, followFocus: true });
+  assert.deepEqual(status(doc({ ...used(0), outside: focus }), b), ["blocked", "Focus time"]);
+  assert.equal(status(doc(used(0)), b)[0], "open", "nothing outside: open");
+  assert.equal(status(doc({ ...used(0), outside: focus }), block({ mode: "ALLOWANCE", dailyAllowanceMs: 30 * MIN }))[0], "open", "a block that does not follow");
+  const bed = { "bed:1": { kind: "bed", startWall: NOW.getTime() - MIN, endWall: NOW.getTime() + 60 * MIN } };
+  assert.deepEqual(status(doc({ ...used(0), outside: bed }), block({ mode: "ALLOWANCE", dailyAllowanceMs: 30 * MIN, followBed: true })), ["blocked", "Bedtime"]);
+  // Wind-down of its own hours does not ease a focus event.
+  const winding = block({ mode: "ALLOWANCE", dailyAllowanceMs: 30 * MIN, followFocus: true, blockedHours: hours(11, 13), windDownMs: 20 * MIN });
+  assert.deepEqual(status(doc({ ...used(0), outside: focus }), winding), ["blocked", "Focus time"]);
+  assert.equal(outsideOn(doc({ outside: focus }), b, NOW)?.kind, "focus");
+});
+
+test("saved minutes for the weekend are what is left of this week's bank (I74)", () => {
+  const b = block({ bank: true });
+  // NOW is Wednesday 12:00 Tokyo; this week's Saturday is 3 days ahead.
+  const wed = NOW.getTime();
+  const saved = { [`b@phone@${wed}`]: 20 * MIN, [`b@laptop@${wed - DAY}`]: 15 * MIN };
+  const usedBank = { [`b@phone@${wed}`]: 10 * MIN };
+  assert.equal(bankLeft(doc({ bank: saved, bankUsed: usedBank }), b, NOW), 25 * MIN);
+  assert.equal(bankLeft(doc({ bank: saved }), block({}), NOW), 0, "bank off");
+  // Cap at 60 min.
+  assert.equal(bankLeft(doc({ bank: { [`b@phone@${wed}`]: 90 * MIN } }), b, NOW), 60 * MIN);
 });

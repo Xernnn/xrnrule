@@ -402,8 +402,13 @@ export function kindNames(ids = []) {
 /**
  * What a block covers, a part per kind, for its icons' title (coverText): its sites, how many phone apps
  * (the pages know their count, not their names), its laptop apps, its [kinds] of app, and what it leaves alone.
+ * [everything] (I70): the whole phone or browser, with [except] and [exceptApps] as what stays free.
  */
-export function coverParts({ sites = [], phoneApps = 0, laptopApps = [], kinds = [], except = [] }) {
+export function coverParts({ sites = [], phoneApps = 0, laptopApps = [], kinds = [], except = [], everything = false, exceptApps = 0 } = {}) {
+  if (everything) {
+    const left = [...except, ...(exceptApps > 0 ? [`${exceptApps} app${exceptApps === 1 ? "" : "s"}`] : [])];
+    return [{ kind: "all", text: left.length ? `Everything · ${left.join(", ")} except` : "Everything" }];
+  }
   return [
     sites.length > 0 && { kind: "site", text: sites.join(", ") },
     phoneApps > 0 && { kind: "phone", text: `${phoneApps} app${phoneApps === 1 ? "" : "s"}` },
