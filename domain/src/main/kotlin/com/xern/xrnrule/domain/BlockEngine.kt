@@ -58,12 +58,17 @@ class BlockEngine {
             is BlockEvent.StartFocus -> onStartFocus(world, event.habitId, clock)
             is BlockEvent.PauseFocus -> onPauseFocus(world, event.breakMs, clock)
             is BlockEvent.EndFocus -> if (world.focus == null) world else fold(world, clock).copy(focus = null)
+            is BlockEvent.VideoChanged -> accrueAndCheckTimers(world, clock, effects).copy(video = event.video) // I72
+            is BlockEvent.SaveCredit -> onSaveCredit(world, event.blockId, clock) // I74
+            is BlockEvent.OpenBank -> onOpenBank(world, event.blockId, clock) // I74
+            is BlockEvent.OutsideRead -> onOutsideRead(world, event, clock) // I76
         }
 
         // Housekeeping sweep after every event: day rollover, credit expiry (I1), tamper (I3),
         // unlock time-up + 30s warning (G3), lockdown end (I21), break end (I25). Keeping this out of the
         // per-event handlers means a plain Tick and a Redeem both re-evaluate expiry the same way.
         w = sweep(w, clock, effects)
+        w = letFinish(world, w, clock) // I72: after the sweep, which may have counted the last minute
         if (event is BlockEvent.ForegroundChanged || event is BlockEvent.Tick) {
             w = trackOpens(w, clock) // I52, I53
             w = noteWould(w, clock, effects) // I63
@@ -83,29 +88,47 @@ class BlockEngine {
 
     /**
      * Sites are evaluated per configured domain, like packages (I18); a domain's exceptions are
-     * the hosts every block blocking it leaves open (I31).
+     * the hosts every block blocking it leaves open (I31). Blocks on everything (I70) are asked
+     * about every site at once ([Sites.ALL]), and about each named domain they cover too, and
+     * each site one of their limits has minutes of its own for (I64).
      */
     fun shieldPlan(world: World, clock: Clock): ShieldPlan {
-        val sites = world.blocks.flatMapTo(mutableSetOf()) { it.targetSites }
-            .associateWith { site -> blockers(world, world.blocks.filter { site in it.targetSites }, clock, Target(site = site)) }
+        val every = world.blocks.filter { it.everything }
+        val domains = world.blocks.flatMapTo(mutableSetOf()) { it.targetSites } + every.flatMap { b -> b.caps.flatMap { it.sites } }
+        val sites = domains
+            .associateWith { site -> blockers(world, world.blocks.filter { site in it.targetSites || it.everything && it.coversSite(site) }, clock, Target(site = site)) }
             .filterValues { it.isNotEmpty() }
+        val all = if (every.isEmpty()) emptyList() else blockers(world, every, clock, Target(site = Sites.ALL))
         return ShieldPlan(
             blockedPackages = blockedPackages(world, clock),
             blockedSites = sites.keys,
             siteExceptions = sites
                 .mapValues { (_, blocks) -> blocks.map { it.exceptSites }.reduce { a, b -> a intersect b } }
                 .filterValues { it.isNotEmpty() },
+            allSites = all.isNotEmpty(),
+            allExcept = if (all.isEmpty()) emptySet() else all.map { it.exceptSites }.reduce { a, b -> a intersect b },
         )
     }
 
-    /** Blocked apps: this device's own, phone packages or laptop apps (I29). */
+    /**
+     * Blocked apps: this device's own, phone packages or laptop apps (I29). An app a block on
+     * everything covers (I70), and nothing names, is blocked or not by which blocks cover it alone,
+     * so the phone's hundred-odd such apps are asked about once for each set of them.
+     */
     fun blockedPackages(world: World, clock: Clock): Set<String> {
-        val allTargets = world.blocks.flatMapTo(mutableSetOf()) { world.appTargets(it) }
         // I53: a laptop app's windows get closed, so a wait on the block's site must not reach it.
         val apps = if (world.deviceKind == DeviceKind.LAPTOP) world.withoutWaits() else world
-        return allTargets.filterTo(mutableSetOf()) { pkg ->
-            pkg != world.callPkg && // I68
-                blockers(apps, apps.blocks.filter { pkg in apps.appTargets(it) }, clock, Target(pkg = pkg)).isNotEmpty()
+        val targets = apps.blocks.map { it to apps.appTargets(it) }
+        val every = apps.blocks.any { it.everything }
+        val named = if (!every) emptySet() else apps.blocks.flatMapTo(HashSet()) { b ->
+            apps.appTargets(b.copy(everything = false)) + b.caps.flatMap { it.apps + it.desktopApps }
+        }
+        val asked = HashMap<List<String>, Boolean>()
+        return targets.flatMapTo(mutableSetOf()) { it.second }.filterTo(mutableSetOf()) { pkg ->
+            if (pkg == world.callPkg) return@filterTo false // I68
+            val covering = targets.mapNotNull { (b, of) -> b.takeIf { pkg in of } }
+            fun blocked() = blockers(apps, covering, clock, Target(pkg = pkg)).isNotEmpty()
+            if (!every || pkg in named) blocked() else asked.getOrPut(covering.map { it.id }) { blocked() }
         }
     }
 
@@ -171,7 +194,7 @@ class BlockEngine {
         if (lockdownRemainingMs(world, block.id, clock) > 0) return true // I21, I69: whatever else it allows
         if (waitingToOpen(world, block.id)) return true // I53
         val bought = overrideRemainingMs(world, block.id, clock) > 0 // I34
-        if (inBlockedHours(block, clock) && !bought && windDownLeftMs(world, block, clock) == 0L) return true // I66
+        if (inHoursNow(world, block, clock) && !bought) return true // I44, I66, I76
         val onBreak = block.hasLimit && scheduleActive(block, clock) && rowBreakRemainingMs(world, block, clock) > 0
         return when (block.mode) {
             BlockMode.HABIT -> onBreak || limitHolds(world, block, clock, target)
@@ -184,9 +207,55 @@ class BlockEngine {
     fun limitHolds(world: World, block: Block, clock: Clock, target: Target? = null): Boolean =
         block.hasLimit && !block.limitComesFirst && scheduleActive(block, clock) && limitSpent(world, block, clock, target)
 
-    /** I19, I52, I64: the day's minutes or opens are gone, or [target]'s own minutes are. */
+    /** I19, I52, I64: the day's minutes or opens are gone, or [target]'s own minutes are; a video let finish lifts minutes (I72). */
     private fun limitSpent(world: World, block: Block, clock: Clock, target: Target?): Boolean =
-        dailyLimitReached(world, block, clock) || opensReached(world, block, clock) || capReached(world, block, target, clock) != null
+        (finishLeftMs(world, block, clock) == 0L && minutesSpent(world, block, clock, target)) || opensReached(world, block, clock)
+
+    /** I19, I64: the day's minutes, or [target]'s own, are used up. */
+    private fun minutesSpent(world: World, block: Block, clock: Clock, target: Target?): Boolean =
+        dailyLimitReached(world, block, clock) || capReached(world, block, target, clock) != null
+
+    /** I72: what's left of the video [block] lets finish, while it's the one in front; 0 otherwise. */
+    fun finishLeftMs(world: World, block: Block, clock: Clock): Long {
+        val f = world.finishing[block.id] ?: return 0
+        val site = world.foregroundSite ?: return 0
+        if (world.video?.key != f.videoKey || !block.coversSite(site)) return 0
+        return (f.untilMonotonic - clock.nowMonotonicMs()).coerceAtLeast(0)
+    }
+
+    /** I72: [block] let a video finish today, here or (unless each device has its own limit) elsewhere. */
+    fun finishedToday(world: World, block: Block, clock: Clock): Boolean {
+        val today = clock.startOfLocalDayMs()
+        if ((world.progress[block.id]?.finishedAtWall ?: 0) >= today) return true
+        return !block.perDevice && world.otherAllowance[block.id].orEmpty().values.any { it.finishedAtWall >= today }
+    }
+
+    /**
+     * I72: [after], the world [before] became, with each block whose minutes ran out in between
+     * for the site in front letting the video playing there finish, if it's short enough, the block
+     * isn't locked (I50) and hasn't let one finish today.
+     */
+    private fun letFinish(before: World, after: World, clock: Clock): World {
+        val video = after.video ?: return after
+        val site = after.foregroundSite ?: return after
+        val left = video.endsAtMonotonic - clock.nowMonotonicMs()
+        if (left <= 0) return after
+        val target = Target(after.foregroundPkg, site)
+        var w = after
+        for (block in after.blocks) {
+            if (block.finishVideoMs <= 0 || left > block.finishVideoMs || block.id in after.finishing) continue
+            if (!block.inForce || !after.appliesHere(block) || !block.hasLimit || !block.coversSite(site)) continue
+            if (BlockEdits.locked(block, clock.nowWallMs()) || finishedToday(after, block, clock) || !scheduleActive(block, clock)) continue
+            val was = before.block(block.id) ?: continue
+            if (minutesSpent(before, was, clock, target) || !minutesSpent(after, block, clock, target)) continue
+            val p = w.progress[block.id] ?: freshProgress(block.id, clock)
+            w = w.copy(
+                finishing = w.finishing + (block.id to Finishing(video.key, video.endsAtMonotonic + Defaults.FINISH_SLACK_MS)),
+                progress = w.progress + (block.id to p.copy(finishedAtWall = clock.nowWallMs())),
+            )
+        }
+        return w
+    }
 
     /**
      * I44: whether a HABIT block wants its habit done right now: while its schedule is on, and with
@@ -201,13 +270,52 @@ class BlockEngine {
         if (block.mode == BlockMode.SCHEDULE) scheduleActive(block, clock)
         else block.blockedHours?.let { active(it, clock) } == true
 
+    /** I44, I66, I76: hours hold [block] now: its own past their free minutes, or a focus event or night it follows. */
+    private fun inHoursNow(world: World, block: Block, clock: Clock): Boolean =
+        (inBlockedHours(block, clock) && windDownLeftMs(world, block, clock) == 0L) || inOutsideHours(world, block, clock)
+
+    /** I76: the focus events and nights [block] follows. */
+    private fun outsideOf(world: World, block: Block): List<OutsideHours> =
+        if (!block.followFocus && !block.followBed) emptyList()
+        else world.outside.values.filter { it.kind == OutsideHours.FOCUS && block.followFocus || it.kind == OutsideHours.BED && block.followBed }
+
+    /** I76: inside a focus event or a night [block] follows; the first of those on, focus first. */
+    fun outsideOn(world: World, block: Block, clock: Clock): OutsideHours? =
+        outsideOf(world, block).filter { it.on(clock.nowWallMs()) }.minByOrNull { if (it.kind == OutsideHours.FOCUS) 0 else 1 }
+
+    fun inOutsideHours(world: World, block: Block, clock: Clock): Boolean = outsideOn(world, block, clock) != null
+
+    /** I76: when the focus events and nights [block] follows that hold at [atWall], one after another, are over; null if none does. */
+    fun outsideOverAt(world: World, block: Block, atWall: Long): Long? {
+        val mine = outsideOf(world, block)
+        var t = atWall
+        var end: Long? = null
+        while (true) {
+            val next = mine.filter { it.on(t) }.maxOfOrNull { it.endWall } ?: return end
+            end = next
+            t = next
+        }
+    }
+
+    /**
+     * I76: how long until a focus event or night [block] follows begins, as [hoursBeginInMs] for
+     * its own hours; null inside one, or with none within [HOURS_AHEAD_MS].
+     */
+    fun outsideBeginInMs(world: World, block: Block, clock: Clock): Long? {
+        if (block.mode == BlockMode.LOCKDOWN || inOutsideHours(world, block, clock)) return null
+        val now = clock.nowWallMs()
+        val at = outsideOf(world, block).map { it.startWall }.filter { it > now }.minOrNull() ?: return null
+        if (at - now > HOURS_AHEAD_MS) return null
+        val pause = if (pausable(block, clock)) pauseRemainingMs(world, clock) else 0
+        return maxOf(at - now, pause, overrideRemainingMs(world, block.id, clock))
+    }
+
     /** Why [block] is blocking right now (all its targets, or [target]), the firmest reason first; null when it isn't (I44). */
     fun blockReason(world: World, block: Block, clock: Clock, target: Target? = null): BlockReason? = when {
         !isBlocking(world, block, clock, target) -> null
         lockdownRemainingMs(world, block.id, clock) > 0 -> BlockReason.LOCKDOWN
         waitingToOpen(world, block.id) -> BlockReason.WAIT
-        inBlockedHours(block, clock) && overrideRemainingMs(world, block.id, clock) == 0L &&
-            windDownLeftMs(world, block, clock) == 0L -> BlockReason.HOURS
+        inHoursNow(world, block, clock) && overrideRemainingMs(world, block.id, clock) == 0L -> BlockReason.HOURS
         block.hasLimit && rowBreakRemainingMs(world, block, clock) > 0 -> BlockReason.BREAK
         limitHolds(world, block, clock, target) -> BlockReason.LIMIT
         else -> BlockReason.HABIT
@@ -379,18 +487,22 @@ class BlockEngine {
             val bought = overrideRemainingMs(world, b.id, clock)
             // I66: with free minutes at their start, hours beginning close nothing; those minutes, or their hour, running out do.
             if (b.windDownMs <= 0) hoursBeginInMs(world, b, clock)?.let { left += TimeLeft(it, ClockKind.HOURS, b.id) }
+            outsideBeginInMs(world, b, clock)?.let { left += TimeLeft(it, ClockKind.HOURS, b.id) } // I76
             val free = windDownLeftMs(world, b, clock)
             if (free > 0 && bought == 0L) {
                 left += TimeLeft(free, ClockKind.LIMIT, b.id)
                 windDownBegan(b, clock)?.let { left += TimeLeft(it + Defaults.WIND_DOWN_SPAN_MS - clock.nowWallMs(), ClockKind.HOURS, b.id) }
             }
-            if (bought > 0 && inBlockedHours(b, clock)) left += TimeLeft(bought, ClockKind.OVERRIDE, b.id)
+            if (bought > 0 && (inBlockedHours(b, clock) || inOutsideHours(world, b, clock))) left += TimeLeft(bought, ClockKind.OVERRIDE, b.id)
             if (b.hasLimit && scheduleActive(b, clock)) {
                 // I65, I64: the block's own minutes, then those of this target.
                 val limits = listOfNotNull(limitTodayMs(world, b, clock).takeIf { it > 0 }?.let { it - allowanceUsedMs(world, b, clock) }) +
                     b.caps.filter { it.covers(target, world.deviceKind) }.map { it.ms - capUsedMs(world, b, it, clock) }
+                val finish = finishLeftMs(world, b, clock) // I72: the video's end, where the minutes are gone
+                if (finish > 0) left += TimeLeft(finish, ClockKind.UNLOCK, b.id)
                 for (rest in limits) {
                     when {
+                        finish > 0 && rest <= 0 -> Unit
                         bought > 0 && rest <= 0 -> left += TimeLeft(bought, ClockKind.OVERRIDE, b.id)
                         rest > 0 || b.mode != BlockMode.HABIT -> left += TimeLeft(rest.coerceAtLeast(0), ClockKind.LIMIT, b.id)
                     }
@@ -566,8 +678,15 @@ class BlockEngine {
 
     /** I36: whether a habit item has an unlock's worth of its habit; never for an "at most" habit. */
     fun itemReady(world: World, item: ChecklistItem, clock: Clock): Boolean {
-        val unit = item.habitId?.let(world::habit)?.unlockUnit ?: return false
+        val unit = unitOf(world, item) ?: return false
         return habitAvailable(world, item, clock) >= unit
+    }
+
+    /** I36, I73: how much of its habit one unlock of habit item [item] needs and spends; null when it opens nothing. */
+    fun unitOf(world: World, item: ChecklistItem): Long? {
+        val habit = item.habitId?.let(world::habit) ?: return null
+        val unit = habit.unlockUnit ?: return null
+        return if (habit.numerical && item.unitAmount > 0) item.unitAmount else unit
     }
 
     // ---- trigger evaluation ----------------------------------------------------------
@@ -633,7 +752,12 @@ class BlockEngine {
                 w = w.copy(lastBlocked = LastBlocked(met, now))
             }
         }
-        w = w.copy(foregroundPkg = pkg, foregroundSite = site)
+        w = w.copy(
+            foregroundPkg = pkg,
+            foregroundSite = site,
+            foregroundChannels = if (site == null) emptySet() else event.channels, // I71
+            video = if (site == world.foregroundSite) w.video else null, // I72: another page says its own
+        )
         return checkTimerTriggers(w, clock, effects)
     }
 
@@ -665,7 +789,9 @@ class BlockEngine {
         }
         for (block in tracked.sortedBy { if (waitsHere(world, it, fgSite)) 0 else 1 }) {
             val run = runs[block.id]
-            if (!world.appliesHere(block) || !block.enabled || fgPkg != null && fgPkg == world.callPkg || !covers(world, block, fgPkg, fgSite)) {
+            if (!world.appliesHere(block) || !block.enabled || fgPkg != null && fgPkg == world.callPkg || !covers(world, block, fgPkg, fgSite) ||
+                onFreeChannel(world, block) // I71
+            ) {
                 // Left during the wait: nothing spent, and the next time waits again.
                 if (run != null && (run.waitUntilMonotonic != null || !live(run, clock))) runs.remove(block.id)
                 continue
@@ -682,6 +808,10 @@ class BlockEngine {
         }
         return world.copy(openRuns = runs, progress = progress)
     }
+
+    /** I71: the page in front belongs to a channel whose watching [block] doesn't count. */
+    private fun onFreeChannel(world: World, block: Block): Boolean =
+        block.freeChannels.isNotEmpty() && world.foregroundChannels.any { it in block.freeChannels }
 
     /** I53: a laptop app can't wait: a blocked one has its windows closed. Nor does a block that only watches hold anything (I63). */
     private fun waitsHere(world: World, block: Block, site: String?): Boolean =
@@ -763,7 +893,7 @@ class BlockEngine {
             val block = world.block(blockId) ?: return@mapValues p
             val delta = (nowMono - p.lastUpdated).coerceAtLeast(0)
             var next = p.copy(lastUpdated = nowMono)
-            val inFront = !fgShielded && !inCall && covers(world, block, fgPkg, fgSite)
+            val inFront = !fgShielded && !inCall && covers(world, block, fgPkg, fgSite) && !onFreeChannel(world, block) // I71
             val heard = playing.filter(block::coversSite) // I47
             val inUse = inFront || heard.isNotEmpty()
             if (block.hasLimit && world.appliesHere(block) && inUse) { // I42
@@ -819,7 +949,7 @@ class BlockEngine {
             if (!s.selfPaced || block?.state != BlockState.UNLOCKED) return@mapValues s
             val delta = s.markMonotonic?.let { (nowMono - it).coerceAtLeast(0) } ?: 0
             val inCall = fgPkg != null && fgPkg == world.callPkg // I68
-            val inFront = !inCall && covers(world, block, fgPkg, fgSite) && !plan.covers(fgPkg, fgSite)
+            val inFront = !inCall && covers(world, block, fgPkg, fgSite) && !plan.covers(fgPkg, fgSite) && !onFreeChannel(world, block) // I71
             val playing = world.backgroundSites.any { block.coversSite(it) && !plan.siteBlocked(it) } // I47
             val inUse = delta > 0 && world.appliesHere(block) && (inFront || playing) // I42
             val used = if (inUse) s.usedMs + (world.deviceId to (s.usedMs[world.deviceId] ?: 0) + delta) else s.usedMs
@@ -939,6 +1069,123 @@ class BlockEngine {
             unlockLog = if (sameDay) world.unlockLog else emptyMap(),
             dailyUsageEpochDay = epochDay,
         )
+    }
+
+    // ---- saved for the weekend (I74) ----------------------------------------------------
+
+    /** I74: the Saturday (epoch day) of the week, Monday to Sunday, that [wall] is in: the weekend a saving there is for. */
+    private fun weekendOf(wall: Long, zone: java.time.ZoneId): Long =
+        Instant.ofEpochMilli(wall).atZone(zone).toLocalDate().with(java.time.temporal.ChronoField.DAY_OF_WEEK, 6).toEpochDay()
+
+    /**
+     * I74: what of [entries] ("blockId@deviceId@wall" -> ms, or "blockId@wall" for what was opened)
+     * is [block]'s for the weekend of [weekend]; with [onlyBy], only what that device saved.
+     */
+    private fun bankFor(entries: Map<String, Long>, block: Block, weekend: Long, clock: Clock, onlyBy: String? = null): Long =
+        entries.entries.sumOf { (key, ms) ->
+            val wall = key.substringAfterLast('@').toLongOrNull()
+            val mine = key.substringBefore('@') == block.id && (onlyBy == null || bankDevice(key) == onlyBy)
+            if (wall != null && mine && weekendOf(wall, clock.zone()) == weekend) ms.coerceAtLeast(0) else 0
+        }
+
+    /** I74: the device a saving's key names. */
+    private fun bankDevice(key: String): String = key.substringBeforeLast('@').substringAfter('@', "")
+
+    /** I74: is it Saturday or Sunday. */
+    fun isWeekend(clock: Clock): Boolean = clock.localDate().dayOfWeek.value >= 6
+
+    /**
+     * I74: saved for this week's weekend and not yet opened. On the phone a guarded block counts
+     * only what the phone saved itself: what was earned elsewhere it can't check (I55).
+     */
+    fun bankLeftMs(world: World, block: Block, clock: Clock): Long {
+        if (!block.bank) return 0
+        val weekend = weekendOf(clock.nowWallMs(), clock.zone())
+        val checks = world.deviceKind == DeviceKind.PHONE && BlockEdits.guarded(world.blocks, block, clock.nowWallMs())
+        if (checks && world.deviceId.isEmpty()) return 0
+        val saved = minOf(Defaults.BANK_MAX_MS, bankFor(world.bank, block, weekend, clock, world.deviceId.takeIf { checks }))
+        return (saved - bankFor(world.bankUsed, block, weekend, clock)).coerceAtLeast(0)
+    }
+
+    /** I74: how much of [blockId]'s earned unlock [BlockEvent.SaveCredit] would save now; 0 when it can't. */
+    fun bankSaveMs(world: World, blockId: String, clock: Clock): Long {
+        val block = world.block(blockId) ?: return 0
+        val credit = world.credits[blockId] ?: return 0
+        if (!block.bank || block.mode != BlockMode.HABIT || block.state != BlockState.EARNED) return 0
+        val room = Defaults.BANK_MAX_MS - bankFor(world.bank, block, weekendOf(clock.nowWallMs(), clock.zone()), clock)
+        return minOf(credit.amountMs, room).coerceAtLeast(0)
+    }
+
+    /** I74: how long [BlockEvent.OpenBank] would open [blockId] for now; 0 when it can't. */
+    fun bankOpenMs(world: World, blockId: String, clock: Clock): Long {
+        val block = world.block(blockId) ?: return 0
+        if (!block.bank || block.mode != BlockMode.HABIT || block.state != BlockState.ARMED || !isWeekend(clock)) return 0
+        if (holds(world, block, clock)) return 0
+        val room = world.settings.dailyCapMs - unlockCommittedMs(world, clock) // I9
+        return minOf(bankLeftMs(world, block, clock), room).coerceAtLeast(0)
+    }
+
+    /** I74: the earned unlock saved for the weekend: its habits spent as an unlock would, and back to ARMED. */
+    private fun onSaveCredit(world: World, blockId: String, clock: Clock): World {
+        val ms = bankSaveMs(world, blockId, clock)
+        if (ms <= 0) return world
+        val items = world.items(blockId)
+        val spent = items.map { spendHabit(world, it, clock) } // I24
+        val key = "$blockId@${world.deviceId}@${clock.nowWallMs()}"
+        val w = world.copy(
+            checklist = if (spent == items) world.checklist else world.checklist + (blockId to spent),
+            bank = world.bank + (key to (world.bank[key] ?: 0) + ms),
+        )
+        return returnToArmed(w, w.block(blockId)!!, clock)
+    }
+
+    /** I74: an unlock out of what was saved for this weekend, as a redeem's, within today's unlock time (I9). */
+    private fun onOpenBank(world: World, blockId: String, clock: Clock): World {
+        val block = world.block(blockId) ?: return world
+        val ms = bankOpenMs(world, blockId, clock)
+        if (ms <= 0) return world
+        val epochDay = clock.epochDay()
+        val sameDay = world.dailyUsageEpochDay == epochDay
+        val session = UnlockSession(
+            blockId = blockId,
+            startedAtMonotonic = clock.nowMonotonicMs(),
+            startedAtWall = clock.nowWallMs(),
+            durationMs = ms,
+            selfPaced = block.selfPaced, // I41
+            markMonotonic = if (block.selfPaced) clock.nowMonotonicMs() else null,
+        )
+        return world.copy(
+            blocks = world.blocks.replace(blockId) { it.copy(state = BlockState.UNLOCKED) },
+            credits = world.credits - blockId,
+            sessions = world.sessions + (blockId to session),
+            heldCredits = world.heldCredits - blockId,
+            heldSessions = world.heldSessions - blockId,
+            dailyUnlockUsedMs = if (sameDay) world.dailyUnlockUsedMs else 0,
+            unlockLog = if (sameDay) world.unlockLog else emptyMap(),
+            dailyUsageEpochDay = epochDay,
+            bankUsed = world.bankUsed + (session.key to ms),
+        )
+    }
+
+    // ---- focus events and nights (I76) ------------------------------------------------
+
+    /**
+     * I76: the hours of one kind as just read: those not begun yet are replaced by what was read;
+     * one begun stays, and only lasts longer if what was read does. What can't be right (no
+     * length, too long, over, too far ahead, of another kind) is left out.
+     */
+    private fun onOutsideRead(world: World, event: BlockEvent.OutsideRead, clock: Clock): World {
+        val now = clock.nowWallMs()
+        val read = event.hours.filter { (key, h) ->
+            key.startsWith("${event.kind}:") && h.kind == event.kind && h.endWall > h.startWall &&
+                h.endWall - h.startWall <= Defaults.OUTSIDE_MAX_MS && h.endWall > now && h.startWall <= now + Defaults.OUTSIDE_AHEAD_MS
+        }
+        val begun = world.outside.filter { (_, h) -> h.kind == event.kind && h.startWall <= now }
+        val kept = begun.mapValues { (key, was) ->
+            read[key]?.let { was.copy(endWall = maxOf(was.endWall, minOf(it.endWall, was.startWall + Defaults.OUTSIDE_MAX_MS))) } ?: was
+        }
+        val others = world.outside.filterValues { it.kind != event.kind }
+        return world.copy(outside = others + kept + read.filterKeys { it !in begun })
     }
 
     /** I34: the wait starts, unless one for the same blocks is already running. */
@@ -1159,7 +1406,7 @@ class BlockEngine {
         if (old == null) return freshProgress(blockId, clock)
         val fresh = freshProgress(blockId, clock).copy(windStartWall = old.windStartWall, windMs = old.windMs)
         if (dayRolled(old, clock)) return fresh
-        return fresh.copy(limitUsedMs = old.limitUsedMs, opens = old.opens, targetMs = old.targetMs)
+        return fresh.copy(limitUsedMs = old.limitUsedMs, opens = old.opens, targetMs = old.targetMs, finishedAtWall = old.finishedAtWall)
     }
 
     /**
@@ -1220,6 +1467,17 @@ class BlockEngine {
         }
         val liveRuns = w.runs.filterKeys { w.block(it)?.hasRowRule == true }
         if (liveRuns.size != w.runs.size) w = w.copy(runs = liveRuns)
+        // I72: a video let finish whose time is up, or whose block is gone.
+        val finishing = w.finishing.filter { (id, f) -> w.block(id) != null && clock.nowMonotonicMs() < f.untilMonotonic }
+        if (finishing.size != w.finishing.size) w = w.copy(finishing = finishing)
+        // I74, I76: what's old enough to matter to no weekend or block any more, on every device alike.
+        val nowWall = clock.nowWallMs()
+        fun recent(key: String) = key.substringAfterLast('@').toLongOrNull()?.let { nowWall - it < Defaults.BANK_KEEP_MS } == true
+        if (w.bank.keys.any { !recent(it) }) w = w.copy(bank = w.bank.filterKeys(::recent))
+        if (w.bankUsed.keys.any { !recent(it) }) w = w.copy(bankUsed = w.bankUsed.filterKeys(::recent))
+        if (w.outside.values.any { nowWall - it.endWall >= Defaults.OUTSIDE_KEEP_MS }) {
+            w = w.copy(outside = w.outside.filterValues { nowWall - it.endWall < Defaults.OUTSIDE_KEEP_MS })
+        }
         val reported = w.habitsReported.filterKeys { w.block(it) != null }
         if (reported.size != w.habitsReported.size) w = w.copy(habitsReported = reported)
 
@@ -1494,6 +1752,7 @@ class BlockEngine {
                     targetMs = ((own?.targetMs.orEmpty()).keys + theirs.targets.keys).associateWith { maxOf(own?.targetMs?.get(it) ?: 0, theirs.targets[it] ?: 0) },
                     windStartWall = wind,
                     windMs = maxOf(p?.windMs?.takeIf { _ -> p.windStartWall == wind } ?: 0, if (theirs.windStartWall == wind) theirs.windMs else 0),
+                    finishedAtWall = maxOf(p?.finishedAtWall ?: 0, theirs.finishedAtWall), // I72
                     windowStart = theirs.dayStartWall,
                 )
                 if (theirs.run != null) runs[blockId] = theirs.run else runs.remove(blockId)
@@ -1556,6 +1815,13 @@ class BlockEngine {
             // I54: this device's own zone is its to set; the server's copy only replaces one it lost.
             ownZone = listOfNotNull(world.ownZone, shared.zones[world.deviceId]).maxByOrNull { it.atWall },
             otherZones = shared.zones - world.deviceId,
+            // I74, I55: what the phone saved is what it has itself, whatever another copy says it saved.
+            bank = if (!checks) shared.bank
+            else shared.bank.filterKeys { bankDevice(it) != world.deviceId } + world.bank.filterKeys { bankDevice(it) == world.deviceId },
+            // I55: what was opened stays opened here, whatever another device's copy left out.
+            bankUsed = if (!checks) shared.bankUsed
+            else (shared.bankUsed.keys + world.bankUsed.keys).associateWith { maxOf(shared.bankUsed[it] ?: 0, world.bankUsed[it] ?: 0) },
+            outside = shared.outside, // I76
         ).withSharedSettings(shared.settings, nowMono) // I57: a loosening waits here too
     }
 
@@ -1584,7 +1850,7 @@ class BlockEngine {
      */
     private fun claimHolds(world: World, item: ChecklistItem, s: UnlockSession, fresh: Set<String>, clock: Clock): Boolean {
         val p = s.paid[item.id]?.takeIf { item.id in fresh } ?: return false
-        val unit = item.habitId?.let(world::habit)?.unlockUnit ?: return false
+        val unit = unitOf(world, item) ?: return false
         val startDay = clock.habitEpochDayAt(s.startedAtWall, world.habitDayStartHour)
         val day = if (item.linkedDay == LinkedDay.YESTERDAY) startDay - 1 else startDay
         return p.epochDay == day && p.upTo >= unit && itemAmountOn(world, item, day, clock) >= p.upTo
@@ -1699,6 +1965,8 @@ class BlockEngine {
         return sweep(
             world.copy(
                 callPkg = null, // I68: said again if it still rings
+                video = null, // I72: monotonic, and said again if it still plays
+                finishing = emptyMap(),
                 openRuns = world.openRuns.filterValues { it.waitUntilMonotonic == null }, // I53: a wait counts on the monotonic clock
                 credits = credits, sessions = sessions, lockdowns = lockdowns, pause = pause, progress = progress,
                 overrides = overrides, pendingOverride = pending, focus = focus,
@@ -1728,7 +1996,7 @@ class BlockEngine {
      * here EARNED from another device never had its items worked out on this one.
      */
     private fun spendHabit(world: World, item: ChecklistItem, clock: Clock): ChecklistItem {
-        val unit = item.habitId?.let(world::habit)?.unlockUnit ?: return item
+        val unit = unitOf(world, item) ?: return item
         if (habitAvailable(world, item, clock) < unit) return item
         val day = itemDay(world, item, clock)
         return item.copy(spentEpochDay = day, spentAmount = item.spentOn(day) + unit)
@@ -1793,6 +2061,7 @@ internal fun World.writeEntry(habitId: String, epochDay: Long, value: Long, note
         seq = old?.seq ?: 0,
         dirty = true,
         baseValue = if (old?.dirty == true) old.baseValue else old?.value,
+        auto = "", // I75: by hand
     )
     return copy(habitEntries = habitEntries + (key to entry))
 }

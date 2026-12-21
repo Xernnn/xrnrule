@@ -602,13 +602,15 @@ data class BlockDraft(
  * Whether going from [old] to [new] items makes the checklist easier: an item gone, a habit item
  * asking for another habit or none (a task ticked by hand), counting a different day or goal
  * days, or a tag item wanting another tag (one that may be in your pocket) or none (contract
- * §2.3, I43). Adding items only tightens it.
+ * §2.3, I43). Adding items only tightens it. A habit item's own amount for an unlock (I73) may
+ * only go up: any other change may be to less than its habit's, which this doesn't know.
  */
 fun itemsLoosen(old: List<ChecklistItem>, new: List<ChecklistItem>): Boolean {
     val newById = new.associateBy { it.id }
     return old.any { o ->
         val n = newById[o.id] ?: return@any true
         (o.derived && (n.askedHabit != o.askedHabit || n.linkedDay != o.linkedDay || (n.countsGoal && !o.countsGoal))) ||
+            (o.derived && n.unitAmount != o.unitAmount && !(o.unitAmount > 0 && n.unitAmount > o.unitAmount)) ||
             (o.tag != null && n.tag != o.tag)
     }
 }

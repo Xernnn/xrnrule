@@ -5,9 +5,22 @@ sealed interface BlockEvent {
 
     /**
      * Foreground app changed (from `ForegroundAppDetector`). `pkg == null` means nothing is in
-     * use (home screen, screen off). [site] is the host a foreground browser is showing (I18).
+     * use (home screen, screen off). [site] is the host a foreground browser is showing (I18), and
+     * [channels] the video channels that page says it belongs to (I71).
      */
-    data class ForegroundChanged(val pkg: String?, val site: String? = null) : BlockEvent
+    data class ForegroundChanged(val pkg: String?, val site: String? = null, val channels: Set<String> = emptySet()) : BlockEvent
+
+    /** I72: the video playing in the page in front, or null when none is. */
+    data class VideoChanged(val video: VideoNow?) : BlockEvent
+
+    /** I74: saves an EARNED block's unlock for the weekend instead of opening it. */
+    data class SaveCredit(val blockId: String) : BlockEvent
+
+    /** I74: opens a block with what was saved for this weekend. */
+    data class OpenBank(val blockId: String) : BlockEvent
+
+    /** I76: the hours of [kind] read just now, all of them from now on; sent only when they could be read. */
+    data class OutsideRead(val kind: String, val hours: Map<String, OutsideHours>) : BlockEvent
 
     /** I47: the pages playing sound on this device without being in front; empty when none are. */
     data class BackgroundChanged(val sites: Set<String>) : BlockEvent

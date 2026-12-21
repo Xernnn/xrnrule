@@ -86,13 +86,16 @@ data class ShieldPlan(
     val blockedSites: Set<String> = emptySet(),
     /** Per blocked domain, the hosts under it that every block blocking it leaves open (I31). */
     val siteExceptions: Map<String, Set<String>> = emptyMap(),
+    /** I70: every site is blocked but [allExcept], which every block on everything blocking leaves open. */
+    val allSites: Boolean = false,
+    val allExcept: Set<String> = emptySet(),
 ) {
     fun covers(pkg: String?, site: String?): Boolean =
         (pkg != null && pkg in blockedPackages) || (site != null && siteBlocked(site))
 
-    fun siteBlocked(host: String): Boolean = blockedSites.any { domain ->
-        Sites.matches(host, domain) && siteExceptions[domain].orEmpty().none { Sites.matches(host, it) }
-    }
+    fun siteBlocked(host: String): Boolean =
+        (allSites && !Sites.alwaysFree(host) && allExcept.none { Sites.matches(host, it) }) ||
+            blockedSites.any { domain -> Sites.matches(host, domain) && siteExceptions[domain].orEmpty().none { Sites.matches(host, it) } }
 }
 
 enum class RejectReason { NOT_EARNED, CAP_REACHED, HELD }
@@ -199,6 +202,8 @@ fun World.withoutBookkeeping(): World = copy(
     sessions = sessions.mapValues { (_, s) -> s.copy(usedMs = emptyMap(), markMonotonic = null) }, // I41's use
     foregroundPkg = null,
     foregroundSite = null,
+    foregroundChannels = emptySet(), // I71
+    video = null, // I72: its end moves as it plays; a video let finish saves at once
     backgroundSites = emptySet(),
     callPkg = null,
     wouldRuns = wouldRuns.mapValues { 0L }, // I63: the last moment of one moves every tick

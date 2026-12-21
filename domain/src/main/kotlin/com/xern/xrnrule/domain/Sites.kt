@@ -65,6 +65,12 @@ object Sites {
     /** The host of a target or page ("youtube.com/shorts" -> "youtube.com"). */
     fun hostOf(location: String): String = location.substringBefore('/')
 
+    /** I70: what a block on every site is asked about as, when no one site is: no page is ever at it. */
+    const val ALL = "*"
+
+    /** I70: the engine's own pages, on this device, which a block on every site leaves alone. */
+    fun alwaysFree(location: String): Boolean = hostOf(location).let { it == "127.0.0.1" || it == "localhost" }
+
     /**
      * A page as time per site counts it, on every device: its host without the path (I46), and
      * without "www.", "m." or "mobile.", since "m.youtube.com" is youtube.com to a person reading

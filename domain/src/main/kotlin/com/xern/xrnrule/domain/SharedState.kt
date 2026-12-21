@@ -48,6 +48,11 @@ data class SharedState(
     val loosenLog: Map<String, Long> = emptyMap(),
     /** I65: what yesterday left of the limits that carry over, by block. */
     val carry: Map<String, CarryOver> = emptyMap(),
+    /** I74: minutes saved for a weekend, "blockId@wall" -> ms, and what weekend unlocks took of them. */
+    val bank: Map<String, Long> = emptyMap(),
+    val bankUsed: Map<String, Long> = emptyMap(),
+    /** I76: focus events and nights, by "kind:id". */
+    val outside: Map<String, OutsideHours> = emptyMap(),
     /** Part of [allowance], set apart on the server only ([forServer]); empty on a device. */
     val moreUse: Map<String, Map<String, AllowanceUse>> = emptyMap(),
     /** Part of [lockdowns], set apart on the server only ([forServer]); empty on a device. */
@@ -113,6 +118,7 @@ data class SharedState(
                 .thenBy { it.dayStartWall }.thenBy { it.ms }.thenBy { it.opens }
                 // I64, I66: these too only grow in a day, and go on past a limit that stops the rest.
                 .thenBy { it.targets.values.sum() }.thenBy { it.windStartWall }.thenBy { it.windMs }
+                .thenBy { it.finishedAtWall } // I72: set once a day, never back
                 .thenBy { it.atWall }
                 // What's left is no newer either way, but every device has to take the same one, or they write in turn for good.
                 .thenBy { it.targets.toSortedMap().toString() }
@@ -123,6 +129,7 @@ data class SharedState(
             return AllowanceUse(
                 p.windowStart, p.limitUsed(block), run, run?.lastActiveWall ?: 0, p.opens,
                 targets = p.targetMs.filterValues { it > 0 }, windStartWall = p.windStartWall, windMs = p.windMs,
+                finishedAtWall = p.finishedAtWall,
             )
         }
 
@@ -167,6 +174,9 @@ data class SharedState(
                 loosenLog = world.loosenLog,
                 carry = world.carry.filterKeys { id -> world.block(id)?.carriesOver == true },
                 zones = world.otherZones + listOfNotNull(world.ownZone?.takeIf { world.deviceId.isNotEmpty() }?.let { world.deviceId to it }),
+                bank = world.bank,
+                bankUsed = world.bankUsed,
+                outside = world.outside,
             )
         }
 
@@ -678,7 +688,28 @@ data class SharedState(
                 zones = (local.zones.keys + remote.zones.keys).associateWith { device ->
                     listOfNotNull(local.zones[device], remote.zones[device]).maxBy { it.atWall }
                 },
+                // I74: as the loosen log, an entry never changes; one only a side lacks was dropped there for its age.
+                bank = mergeMaps(b.bank, local.bank, remote.bank) { l, r -> l ?: r },
+                bankUsed = mergeMaps(b.bankUsed, local.bankUsed, remote.bankUsed) { l, r -> l ?: r },
+                outside = mergeOutside(b.outside, local.outside, remote.outside, nowWall),
             )
+        }
+
+        /**
+         * I76: by key, three ways; both changed, the earlier start and the later end; one side's
+         * deletion against the other's change, the change. What [base] had begun by [nowWall] and
+         * not ended stays, at least as long, whatever a side did: only a copy written by hand
+         * (the laptop's world.json, the server's) takes such hours away.
+         */
+        private fun mergeOutside(
+            base: Map<String, OutsideHours>,
+            local: Map<String, OutsideHours>,
+            remote: Map<String, OutsideHours>,
+            nowWall: Long,
+        ): Map<String, OutsideHours> {
+            val merged = mergeMaps(base, local, remote) { l, r -> if (l == null) r else if (r == null) l else l.widest(r) }
+            val begun = base.filterValues { it.on(nowWall) }
+            return merged + begun.mapValues { (key, was) -> merged[key]?.widest(was) ?: was }
         }
 
         /**

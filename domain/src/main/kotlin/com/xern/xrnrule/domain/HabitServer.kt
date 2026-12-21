@@ -55,6 +55,8 @@ data class EntryRecord(
     val mtime: Long = 0,
     val seq: Long = 0,
     val baseSeq: Long? = null,
+    /** I75: what wrote it by itself on the server ("steps", "cards", ...); null or empty when written by hand, as every write from here is. */
+    val auto: String? = null,
 )
 
 /** `GET /api/changes`: a page of records after a seq. */
@@ -307,7 +309,8 @@ private fun World.mergeRecords(habits: List<HabitRecord>, entries: List<EntryRec
         val day = HabitRecords.day(record.date) ?: continue
         val key = HabitEntry.key(habitId, day)
         val local = merged[key]
-        val remote = HabitEntry(record.value, record.notes, record.mtime, record.seq)
+        val remote = HabitEntry(record.value, record.notes, record.mtime, record.seq, auto = record.auto.orEmpty()) // I75
+        // What this device wrote stays its own, by hand (I75).
         merged[key] = when {
             local == null || !local.dirty -> remote
             list.firstOrNull { it.id == habitId }?.numerical == true -> {
@@ -315,9 +318,9 @@ private fun World.mergeRecords(habits: List<HabitRecord>, entries: List<EntryRec
                 val value = (record.value.coerceAtLeast(0) + added).coerceAtLeast(0)
                 val notes = if (local.mtime >= record.mtime) local.notes else record.notes
                 if (value == record.value && notes == record.notes) remote
-                else local.copy(value = value, notes = notes, seq = record.seq, baseValue = record.value)
+                else local.copy(value = value, notes = notes, seq = record.seq, baseValue = record.value, auto = "")
             }
-            local.mtime >= record.mtime -> local.copy(seq = record.seq, baseValue = record.value)
+            local.mtime >= record.mtime -> local.copy(seq = record.seq, baseValue = record.value, auto = "")
             else -> remote
         }
     }
