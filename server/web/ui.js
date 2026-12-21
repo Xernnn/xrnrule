@@ -224,7 +224,8 @@ const deskService = (id) => {
   const word = String(id).split(".").pop().toLowerCase();
   return Object.keys(PAIRS).find((domain) => domain.split(".")[0] === word);
 };
-const covers = (site, domain) => {
+/** Whether [site] is [domain] or a host under it (for PAIRS folding). */
+const siteUnder = (site, domain) => {
   const host = String(site).split("/")[0];
   return host === domain || host.endsWith(`.${domain}`);
 };
@@ -248,8 +249,8 @@ export function blockLogos(b, names = (id) => id) {
   const sites = [];
   for (const site of [...all].sort()) {
     if (ALIASES[site] && named.has(ALIASES[site])) continue;
-    if (Object.entries(PAIRS).some(([domain, apps]) => covers(site, domain) && apps.some((a) => packages.includes(a)))) continue;
-    if (Object.keys(PAIRS).some((domain) => covers(site, domain) && anyDesk.some((id) => deskService(id) === domain))) continue;
+    if (Object.entries(PAIRS).some(([domain, apps]) => siteUnder(site, domain) && apps.some((a) => packages.includes(a)))) continue;
+    if (Object.keys(PAIRS).some((domain) => siteUnder(site, domain) && anyDesk.some((id) => deskService(id) === domain))) continue;
     const host = site.split("/")[0];
     if (!sites.includes(host)) sites.push(host);
   }
