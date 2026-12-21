@@ -652,4 +652,128 @@ class InsightsModelTest {
         assertEquals(mapOf("app:com.example.feed" to 12L, "site:example.org" to 27L), days[d])
         assertEquals(mapOf("app:com.example.feed" to 9L), days[d.minusDays(1)])
     }
+
+    // ---- everything blocks (I70) --------------------------------------------------------------
+
+    private fun everything(id: String = "all", exceptApps: Set<String> = emptySet(), exceptSites: Set<String> = emptySet()) =
+        block(id).copy(everything = true, exceptApps = exceptApps, exceptSites = exceptSites)
+
+    @Test
+    fun i70_everythingCoversEveryAppAndSiteButItsExceptions() {
+        val all = everything(exceptApps = setOf("com.maps"), exceptSites = setOf("docs.example.org"))
+        assertEquals("all", InsightsModel.blockFor(listOf(all), "com.game", isSite = false))
+        assertNull(InsightsModel.blockFor(listOf(all), "com.maps", isSite = false))
+        assertEquals("all", InsightsModel.blockFor(listOf(all), "news.example.org", isSite = true))
+        assertNull(InsightsModel.blockFor(listOf(all), "docs.example.org", isSite = true))
+        assertTrue(InsightsModel.coversApp(all, "com.chat"))
+        assertFalse(InsightsModel.coversApp(all, "com.maps"))
+        assertTrue(all.coversSite("reddit.com"))
+        assertFalse(all.coversSite("docs.example.org"))
+    }
+
+    @Test
+    fun i70_withKindsFillsEverythingFromAllApps() {
+        val all = everything(exceptApps = setOf("com.maps"))
+        val kinds = InsightsModel.withKinds(
+            listOf(all, yt),
+            mapOf(Defaults.ALL_APPS to setOf("com.game", "com.maps", "com.chat")),
+        )
+        assertEquals(setOf("com.game", "com.chat"), kinds.first().targetPackages)
+        assertEquals("all", InsightsModel.blockFor(kinds, "com.game", isSite = false))
+        // Everything is first and covers every app but its exceptions, including YouTube's.
+        assertEquals("all", InsightsModel.blockFor(kinds, "com.youtube", isSite = false))
+        assertEquals("yt", InsightsModel.blockFor(listOf(yt), "com.youtube", isSite = false))
+    }
+
+    @Test
+    fun i70_topTargetsAndScreenTimeCountEverythingBlocks() {
+        val all = everything(exceptApps = setOf("com.maps"), exceptSites = setOf("docs.example.org"))
+        val today = LocalDate.of(2026, 11, 19)
+        val (apps, sites) = InsightsModel.topTargets(
+            appTime = mapOf("com.game" to ("Game" to 40 * 60_000L), "com.maps" to ("Maps" to 20 * 60_000L)),
+            siteTime = mapOf("reddit.com" to 15 * 60_000L, "docs.example.org" to 10 * 60_000L),
+            tries = emptyList(),
+            blocks = listOf(all),
+            blockId = "all",
+        )
+        assertEquals(listOf("com.game"), apps.map { it.target })
+        assertEquals(listOf("reddit.com"), sites.map { it.target })
+        val screen = InsightsModel.screenTime(
+            phoneApps = mapOf(today to mapOf("com.game" to 40 * 60_000L, "com.maps" to 20 * 60_000L)),
+            phoneSites = mapOf(today to mapOf("reddit.com" to 15 * 60_000L, "docs.example.org" to 10 * 60_000L)),
+            laptop = emptyMap(),
+            blocks = listOf(all),
+            blockId = "all",
+            range = InsightRange.TODAY,
+            device = DeviceFilter.PHONE,
+            nowWallMs = now,
+            zone = zone,
+        )
+        // Apps covered + sites covered (sites add when a block is picked).
+        assertEquals(listOf(ScreenDay(today, 55 * 60_000L, 0L)), screen.days)
+    }
+
+    // ---- #31–33 -------------------------------------------------------------------------------
+
+    @Test
+    fun ruleCoveredSplitsTimeAndTriesWithVsWithoutARule() {
+        val all = everything(exceptApps = setOf("com.maps"))
+        val split = InsightsModel.ruleCovered(
+            appTime = mapOf("com.game" to 40 * 60_000L, "com.maps" to 20 * 60_000L, "com.notes" to 10 * 60_000L),
+            tries = listOf(
+                TargetTries("com.game", false, "Game", 3, setOf(Device.PHONE), "all"),
+                TargetTries("com.maps", false, "Maps", 2, setOf(Device.PHONE), null),
+            ),
+            blocks = listOf(all),
+        )
+        assertEquals(50 * 60_000L, split.withMs) // game + notes
+        assertEquals(20 * 60_000L, split.withoutMs)
+        assertEquals(3, split.withTries)
+        assertEquals(2, split.withoutTries)
+        // A block that only watches isn't in force.
+        val watching = all.copy(watchSinceWall = 1)
+        val none = InsightsModel.ruleCovered(mapOf("com.game" to 40 * 60_000L), emptyList(), listOf(watching))
+        assertEquals(0L, none.withMs)
+        assertEquals(40 * 60_000L, none.withoutMs)
+    }
+
+    @Test
+    fun beforeAfterRuleComparesEqualStretchesAroundAChange() {
+        val today = LocalDate.of(2026, 11, 19)
+        val changeAt = at(2, 12) // two days back, midday
+        val changes = listOf(InsightEvent(changeAt, Device.PHONE, EventKind.RULE, "yt", what = RuleChange.LOCK, label = "YouTube"))
+        val phoneApps = mapOf(
+            today to mapOf("com.youtube" to 10 * 60_000L),
+            today.minusDays(1) to mapOf("com.youtube" to 5 * 60_000L),
+            today.minusDays(2) to mapOf("com.youtube" to 30 * 60_000L), // change day: noon in before half
+            today.minusDays(3) to mapOf("com.youtube" to 40 * 60_000L),
+            today.minusDays(4) to mapOf("com.youtube" to 20 * 60_000L),
+        )
+        val got = InsightsModel.beforeAfterRule(
+            changes, blocks, phoneApps, emptyMap(), emptyMap(), DeviceFilter.PHONE, now, zone,
+        )!!
+        assertEquals("yt", got.blockId)
+        assertEquals(RuleChange.LOCK, got.what)
+        // A day's noon at/after the change counts after (change day, yesterday, today); before is the same length.
+        assertEquals(45 * 60_000L, got.afterMs)
+        assertEquals(60 * 60_000L, got.beforeMs)
+        assertNull(InsightsModel.beforeAfterRule(emptyList(), blocks, phoneApps, emptyMap(), emptyMap(), DeviceFilter.ALL, now, zone))
+    }
+
+    @Test
+    fun pickupsChartDaysOverTheRange() {
+        val today = LocalDate.of(2026, 11, 19)
+        val phone = mapOf(
+            today to DayMarks(pickups = 40, firstMs = at(0, 7, 10), lastMs = at(0, 22, 40)),
+            today.minusDays(1) to DayMarks(pickups = 25),
+            today.minusDays(2) to DayMarks(pickups = 0), // nothing: left out only if all zero — still listed? we skip empty
+        )
+        val week = InsightsModel.pickups(phone, emptyMap(), InsightRange.WEEK, DeviceFilter.PHONE, now, zone)
+        assertEquals(2, week.days.size)
+        assertEquals(65, week.total)
+        assertEquals(40, week.days.last().pickups)
+        val todayOnly = InsightsModel.pickups(phone, emptyMap(), InsightRange.TODAY, DeviceFilter.PHONE, now, zone)
+        assertEquals(listOf(40), todayOnly.days.map { it.pickups })
+        assertEquals(at(0, 7, 10), todayOnly.days.single().firstMs)
+    }
 }

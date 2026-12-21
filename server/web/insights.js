@@ -38,6 +38,11 @@ export function normalizeBlocks(list) {
     apps: new Set(b.apps ?? [...(b.targetPackages ?? []), ...(b.targetDesktopApps ?? [])]),
     sites: (b.sites ?? b.targetSites ?? []).map((x) => String(x).split("/")[0].toLowerCase()),
     except: (b.except ?? b.exceptSites ?? []).map((x) => String(x).toLowerCase()),
+    exceptApps: new Set((b.exceptApps ?? []).map(String)),
+    /** I70: every app and site but exceptApps / except. */
+    everything: !!b.everything,
+    /** I63: only watches when > 0. */
+    watchSinceWall: b.watchSinceWall ?? 0,
     dailyMs: b.dailyMs ?? b.dailyAllowanceMs ?? 0,
     limitOn: (day) => limitOn({ ...b, dailyAllowanceMs: b.dailyAllowanceMs ?? b.dailyMs ?? 0 }, day),
     perDevice: !!b.perDevice,
@@ -49,11 +54,43 @@ export function normalizeBlocks(list) {
 const bare = (host) => String(host ?? "").toLowerCase().split("/")[0].replace(/^www\./, "");
 const under = (host, site) => host === site || host.endsWith("." + site);
 
-/** The block a blocked try counts for: the first that covers what was tried, or null. */
-export function blockOf(blocks, target) {
+/** I70: whether [b] covers an app [target]. */
+export function coversApp(b, target) {
+  if (b.everything) return !b.exceptApps.has(String(target));
+  return b.apps.has(String(target));
+}
+
+/** I70: whether [b] covers a site host. */
+export function coversSite(b, host) {
+  const h = bare(host);
+  if (b.everything) return !b.except.some((x) => under(h, x)) && h !== "127.0.0.1" && h !== "localhost";
+  return b.sites.some((x) => under(h, x)) && !b.except.some((x) => under(h, x));
+}
+
+/** Whether [b] covers [target] as an app or a site (I70). */
+export function covers(b, target, site) {
+  return site ? coversSite(b, target) : coversApp(b, target);
+}
+
+/**
+ * Whether [b] covers [target] when it may be an app or a site (I70): an everything block covers
+ * both but its except lists; a named block covers only what it names.
+ */
+export function coversTarget(b, target) {
   const t = String(target ?? "");
   const host = bare(t);
-  return blocks.find((b) => b.apps.has(t) || (b.sites.some((x) => under(host, x)) && !b.except.some((x) => under(host, x)))) ?? null;
+  if (b.everything) {
+    if (b.exceptApps.has(t)) return false;
+    if (b.except.some((x) => under(host, x))) return false;
+    return host !== "127.0.0.1" && host !== "localhost";
+  }
+  return b.apps.has(t) || (b.sites.some((x) => under(host, x)) && !b.except.some((x) => under(host, x)));
+}
+
+/** The block a blocked try counts for: the first that covers what was tried, or null. */
+export function blockOf(blocks, target) {
+  const covering = blocks.filter((b) => coversTarget(b, target));
+  return covering.find((b) => !(b.watchSinceWall > 0)) ?? covering[0] ?? null;
 }
 
 /**
@@ -70,8 +107,9 @@ export function tryKey(e, blocks) {
 /** Whether a blocked try was at a website rather than an app. */
 export function isSite(e, blocks) {
   const t = String(e.target ?? "");
-  if (blocks.some((b) => b.apps.has(t))) return false;
-  if (blocks.some((b) => b.sites.some((x) => under(bare(t), x)))) return true;
+  const host = bare(t);
+  if (blocks.some((b) => !b.everything && b.apps.has(t))) return false;
+  if (blocks.some((b) => b.sites.some((x) => under(host, x)) && !b.except.some((x) => under(host, x)))) return true;
   return (e.name ?? t) === t && /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(t) && !/^(com|org|net|io|me|de|app)\.[a-z0-9-]+\./i.test(t);
 }
 
@@ -308,7 +346,107 @@ export function compute(input, { range = "week", device = "all", block = null } 
     )
     : null;
 
-  return { today, first, days: n, range, nowHour, figures, before, bars: barList, heat, heatMax, peak, perBlock, top, screen, timeline: timeline(inRange, blocks, zone, input.usageNames), byId };
+  const ruleSplit = ruleCovered(input.usage, { first, today, device, block, blocks, top });
+  const beforeAfter = beforeAfterRule(inRange, blocks, input.usage, { now, zone, device, block });
+  const pickups = pickupsOf(input.usage, { first, today, device });
+
+  return {
+    today, first, days: n, range, nowHour, figures, before, bars: barList, heat, heatMax, peak, perBlock, top, screen,
+    ruleSplit, beforeAfter, pickups,
+    timeline: timeline(inRange, blocks, zone, input.usageNames), byId,
+  };
+}
+
+/**
+ * #31: screen time (apps) and tries on targets an in-force block covers vs ones none covers.
+ * An everything block (I70) covers every app and site but its exceptions.
+ */
+export function ruleCovered(usage, { first, today, device = "all", block = null, blocks = [], top = [] }) {
+  const force = blocks.filter((b) => !(b.watchSinceWall > 0) && (!block || b.id === block));
+  const hit = (target, site) => force.some((b) => covers(b, target, site));
+  let withMs = 0, withoutMs = 0;
+  for (const [dev, byDay] of Object.entries(usage ?? {})) {
+    const which = deviceOf(dev);
+    if (device !== "all" && which !== device) continue;
+    for (const [name, use] of Object.entries(byDay ?? {})) {
+      const day = dayNumber(name);
+      if (!Number.isFinite(day) || day < first || day > today) continue;
+      for (const [id, ms] of Object.entries(use?.apps ?? {})) {
+        if (!Number.isFinite(ms) || ms <= 0) continue;
+        if (hit(id, false)) withMs += ms; else withoutMs += ms;
+      }
+    }
+  }
+  let withTries = 0, withoutTries = 0;
+  for (const t of top) {
+    if (hit(t.key, !!t.site)) withTries += t.n; else withoutTries += t.n;
+  }
+  return { withMs, withoutMs, withTries, withoutTries };
+}
+
+/**
+ * #32: usage of a block's targets before its newest RULE change vs the same length after.
+ * Null when nothing changed, the block is gone, or the stretch after is under half a day.
+ */
+export function beforeAfterRule(events, blocks, usage, { now, zone, device = "all", block = null }) {
+  const change = [...(events ?? [])].filter((e) => e.t === "rule" && e.block && (!block || e.block === block))
+    .sort((a, b) => b.at - a.at)[0];
+  if (!change) return null;
+  const b = blocks.find((x) => x.id === change.block);
+  if (!b) return null;
+  const span = now - change.at;
+  if (span < 12 * 3_600_000) return null;
+  const beforeStart = change.at - span;
+  const of = (from, to) => {
+    let total = 0;
+    for (const [dev, byDay] of Object.entries(usage ?? {})) {
+      const which = deviceOf(dev);
+      if (device !== "all" && which !== device) continue;
+      for (const [name, use] of Object.entries(byDay ?? {})) {
+        const day = dayNumber(name);
+        if (!Number.isFinite(day)) continue;
+        const noon = dayStart(zone, day) + 12 * 3_600_000;
+        if (!(noon >= from && noon < to)) continue;
+        for (const [id, ms] of Object.entries(use?.apps ?? {})) {
+          if (Number.isFinite(ms) && ms > 0 && coversApp(b, id)) total += ms;
+        }
+        for (const [host, ms] of Object.entries(use?.sites ?? {})) {
+          if (Number.isFinite(ms) && ms > 0 && coversSite(b, host)) total += ms;
+        }
+      }
+    }
+    return total;
+  };
+  return { block: b.id, what: change.what ?? null, at: change.at, beforeMs: of(beforeStart, change.at), afterMs: of(change.at, now), spanMs: span };
+}
+
+/**
+ * #33: pickups a day over the range, from each day's "day".pickups (and first / last).
+ * Days with nothing stay out.
+ */
+export function pickupsOf(usage, { first, today, device = "all" }) {
+  const byDay = new Map();
+  for (const [dev, days] of Object.entries(usage ?? {})) {
+    const which = deviceOf(dev);
+    if (device !== "all" && which !== device) continue;
+    for (const [name, use] of Object.entries(days ?? {})) {
+      const day = dayNumber(name);
+      if (!Number.isFinite(day) || day < first || day > today) continue;
+      const fig = use?.day;
+      if (!fig || typeof fig !== "object") continue;
+      const pickups = typeof fig.pickups === "number" ? fig.pickups : 0;
+      const firstMs = typeof fig.first === "number" ? fig.first : 0;
+      const lastMs = typeof fig.last === "number" ? fig.last : 0;
+      if (!pickups && !firstMs && !lastMs) continue;
+      const had = byDay.get(day) ?? { day, pickups: 0, first: 0, last: 0 };
+      had.pickups += pickups;
+      if (firstMs > 0) had.first = had.first ? Math.min(had.first, firstMs) : firstMs;
+      if (lastMs > 0) had.last = Math.max(had.last, lastMs);
+      byDay.set(day, had);
+    }
+  }
+  const days = [...byDay.values()].sort((a, b) => a.day - b.day);
+  return { days, total: days.reduce((a, d) => a + d.pickups, 0) };
 }
 
 /**
@@ -442,7 +580,8 @@ export function screenTime(usage, names, { first, today, device = "all", block =
   const days = [];
   for (let d = first; d <= today; d++) days.push({ day: d, total: 0, phone: 0, laptop: 0 });
   const picked = block ? blocks.find((b) => b.id === block) : null;
-  const covers = (target) => !block || (!!picked && blockOf([picked], target) != null);
+  const appOk = (target) => !block || (!!picked && coversApp(picked, target));
+  const siteOk = (host) => !block || (!!picked && coversSite(picked, host));
   const apps = new Map();
   const sites = new Map();
   for (const [dev, byDay] of Object.entries(usage ?? {})) {
@@ -456,7 +595,7 @@ export function screenTime(usage, names, { first, today, device = "all", block =
         if (which) day[which] += ms;
       };
       for (const [id, ms] of Object.entries(use?.apps ?? {})) {
-        if (!Number.isFinite(ms) || ms <= 0 || !covers(id)) continue;
+        if (!Number.isFinite(ms) || ms <= 0 || !appOk(id)) continue;
         add(ms);
         const key = `${which}|${id}`;
         const row = apps.get(key) ?? { key: id, name: names?.[id] || id, dev: which, ms: 0 };
@@ -464,7 +603,7 @@ export function screenTime(usage, names, { first, today, device = "all", block =
         apps.set(key, row);
       }
       for (const [host, ms] of Object.entries(use?.sites ?? {})) {
-        if (!Number.isFinite(ms) || ms <= 0 || !covers(host)) continue;
+        if (!Number.isFinite(ms) || ms <= 0 || !siteOk(host)) continue;
         if (block) add(ms); // a block's sites aren't its apps: their time is its own
         const row = sites.get(host) ?? { key: host, name: host, ms: 0, phone: 0, laptop: 0 };
         row.ms += ms;
@@ -892,6 +1031,42 @@ export function renderInsights(root, input, view, actions) {
           cardHead("When", peak && [`${WEEKDAY[peak.day]} ${hh(peak.hour)} · `, h("b", {}, String(peak.n))]),
           heatmap(data))),
       data.perBlock.length > 0 && h("section", { class: "card wide" }, cardHead("By block"), byBlock(data, actions, view)),
-      data.screen && h("section", { class: "card wide screen" }, cardHead("Screen time", duration(data.screen.total)), screenCard(data, view, actions))),
+      data.screen && h("section", { class: "card wide screen" }, cardHead("Screen time", duration(data.screen.total)), screenCard(data, view, actions)),
+      ruleSplitCard(data),
+      beforeAfterCard(data),
+      pickupsCard(data)),
     h("section", { class: "card history" }, cardHead("History"), historyList(data, view, actions, input.zone)));
+}
+
+/** #31: time with a rule vs without. */
+function ruleSplitCard(data) {
+  const s = data.ruleSplit;
+  if (!s || (!s.withMs && !s.withoutMs && !s.withTries && !s.withoutTries)) return null;
+  const fig = (ms, label, tries) => h("div", { class: "stat" }, h("b", {}, duration(ms)), h("span", { class: "label" }, label),
+    tries > 0 && h("span", { class: "before" }, String(tries)));
+  return h("section", { class: "card" }, cardHead("With a rule"),
+    h("div", { class: "stats" }, fig(s.withMs, "With", s.withTries), fig(s.withoutMs, "Without", s.withoutTries)));
+}
+
+/** #32: before and after a rule change. */
+function beforeAfterCard(data) {
+  const ba = data.beforeAfter;
+  if (!ba) return null;
+  const name = data.byId.get(ba.block)?.name ?? ba.block;
+  return h("section", { class: "card" }, cardHead("Before · after", name),
+    h("div", { class: "stats" },
+      stat(duration(ba.beforeMs), "Before"),
+      stat(duration(ba.afterMs), "After")));
+}
+
+/** #33: pickups over the range. */
+function pickupsCard(data) {
+  const p = data.pickups;
+  if (!p?.days?.length) return null;
+  const most = Math.max(1, ...p.days.map((d) => d.pickups));
+  return h("section", { class: "card" }, cardHead("Pickups", String(p.total)),
+    data.range !== "today" && h("div", { class: "st-days", "aria-hidden": "true" }, p.days.map((d) =>
+      h("span", { class: `st-day${d.day === data.today ? " now" : ""}`, title: `${dayTitle(d.day, data.today)} · ${d.pickups}` },
+        h("span", { class: "st-col", style: { height: `${(d.pickups / most) * 100}%` } },
+          h("i", { class: "st-phone", style: { flex: `${d.pickups || 1} 0 0px` } }))))));
 }

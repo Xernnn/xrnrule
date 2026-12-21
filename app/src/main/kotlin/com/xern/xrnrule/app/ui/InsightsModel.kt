@@ -1,8 +1,10 @@
 package com.xern.xrnrule.app.ui
 
+import com.xern.xrnrule.app.data.DayMarks
 import com.xern.xrnrule.app.data.TelemetryEvent
 import com.xern.xrnrule.app.data.UsageDay
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.Sites
 import java.time.Instant
 import java.time.LocalDate
@@ -141,15 +143,32 @@ object InsightsModel {
 
     private fun known(blocks: List<Block>, id: String): String? = id.takeIf { blocks.any { it.id == id } }
 
-    /** The first block, in the list's order, with [target] among its apps or sites; one that only watches (I63) last. */
+    /**
+     * Whether [block] covers an app [target]: one it names, or on everything (I70) every app but its
+     * exceptions ([Defaults.ALL_APPS] once [withKinds] has filled them in).
+     */
+    fun coversApp(block: Block, target: String): Boolean =
+        if (block.everything) target !in block.exceptApps else target in block.targetApps
+
+    /** Whether [block] covers [target] as an app or a site (I70). */
+    fun covers(block: Block, target: String, isSite: Boolean): Boolean =
+        if (isSite) block.coversSite(target) else coversApp(block, target)
+
+    /** The first block, in the list's order, that covers [target]; one that only watches (I63) last. */
     fun blockFor(blocks: List<Block>, target: String, isSite: Boolean): String? {
-        val covering = blocks.filter { b -> if (isSite) b.coversSite(target) else target in b.targetApps }
+        val covering = blocks.filter { covers(it, target, isSite) }
         return (covering.firstOrNull { it.watchSinceWall <= 0 } ?: covering.firstOrNull())?.id
     }
 
-    /** [blocks] with the apps of the kinds they name (I67) among their own, which is how all of this looks one up. */
+    /**
+     * [blocks] with the apps of the kinds they name (I67), and on everything (I70) every app of
+     * [Defaults.ALL_APPS] but its exceptions, among their own — how all of this looks one up.
+     */
     fun withKinds(blocks: List<Block>, categoryApps: Map<String, Set<String>>): List<Block> = blocks.map { b ->
-        if (b.targetCategories.isEmpty()) b else b.copy(targetPackages = b.targetPackages + b.targetCategories.flatMap { categoryApps[it].orEmpty() })
+        val fromKinds = if (b.targetCategories.isEmpty()) emptySet() else b.targetCategories.flatMapTo(HashSet()) { categoryApps[it].orEmpty() }
+        val fromAll = if (!b.everything) emptySet() else categoryApps[Defaults.ALL_APPS].orEmpty() - b.exceptApps
+        if (fromKinds.isEmpty() && fromAll.isEmpty()) b
+        else b.copy(targetPackages = b.targetPackages + fromKinds + fromAll)
     }
 
     /**
@@ -180,8 +199,9 @@ object InsightsModel {
      * as the laptop names a site) it reads as a host and no block has it as a laptop app.
      */
     fun isSite(target: String, label: String?, blocks: List<Block>): Boolean {
-        if (blocks.any { b -> b.targetSites.any { Sites.matches(target, it) } }) return true
-        if (blocks.any { target in it.targetApps }) return false
+        if (blocks.any { it.namesSite(target) }) return true
+        // Named apps only: an everything block (I70) covers apps and sites alike, so it doesn't settle this.
+        if (blocks.any { !it.everything && target in it.targetApps }) return false
         return (label == null || label == target) && '.' in target && Sites.normalize(target) == target
     }
 
@@ -417,7 +437,7 @@ object InsightsModel {
         previous: Previous? = null,
     ): Pair<List<TopTarget>, List<TopTarget>> {
         val picked = blocks.firstOrNull { it.id == blockId }
-        fun covered(target: String, site: Boolean) = picked == null || (if (site) picked.coversSite(target) else target in picked.targetApps)
+        fun covered(target: String, site: Boolean) = picked == null || covers(picked, target, site)
         val triesOf = tries.associateBy { it.target to it.isSite }
         fun rows(phone: Map<String, Long>, laptop: Map<String, Long>, labels: Map<String, String>, site: Boolean): List<TopTarget> {
             val keys = phone.keys + laptop.keys + tries.filter { it.isSite == site }.map { it.target }
@@ -524,7 +544,8 @@ object InsightsModel {
         val picked = blocks.firstOrNull { it.id == blockId }
         fun of(apps: Map<String, Long>?, sites: Map<String, Long>?): Long =
             if (picked == null) apps.orEmpty().values.sum()
-            else apps.orEmpty().filterKeys { it in picked.targetApps }.values.sum() + sites.orEmpty().filterKeys { picked.coversSite(it) }.values.sum()
+            else apps.orEmpty().filterKeys { coversApp(picked, it) }.values.sum() +
+                sites.orEmpty().filterKeys { picked.coversSite(it) }.values.sum()
         val today = today(nowWallMs, zone)
         val days = (range.days - 1 downTo 0).map { back ->
             val d = today.minusDays(back.toLong())
@@ -541,6 +562,119 @@ object InsightsModel {
     fun epochDays(range: InsightRange, nowWallMs: Long, zone: ZoneId): List<Long> {
         val today = today(nowWallMs, zone).toEpochDay()
         return (today - range.days + 1..today).toList()
+    }
+
+    /**
+     * #31: screen time (apps) and tries on targets an in-force block covers vs ones none covers.
+     * An everything block (I70) covers every app and site but its exceptions. [blockId] narrows
+     * "with" to that block alone. A block that only watches is not in force.
+     */
+    fun ruleCovered(
+        appTime: Map<String, Long>,
+        tries: List<TargetTries>,
+        blocks: List<Block>,
+        blockId: String? = null,
+    ): RuleSplit {
+        val force = blocks.filter { it.watchSinceWall <= 0 && (blockId == null || it.id == blockId) }
+        fun hit(target: String, site: Boolean) = force.any { covers(it, target, site) }
+        var withMs = 0L
+        var withoutMs = 0L
+        for ((app, ms) in appTime) {
+            if (hit(app, false)) withMs += ms else withoutMs += ms
+        }
+        var withTries = 0
+        var withoutTries = 0
+        for (t in tries) {
+            if (hit(t.target, t.isSite)) withTries += t.tries else withoutTries += t.tries
+        }
+        return RuleSplit(withMs, withoutMs, withTries, withoutTries)
+    }
+
+    /**
+     * #32: usage of a block's targets in the stretch before its newest RULE change in [changes]
+     * vs the same length after, up to [nowWallMs]. Null when nothing changed in the range, the
+     * block is gone, or the stretch after is under half a day.
+     */
+    fun beforeAfterRule(
+        changes: List<InsightEvent>,
+        blocks: List<Block>,
+        phoneApps: Map<LocalDate, Map<String, Long>>,
+        phoneSites: Map<LocalDate, Map<String, Long>>,
+        laptop: Map<LocalDate, UsageDay>,
+        device: DeviceFilter,
+        nowWallMs: Long,
+        zone: ZoneId,
+        blockId: String? = null,
+    ): RuleBeforeAfter? {
+        val change = changes
+            .filter { it.kind == EventKind.RULE && it.blockId != null && (blockId == null || it.blockId == blockId) }
+            .maxByOrNull { it.atWallMs } ?: return null
+        val block = blocks.firstOrNull { it.id == change.blockId } ?: return null
+        val span = nowWallMs - change.atWallMs
+        if (span < 12 * 3_600_000L) return null
+        val beforeStart = change.atWallMs - span
+        fun of(from: Long, to: Long): Long {
+            var total = 0L
+            val first = Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
+            val last = Instant.ofEpochMilli(to - 1).atZone(zone).toLocalDate()
+            var d = first
+            while (!d.isAfter(last)) {
+                val noon = d.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                if (noon in from until to) {
+                    if (device.shows(Device.PHONE)) {
+                        phoneApps[d]?.forEach { (pkg, ms) -> if (coversApp(block, pkg)) total += ms }
+                        phoneSites[d]?.forEach { (host, ms) -> if (block.coversSite(host)) total += ms }
+                    }
+                    if (device.shows(Device.LAPTOP)) {
+                        laptop[d]?.let { day ->
+                            day.apps.forEach { (id, ms) -> if (coversApp(block, id)) total += ms }
+                            day.sites.forEach { (host, ms) -> if (block.coversSite(host)) total += ms }
+                        }
+                    }
+                }
+                d = d.plusDays(1)
+            }
+            return total
+        }
+        return RuleBeforeAfter(
+            blockId = block.id,
+            what = change.what,
+            atWallMs = change.atWallMs,
+            beforeMs = of(beforeStart, change.atWallMs),
+            afterMs = of(change.atWallMs, nowWallMs),
+            spanMs = span,
+        )
+    }
+
+    /**
+     * #33: pickups (and first / last use) a day over [range] on the devices [device] shows.
+     * The phone counts unlocks; a laptop day with marks is added in. Days with nothing stay out.
+     */
+    fun pickups(
+        phone: Map<LocalDate, DayMarks>,
+        laptop: Map<LocalDate, DayMarks> = emptyMap(),
+        range: InsightRange,
+        device: DeviceFilter,
+        nowWallMs: Long,
+        zone: ZoneId,
+    ): PickupsSummary {
+        val today = today(nowWallMs, zone)
+        val days = (range.days - 1 downTo 0).mapNotNull { back ->
+            val d = today.minusDays(back.toLong())
+            var pickups = 0
+            var first = 0L
+            var last = 0L
+            fun add(m: DayMarks?) {
+                if (m == null) return
+                pickups += m.pickups
+                if (m.firstMs > 0) first = if (first == 0L) m.firstMs else minOf(first, m.firstMs)
+                if (m.lastMs > 0) last = maxOf(last, m.lastMs)
+            }
+            if (device.shows(Device.PHONE)) add(phone[d])
+            if (device.shows(Device.LAPTOP)) add(laptop[d])
+            if (pickups == 0 && first == 0L && last == 0L) null else PickupDay(d, pickups, first, last)
+        }
+        return PickupsSummary(days)
     }
 }
 
@@ -642,6 +776,27 @@ data class ScreenTimeSummary(val days: List<ScreenDay>) {
     val phoneMs: Long get() = days.sumOf { it.phoneMs }
     val laptopMs: Long get() = days.sumOf { it.laptopMs }
     val totalMs: Long get() = phoneMs + laptopMs
+}
+
+/** #31: time and tries on targets with a rule vs without. */
+data class RuleSplit(val withMs: Long = 0, val withoutMs: Long = 0, val withTries: Int = 0, val withoutTries: Int = 0)
+
+/** #32: a block's targets before and after its newest RULE change. */
+data class RuleBeforeAfter(
+    val blockId: String,
+    val what: String?,
+    val atWallMs: Long,
+    val beforeMs: Long,
+    val afterMs: Long,
+    val spanMs: Long,
+)
+
+/** #33: one day's pickups and first / last use. */
+data class PickupDay(val date: LocalDate, val pickups: Int, val firstMs: Long = 0, val lastMs: Long = 0)
+
+/** #33: pickups over a range, oldest first. */
+data class PickupsSummary(val days: List<PickupDay>) {
+    val total: Int get() = days.sumOf { it.pickups }
 }
 
 /** One row of the history: an event, or [n] tries at one thing in a run, the first at [fromMs]. */
