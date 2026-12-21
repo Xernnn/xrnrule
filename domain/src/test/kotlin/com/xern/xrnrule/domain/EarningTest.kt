@@ -276,6 +276,18 @@ class EarningTest {
     }
 
     @Test
+    fun i71_aMarkOffYouTubeIsNoChannel() {
+        val one = One(listOf(limited(30, sites = setOf("reddit.com", "youtube.com")).copy(freeChannels = setOf("@calm"))))
+        one.open("com.browser", "reddit.com/r/x", setOf("@calm"))
+        assertTrue(one.world.foregroundChannels.isEmpty())
+        one.pass(2 * min)
+        assertEquals(2 * min, one.used())
+        one.open("com.browser", "m.youtube.com/watch", setOf("@calm"))
+        one.pass(2 * min)
+        assertEquals("on YouTube, in Quetta's address too", 2 * min, one.used())
+    }
+
+    @Test
     fun i71_addingAChannelLoosens() {
         val b = limited(30, sites = setOf("youtube.com")).copy(freeChannels = setOf("@calm"))
         assertTrue(BlockEdits.loosens(b, b.copy(freeChannels = setOf("@calm", "@more"))))

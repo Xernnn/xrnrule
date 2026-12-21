@@ -8,6 +8,9 @@ object Channels {
 
     private val ID = Regex("UC[A-Za-z0-9_-]{22}")
 
+    /** Only xrntube marks a page, and only on YouTube: a mark elsewhere is any page's own word. */
+    fun onVideoSite(location: String): Boolean = Sites.matches(location, "youtube.com")
+
     /**
      * "@Some.One", "youtube.com/@Some.One/videos" or ".../channel/UC…" -> its key; null for
      * anything that names no channel.
