@@ -6,7 +6,7 @@
 // Insights are shared with the laptop's local page (the desktop build copies them). The real icons
 // of what blocks cover come from this server too (/icons, which the phone and the laptop fill).
 
-import { blockStatus, minutes, timeFmt, today, sharedZone, rulesOf, useToday, limitToday, limitNotes, capsToday, inForce, isOn, isLocked, windows, dayTime } from "./blocks.js";
+import { blockStatus, minutes, timeFmt, today, sharedZone, rulesOf, useToday, limitToday, limitNotes, capsToday, inForce, isOn, isLocked, windows, dayTime, bankLeft } from "./blocks.js";
 import { h, icon, coverText, kindNames, checkIn, daySpans, dayStrip, limitTone, row, tag, joinTag, statePill, cluster, blockLogos, logo, iconSource } from "./ui.js";
 import { normalizeBlocks, mergeShared, renderInsights, dayByBlock, dayLine, clockAt } from "./insights.js";
 
@@ -238,14 +238,19 @@ function blockCard(block, items, now, day) {
     // A linked habit's progress is the habit server's, not in the shared state: its name only.
     if (t.type !== "TIMER") {
       for (const i of items) {
+        const every = i.habitId && i.unitAmount > 0 ? ` · every ${Math.round(i.unitAmount / 1000)}` : "";
         parts.push(i.habitId
-          ? row({ ic: "task", label: i.text + (i.linkedDay === "YESTERDAY" ? " (yesterday)" : "") })
+          ? row({ ic: "task", label: i.text + (i.linkedDay === "YESTERDAY" ? " (yesterday)" : "") + every })
           : row({ ic: i.tag ? "nfc" : "task", tone: "plain", label: i.text, dim: i.done, action: doneRing(!!i.done) }));
       }
     }
     if (t.type === "TIMER" || t.type === "COMBINED") parts.push(row({ ic: "timer", label: "Timer", value: `${minutes(t.requiredAmount ?? 0)} min` }));
     const how = { trigger: t.type, requiredItems: t.type === "CHECKLIST" ? t.requiredAmount ?? -1 : -1, combineOr: t.combineMode === "OR" };
     rows.push(tag(joinTag(how, parts.length)), ...parts);
+  }
+  if (block.bank && mode === "HABIT" && on) {
+    const left = bankLeft(doc, block, now);
+    rows.push(row({ ic: "hourglass", label: "Saved", value: `${minutes(left)} min`, tone: "plain" }));
   }
   const sub = [
     day && dayLine(day),
@@ -255,7 +260,11 @@ function blockCard(block, items, now, day) {
     isLocked(block, now.getTime()) && `Locked until ${dayTime(doc, block.lock.untilWall, now)}`,
     (block.enforcementTier ?? "SOFT") === "HARDCORE" && "Hardcore",
   ].filter(Boolean);
-  const covered = coverText({ sites: block.targetSites ?? [], phoneApps: (block.targetPackages ?? []).length, laptopApps: block.targetDesktopApps ?? [], kinds: block.targetCategories ?? [], except: block.exceptSites ?? [] });
+  const covered = coverText({
+    sites: block.targetSites ?? [], phoneApps: (block.targetPackages ?? []).length, laptopApps: block.targetDesktopApps ?? [],
+    kinds: block.targetCategories ?? [], except: block.exceptSites ?? [],
+    everything: !!block.everything, exceptApps: (block.exceptApps ?? []).length,
+  });
   const tone = TONE[cls] ?? "idle";
   return h("section", { class: `card bcard${inForce(block, now) ? "" : " off"}` },
     h("div", { class: "head" },

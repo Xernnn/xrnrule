@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -62,6 +63,9 @@ class ExtensionServer(
         val incognito: Boolean? = null,
         /** This page is in a private tab (versions up to 2.3.11 don't say): time per site leaves it out. */
         val inPrivate: Boolean = false,
+        /** I71, I72: a focused page's channels and video, as [PageFacts] reads them. */
+        val channels: JsonElement? = null,
+        val video: JsonElement? = null,
     )
 
     private class Reply(val code: Int, val type: String, val body: ByteArray) {
@@ -188,7 +192,12 @@ class ExtensionServer(
                     SiteSightings.reportPlaying(location)
                     false
                 } else {
-                    SiteSightings.report(location, beat.standIn, beat.inPrivate)
+                    val page = beat.focused && !beat.standIn
+                    SiteSightings.report(
+                        location, beat.standIn, beat.inPrivate,
+                        channels = if (page) PageFacts.channels(beat.channels) else emptySet(),
+                        video = if (page) PageFacts.video(beat.video) else null,
+                    )
                 }
                 beat.version?.let(websites::onVersion)
                 beat.incognito?.let { websites.incognitoAllowed = it }

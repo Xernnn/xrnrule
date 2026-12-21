@@ -393,4 +393,72 @@ class BlockDraftTest {
         assertEquals(0, habit.opensPerDay)
         assertEquals(0, habit.openWaitS)
     }
+
+    // ---- release 2 (I70-I76) -------------------------------------------------------------
+
+    private val steps = habit("steps", HabitKind.COUNT, goal = 10000)
+
+    @Test
+    fun theNewSettingsGoThroughTheFormAndBack() {
+        val draft = BlockDraft(
+            habits = habits + steps,
+            name = "All",
+            everything = true,
+            exceptApps = setOf("com.maps"),
+            exceptSites = setOf("docs.example.org"),
+            loopOn = true,
+            links = listOf(LinkDraft(null, "steps", "steps", yesterday = false, goal = false, daily = true, unitAmount = units(2000))),
+            limitOn = true,
+            dailyMinutes = 60,
+            freeChannels = setOf("@calm"),
+            finishMinutes = 5,
+            bank = true,
+            followFocus = true,
+            followBed = true,
+        )
+        val (block, items) = made(draft)
+        assertTrue(block.everything)
+        assertEquals(setOf("com.maps"), block.exceptApps)
+        assertEquals("not under a site it names, but kept", setOf("docs.example.org"), block.exceptSites)
+        assertEquals(setOf("@calm"), block.freeChannels)
+        assertEquals(5 * 60_000L, block.finishVideoMs)
+        assertTrue(block.bank && block.followFocus && block.followBed)
+        assertEquals(units(2000), items.single().unitAmount)
+        assertNull(draft.targetsHint())
+
+        val again = BlockDraft.of(block, items, habits + steps)
+        assertEquals(block, again.toBlock(block.id, block.name))
+        assertEquals(items, again.toItems(block.id, items, ids()))
+        assertFalse(again.saveLoosens(items))
+        assertTrue(again.copy(exceptApps = setOf("com.maps", "com.chat")).saveLoosens(items))
+        assertTrue(again.copy(followBed = false).saveLoosens(items))
+        assertTrue(again.copy(links = again.links.map { it.copy(unitAmount = units(1000)) }).saveLoosens(items))
+    }
+
+    @Test
+    fun aSettingGoesWithWhatItBelongsTo() {
+        val plain = BlockDraft(name = "x", apps = setOf("a"), exceptApps = setOf("b"), finishMinutes = 5, bank = true, followFocus = true).toBlock("b", "x")
+        assertTrue("no list without everything", plain.exceptApps.isEmpty())
+        assertEquals("finishing lifts a limit", 0L, plain.finishVideoMs)
+        assertFalse("only a habit's unlock is saved", plain.bank)
+        assertTrue(plain.followFocus)
+        val lockdown = BlockDraft(name = "x", apps = setOf("a"), whenMode = WhenMode.FOR_A_WHILE, followFocus = true).toBlock("b", "x")
+        assertFalse(lockdown.followFocus)
+        val check = BlockDraft(habits = habits, name = "x", apps = setOf("a"), loopOn = true, links = listOf(LinkDraft(null, "read", "read", false, false, true, unitAmount = 5)))
+        assertEquals("a tick has no amount", 0L, check.toItems("b", emptyList(), ids()).single().unitAmount)
+    }
+
+    @Test
+    fun combinedBlocksEaseNothingNewOfTheirs() {
+        val a = modeBlock("a", BlockMode.ALLOWANCE, targetPackages = setOf("com.a"), dailyAllowanceMs = 30 * 60_000L)
+            .copy(everything = true, exceptApps = setOf("com.maps", "com.chat"), freeChannels = setOf("@calm", "@news"), finishVideoMs = 5 * 60_000L, followFocus = true)
+        val b = modeBlock("b", BlockMode.ALLOWANCE, targetPackages = setOf("com.b"), dailyAllowanceMs = 20 * 60_000L)
+            .copy(freeChannels = setOf("@calm"), followBed = true)
+        val draft = BlockDraft.combining(listOf(a, b), habits)
+        assertTrue(draft.everything)
+        assertEquals(setOf("com.maps", "com.chat"), draft.exceptApps)
+        assertEquals(setOf("@calm"), draft.freeChannels)
+        assertEquals(0L, draft.finishMinutes)
+        assertTrue(draft.followFocus && draft.followBed)
+    }
 }

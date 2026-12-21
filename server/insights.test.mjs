@@ -10,7 +10,10 @@ import assert from "node:assert/strict";
 
 // Viewed from a browser in another zone than the devices': their days are the ones counted.
 process.env.TZ = "America/Los_Angeles";
-const { normalizeBlocks, blockOf, isSite, mergeShared, compute, limitUse, dayOf, dayStart, timeline, dayByBlock, dayLine, tryKey, screenTime } = await import("./web/insights.js");
+const {
+  normalizeBlocks, blockOf, isSite, coversApp, coversSite, mergeShared, compute, limitUse, dayOf, dayStart,
+  timeline, dayByBlock, dayLine, tryKey, screenTime, ruleCovered, beforeAfterRule, pickupsOf,
+} = await import("./web/insights.js");
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -447,6 +450,77 @@ test("the page has screen time only when there is a count to show", () => {
   assert.equal(compute(input, { range: "week" }).screen, null);
   const withUse = compute({ ...input, usage, usageNames: {} }, { range: "today" });
   assert.equal(withUse.screen.total, 135 * MIN + 20_000);
+});
+
+test("I70: everything covers every app and site but its exceptions", () => {
+  const all = normalizeBlocks([{
+    id: "all", name: "All", everything: true,
+    exceptApps: ["com.maps"], exceptSites: ["docs.example.org"],
+  }])[0];
+  assert.equal(coversApp(all, "com.game"), true);
+  assert.equal(coversApp(all, "com.maps"), false);
+  assert.equal(coversSite(all, "reddit.com"), true);
+  assert.equal(coversSite(all, "docs.example.org"), false);
+  assert.equal(blockOf([all], "com.game").id, "all");
+  assert.equal(blockOf([all], "com.maps"), null);
+  assert.equal(blockOf([all], "docs.example.org"), null);
+  assert.equal(blockOf([all], "news.example.org").id, "all");
+  const use = { phone: { [named(0)]: { apps: { "com.game": 40 * MIN, "com.maps": 20 * MIN }, sites: { "reddit.com": 15 * MIN, "docs.example.org": 10 * MIN } } } };
+  const st = screenTime(use, {}, { first: today, today, block: "all", blocks: [all] });
+  assert.deepEqual(st.apps.map((a) => a.key), ["com.game"]);
+  assert.deepEqual(st.sites.map((x) => x.key), ["reddit.com"]);
+  assert.equal(st.total, 55 * MIN);
+});
+
+test("#31: time with a rule vs without", () => {
+  const all = normalizeBlocks([{ id: "all", everything: true, exceptApps: ["com.maps"] }])[0];
+  const use = { phone: { [named(0)]: { apps: { "com.game": 40 * MIN, "com.maps": 20 * MIN, "com.notes": 10 * MIN } } } };
+  const top = [
+    { key: "com.game", site: false, n: 3 },
+    { key: "com.maps", site: false, n: 2 },
+  ];
+  const split = ruleCovered(use, { first: today, today, blocks: [all], top });
+  assert.deepEqual([split.withMs, split.withoutMs, split.withTries, split.withoutTries], [50 * MIN, 20 * MIN, 3, 2]);
+  const watching = normalizeBlocks([{ id: "all", everything: true, watchSinceWall: 1 }])[0];
+  const none = ruleCovered(use, { first: today, today, blocks: [watching], top: [] });
+  assert.deepEqual([none.withMs, none.withoutMs], [0, 70 * MIN]);
+});
+
+test("#32: before and after a rule change", () => {
+  const events = mergeShared([
+    { d: "phone", t: "rule", what: "lock", block: "yt", name: "YouTube", at: TODAY - 2 * DAY + 12 * HOUR, ms: DAY },
+  ]);
+  const use = {
+    phone: {
+      [named(0)]: { apps: { "com.google.android.youtube": 10 * MIN }, sites: {} },
+      [named(1)]: { apps: { "com.google.android.youtube": 5 * MIN }, sites: {} },
+      [named(2)]: { apps: { "com.google.android.youtube": 30 * MIN }, sites: {} },
+      [named(3)]: { apps: { "com.google.android.youtube": 40 * MIN }, sites: {} },
+      [named(4)]: { apps: { "com.google.android.youtube": 20 * MIN }, sites: {} },
+    },
+  };
+  const got = beforeAfterRule(events, blocks, use, { now: NOW, zone: ZONE });
+  assert.equal(got.block, "yt");
+  assert.equal(got.what, "lock");
+  // Change at Monday noon; now is Wednesday noon: Monday+Tuesday after (today's noon is not yet), Sat+Sun before.
+  assert.equal(got.afterMs, 35 * MIN);
+  assert.equal(got.beforeMs, 60 * MIN);
+  assert.equal(beforeAfterRule([], blocks, use, { now: NOW, zone: ZONE }), null);
+});
+
+test("#33: pickups a day from day.pickups", () => {
+  const use = {
+    phone: {
+      [named(0)]: { apps: {}, sites: {}, day: { pickups: 40, first: TODAY + 7 * HOUR, last: TODAY + 22 * HOUR } },
+      [named(1)]: { apps: {}, sites: {}, day: { pickups: 25 } },
+      [named(2)]: { apps: {}, sites: {}, day: { pickups: 0 } },
+    },
+  };
+  const got = pickupsOf(use, { first: today - 6, today });
+  assert.equal(got.total, 65);
+  assert.deepEqual(got.days.map((d) => d.pickups), [25, 40]);
+  const page = compute({ events: [], blocks, now: NOW, zone: ZONE, usage: use }, { range: "week" });
+  assert.equal(page.pickups.total, 65);
 });
 
 test("each app's and site's time comes with the stretch before's, on the devices shown", () => {

@@ -43,6 +43,15 @@ object ExtensionApi {
         val showClock: Boolean = true,
         /** I48: every site with a rule here, which the extension blocks while xrnrule is gone. */
         val watched: List<SiteRule> = emptyList(),
+        /** I70: every site is blocked, but [allExcept] and the engine's own pages. */
+        val all: Boolean = false,
+        val allExcept: List<String> = emptyList(),
+        /**
+         * I48, I70: a block on everything here: while xrnrule is gone every site is blocked but its
+         * [SiteRule.except]. Apart from [watched], which an extension before 2.5 would turn into a rule
+         * the browser refuses.
+         */
+        val watchedAll: SiteRule? = null,
     )
 
     @Serializable
@@ -74,8 +83,10 @@ object ExtensionApi {
         val plan = world.appliedShield
         val blocked = plan.blockedSites.sorted().map { SiteRule(it, plan.siteExceptions[it].orEmpty().sorted()) }
         val watched = watched(world)
-        val v = listOf(blocked, page, world.settings.showClock, watched).hashCode().toUInt().toString(16)
-        return SiteRules(v, blocked, page, world.settings.showClock, watched)
+        val allExcept = plan.allExcept.sorted()
+        val watchedAll = watchedAll(world)
+        val v = listOf(blocked, page, world.settings.showClock, watched, plan.allSites, allExcept, watchedAll).hashCode().toUInt().toString(16)
+        return SiteRules(v, blocked, page, world.settings.showClock, watched, plan.allSites, allExcept, watchedAll)
     }
 
     /**
@@ -83,13 +94,21 @@ object ExtensionApi {
      * only while it runs: one not started blocks nothing, and nothing can start it meanwhile.
      */
     private fun watched(world: World): List<SiteRule> {
-        val blocks = world.blocks.filter {
-            it.inForce && world.appliesHere(it) && (it.mode != BlockMode.LOCKDOWN || it.id in world.lockdowns)
-        }
+        val blocks = watching(world)
         return blocks.flatMap { it.targetSites }.toSortedSet().map { site ->
             val covering = blocks.filter { site in it.targetSites }
             SiteRule(site, covering.map { it.exceptSites }.reduce { a, b -> a intersect b }.sorted())
         }
+    }
+
+    /** I48, I70: as [watched], every site, when a block that could block something here is on everything. */
+    private fun watchedAll(world: World): SiteRule? {
+        val every = watching(world).filter { it.everything }.ifEmpty { return null }
+        return SiteRule(Sites.ALL, every.map { it.exceptSites }.reduce { a, b -> a intersect b }.sorted())
+    }
+
+    private fun watching(world: World): List<Block> = world.blocks.filter {
+        it.inForce && world.appliesHere(it) && (it.mode != BlockMode.LOCKDOWN || it.id in world.lockdowns)
     }
 
     /**
@@ -99,7 +118,7 @@ object ExtensionApi {
      */
     fun otherBrowsersMatter(world: World, clock: Clock): Boolean =
         world.blocks.any {
-            it.inForce && world.appliesHere(it) && it.targetSites.isNotEmpty() &&
+            it.inForce && world.appliesHere(it) && it.hasSites &&
                 (world.settings.blockOtherBrowsers || BlockEdits.locked(it, clock.nowWallMs()))
         }
 

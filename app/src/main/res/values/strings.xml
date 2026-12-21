@@ -3,4 +3,6 @@
     <string name="app_name">xrnrule</string>
 
     <string name="fgs_notification_title">xrnrule is on</string>
+    <string name="widget_home">xrnrule</string>
+    <string name="widget_home_about">Time left today and what opens next</string>
 </resources>

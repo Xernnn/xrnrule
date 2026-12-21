@@ -74,28 +74,37 @@ fun World.appliesHere(block: Block): Boolean = block.devices.include(deviceKind)
  * blocking one closed the other.
  */
 fun World.appTargets(block: Block): Set<String> = when (deviceKind) {
-    DeviceKind.PHONE -> block.targetPackages + categoryPackages(block)
+    DeviceKind.PHONE -> block.targetPackages + categoryPackages(block) + everyApp(block)
     DeviceKind.LAPTOP -> block.targetDesktopApps
-    null -> block.targetApps + categoryPackages(block)
+    null -> block.targetApps + categoryPackages(block) + everyApp(block)
 }
 
 /** I67: this phone's apps of the kinds [block] blocks. */
 private fun World.categoryPackages(block: Block): Set<String> =
     if (block.targetCategories.isEmpty()) emptySet() else block.targetCategories.flatMapTo(mutableSetOf()) { categoryApps[it].orEmpty() }
 
+/** I70: what a block on everything covers of this phone's apps: every one it can open, but those it leaves free. */
+private fun World.everyApp(block: Block): Set<String> =
+    if (!block.everything) emptySet() else categoryApps[Defaults.ALL_APPS].orEmpty() - block.exceptApps
+
 /**
  * I6: whether HABIT block [by], unlocked, opens [target] for HABIT block [block], both blocking it:
- * only where both name it alike. An app both name, or of a kind both name; a site both cover. A
- * block on a kind of app (I67) opens nothing another names as an app, nor the other way round:
- * which apps are of a kind changes with what is installed, and only the phone knows it, so no
- * form or merge could tell that one is a way past the other.
+ * only where both name it alike. An app both name, or of a kind both name; a site both name; or,
+ * both on everything (I70), what both cover. A block on a kind of app (I67), or on everything,
+ * opens nothing another names as an app or a site, nor the other way round: which apps are of a
+ * kind changes with what is installed, and only the phone knows it, so no form or merge could
+ * tell that one is a way past the other.
  */
 internal fun World.opensFor(block: Block, by: Block, target: Target): Boolean {
     if (by.id == block.id) return true
     fun named(b: Block) = if (deviceKind == DeviceKind.PHONE) b.targetPackages else if (deviceKind == DeviceKind.LAPTOP) b.targetDesktopApps else b.targetApps
+    val every = block.everything && by.everything
     val app = target.pkg != null && (target.pkg in named(block) && target.pkg in named(by) ||
-        (block.targetCategories intersect by.targetCategories).any { target.pkg in categoryApps[it].orEmpty() })
-    return app || (target.site != null && block.coversSite(target.site) && by.coversSite(target.site))
+        (block.targetCategories intersect by.targetCategories).any { target.pkg in categoryApps[it].orEmpty() } ||
+        every && target.pkg in everyApp(block) && target.pkg in everyApp(by))
+    val site = target.site != null && (block.namesSite(target.site) && by.namesSite(target.site) ||
+        every && block.coversSite(target.site) && by.coversSite(target.site))
+    return app || site
 }
 
 /**
@@ -157,6 +166,20 @@ object Defaults {
     const val HOLD_MAX_MS = 24L * 60 * 60 * 1000
     /** I66: how long after blocked hours begin their free minutes last. */
     const val WIND_DOWN_SPAN_MS = 60L * 60 * 1000
+    /** I70: the kind [AppCategories] names every app this phone can open under, but those always free. */
+    const val ALL_APPS = "*"
+    /** I72: how long past a video's end finishing it lasts, for its last seconds and a late report. */
+    const val FINISH_SLACK_MS = 10_000L
+    /** I74: the most a block can save for one weekend. */
+    const val BANK_MAX_MS = 60L * 60 * 1000
+    /** I74: how long a saving or what was opened of it is kept, on every device. */
+    const val BANK_KEEP_MS = 16L * 24 * 60 * 60 * 1000
+    /** I76: the longest one focus event or night can be. */
+    const val OUTSIDE_MAX_MS = 24L * 60 * 60 * 1000
+    /** I76: the furthest ahead one can begin. */
+    const val OUTSIDE_AHEAD_MS = 48L * 60 * 60 * 1000
+    /** I76: how long one is kept after its end. */
+    const val OUTSIDE_KEEP_MS = 24L * 60 * 60 * 1000
 }
 
 /** What is in front, for the rules that treat a block's targets apart (I64): an app, a site in a browser, or both. */
@@ -236,6 +259,8 @@ data class HabitEntry(
     val dirty: Boolean = false,
     /** While [dirty]: the value the server last had, which this device's change started from. */
     val baseValue: Long? = null,
+    /** I75: what wrote it by itself on the habit server ("steps", "cards", ...); empty when written by hand. */
+    val auto: String = "",
 ) {
     companion object {
         const val UNKNOWN = -1L
@@ -439,6 +464,20 @@ data class Block(
     val carryHalf: Boolean = false,
     /** I66: minutes still free in the first hour of its blocked hours; 0 = none. */
     val windDownMs: Long = 0,
+    /** I70: every app the phone can open and every site, but [exceptApps] and [exceptSites]; on the laptop, sites only. */
+    val everything: Boolean = false,
+    /** I70: the phone apps a block on [everything] leaves free; its own [targetPackages] stay blocked. */
+    val exceptApps: Set<String> = emptySet(),
+    /** I71: video channels, as xrntube keys them, whose watching doesn't count toward this block. */
+    val freeChannels: Set<String> = emptySet(),
+    /** I72: once a day, a video playing as the limit runs out may finish if it has this long left; 0 = never. */
+    val finishVideoMs: Long = 0,
+    /** I74: an earned unlock can be saved for the weekend. */
+    val bank: Boolean = false,
+    /** I76: blocks during focus events, as during its blocked hours. */
+    val followFocus: Boolean = false,
+    /** I76: blocks from bedtime to the wake alarm, as during its blocked hours. */
+    val followBed: Boolean = false,
 ) {
     /** Whether its rules hold at all: on, and not only watching (I58, I63). */
     val inForce: Boolean get() = enabled && watchSinceWall == 0L
@@ -469,9 +508,16 @@ data class Block(
     /** Everything this block blocks that can be "the foreground app": phone packages and laptop apps. */
     val targetApps: Set<String> get() = targetPackages + targetDesktopApps
 
-    /** A target site covers [host] unless one of [exceptSites] does too (I18, I31). */
-    fun coversSite(host: String): Boolean =
+    /** One of its target sites covers [host] and none of [exceptSites] does (I18, I31). */
+    fun namesSite(host: String): Boolean =
         targetSites.any { Sites.matches(host, it) } && exceptSites.none { Sites.matches(host, it) }
+
+    /** It blocks [host]: a site it names, or on [everything] any but its exceptions and the engine's own pages (I70). */
+    fun coversSite(host: String): Boolean =
+        namesSite(host) || (everything && !Sites.alwaysFree(host) && exceptSites.none { Sites.matches(host, it) })
+
+    /** Whether it blocks any site (I70). */
+    val hasSites: Boolean get() = everything || targetSites.isNotEmpty()
 
     /** Whether the "in a row" rule applies (I32, I44). */
     val hasRowRule: Boolean
@@ -556,6 +602,8 @@ data class ChecklistItem(
      * never ticks it; a read of the tag does, in every block waiting for it.
      */
     val tag: String? = null,
+    /** I73: habit items on an "at least" amount: how much of it one unlock needs and spends, in thousandths; 0 = the habit's. */
+    val unitAmount: Long = 0,
 ) {
     /** Ticked from outside the block rather than by hand: a habit item (I23), or a linked one still to convert. */
     val derived: Boolean get() = externalHabitId != null || habitId != null
@@ -582,6 +630,8 @@ data class HabitProgress(
     /** I66: the blocked hours [windMs] of free minutes were used in, by when they began. Not the day's: kept across it. */
     val windStartWall: Long = 0,
     val windMs: Long = 0,
+    /** I72: when a video was last let finish past the limit here; once a day. */
+    val finishedAtWall: Long = 0,
 ) {
     /** I19, I44: this window's use of [block]'s limit. */
     fun limitUsed(block: Block): Long = if (block.mode == BlockMode.HABIT) limitUsedMs else accumulatedMs
@@ -680,7 +730,38 @@ data class AllowanceUse(
     /** I66, as in [HabitProgress]. */
     val windStartWall: Long = 0,
     val windMs: Long = 0,
+    /** I72, as in [HabitProgress]. */
+    val finishedAtWall: Long = 0,
 )
+
+/**
+ * I72: the video playing in the page in front here, and when it ends at the speed it plays
+ * ([endsAtMonotonic]). [key] tells one video from another ("youtube.com/watch?v=…").
+ */
+@Serializable
+data class VideoNow(val key: String, val endsAtMonotonic: Long)
+
+/** I72: a block whose limit ran out during video [videoKey], which may finish until [untilMonotonic]. */
+@Serializable
+data class Finishing(val videoKey: String, val untilMonotonic: Long)
+
+/**
+ * I76: hours a block following them blocks, as its blocked hours: a focus event ([FOCUS]) or a
+ * night, bedtime to the wake alarm ([BED]). Kept by "kind:id" in [World.outside].
+ */
+@Serializable
+data class OutsideHours(val kind: String, val startWall: Long, val endWall: Long) {
+    fun on(nowWall: Long): Boolean = nowWall in startWall until endWall
+
+    /** Both together: the earlier start and the later end. */
+    fun widest(other: OutsideHours): OutsideHours =
+        copy(startWall = minOf(startWall, other.startWall), endWall = maxOf(endWall, other.endWall))
+
+    companion object {
+        const val FOCUS = "focus"
+        const val BED = "bed"
+    }
+}
 
 /** I65: [ms] left over from the day before, added to a block's limit on local day [day]. */
 @Serializable
@@ -867,6 +948,18 @@ data class World(
     val callPkg: String? = null,
     /** I63: when a block that only watches last would have blocked what's in front here. Never shared. */
     val wouldRuns: Map<String, Long> = emptyMap(),
+    /** I71: the channels the page in front belongs to, as xrntube keys them. Never shared. */
+    val foregroundChannels: Set<String> = emptySet(),
+    /** I72: the video playing in the page in front. Never shared. */
+    val video: VideoNow? = null,
+    /** I72: videos let finish past a limit, by block. Never shared: the day's one time is, in the use reports. */
+    val finishing: Map<String, Finishing> = emptyMap(),
+    /** I74: minutes saved for a weekend, "blockId@wall" -> ms. */
+    val bank: Map<String, Long> = emptyMap(),
+    /** I74: what weekend unlocks took of them, by [UnlockSession.key] -> ms. */
+    val bankUsed: Map<String, Long> = emptyMap(),
+    /** I76: focus events and nights, by "kind:id". */
+    val outside: Map<String, OutsideHours> = emptyMap(),
 ) {
     fun block(id: String): Block? = blocks.firstOrNull { it.id == id }
     fun habit(id: String): Habit? = habits.firstOrNull { it.id == id }

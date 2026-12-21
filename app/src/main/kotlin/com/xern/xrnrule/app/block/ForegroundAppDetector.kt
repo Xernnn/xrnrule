@@ -114,7 +114,7 @@ fun World.foregroundMatters(nowWall: Long = 0): Boolean = blocks.any { b ->
         (b.enabled && b.mode == BlockMode.HABIT && b.trigger.habitPackages.isNotEmpty()) ||
         (
             here && b.enabled && (b.mode != BlockMode.LOCKDOWN || b.id in lockdowns) &&
-                (appTargets(b).isNotEmpty() || b.targetSites.isNotEmpty())
+                (appTargets(b).isNotEmpty() || b.hasSites)
             )
 }
 

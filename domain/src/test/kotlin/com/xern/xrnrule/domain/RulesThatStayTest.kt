@@ -1322,6 +1322,10 @@ class RulesThatStayTest {
                 enabled = random.nextInt(4) > 0, offUntilWall = one(0, 5, 9), watchSinceWall = one(0, 0, 3),
                 devices = one(Devices.BOTH, Devices.PHONE, Devices.LAPTOP), enforcementTier = one(EnforcementTier.SOFT, EnforcementTier.HARDCORE),
                 reward = Reward(one(5, 10) * min),
+                everything = random.nextInt(3) == 0, exceptApps = setOf("a", "m").filterTo(mutableSetOf()) { random.nextBoolean() },
+                exceptSites = setOf("docs.x.com", "z.com").filterTo(mutableSetOf()) { random.nextBoolean() },
+                freeChannels = setOf("@calm", "@news").filterTo(mutableSetOf()) { random.nextBoolean() }, finishVideoMs = one(0, 3, 5) * min,
+                bank = mode == BlockMode.HABIT && random.nextBoolean(), followFocus = random.nextBoolean(), followBed = random.nextBoolean(),
             )
             val (a, b) = block() to block()
             val both = BlockEdits.strictest(a, b) ?: continue
@@ -1432,6 +1436,9 @@ class RulesThatStayTest {
     private val newFields = setOf(
         "offUntilWall", "offAtWall", "watchSinceWall", "lockHours", "caps", "limitByDay", "stepDown", "carryHalf", "windDownMs",
         "loosenLog", "carry", "loosenNextDay", "targets", "windStartWall", "windMs",
+        // Release 2 (I70-I76).
+        "everything", "exceptApps", "freeChannels", "finishVideoMs", "bank", "followFocus", "followBed", "unitAmount",
+        "finishedAtWall", "bankUsed", "outside",
     )
 
     private fun old(element: JsonElement): JsonElement = when (element) {
@@ -1442,9 +1449,16 @@ class RulesThatStayTest {
 
     @Test
     fun oldAndNewDevicesSyncWithoutLosingWhatTheOldOneDoesNotKnow() {
-        val (phone, laptop, server) = pair(social.copy(carryHalf = true, lockHours = workdays, windDownMs = 10 * min, stepDown = StepDown(20 * min, 5 * min, 20_000)))
+        val (phone, laptop, server) = pair(
+            social.copy(
+                carryHalf = true, lockHours = workdays, windDownMs = 10 * min, stepDown = StepDown(20 * min, 5 * min, 20_000),
+                freeChannels = setOf("@calm"), finishVideoMs = 5 * min, followFocus = true,
+            ),
+        )
         phone.use("browser", "reddit.com", 3)
         phone.editBlock("b") { it.copy(dailyAllowanceMs = 40 * min) }
+        val now = phone.clock.nowWallMs()
+        phone.on(BlockEvent.OutsideRead(OutsideHours.FOCUS, mapOf("focus:e1" to OutsideHours(OutsideHours.FOCUS, now + hour, now + 2 * hour))))
         settle(server, phone, laptop)
         val json = SharedState.json
         val was = server.state
@@ -1457,6 +1471,8 @@ class RulesThatStayTest {
         val read = SharedState.fromServer(text, was, SharedState.of(phone.world))
         assertEquals(was.loosenLog, read.loosenLog)
         assertEquals(was.allowance, read.allowance)
+        assertEquals(1, read.outside.size)
+        assertEquals(was.outside, read.outside)
         val b = read.blocks.getValue("b")
         assertEquals("Renamed", b.name)
         assertEquals(was.blocks.getValue("b").copy(name = "Renamed", editedAtWall = b.editedAtWall), b)
@@ -1574,14 +1590,42 @@ class RulesThatStayTest {
                 lockHours = if (random.nextInt(4) == 0) hours[random.nextInt(hours.size)] else null,
                 watchSinceWall = if (random.nextInt(6) == 0) 1 else 0,
                 perDevice = random.nextInt(5) == 0,
+                freeChannels = if (random.nextBoolean()) setOf("@calm") else emptySet(),
+                finishVideoMs = if (random.nextBoolean()) 5 * min else 0,
+                followFocus = random.nextInt(3) == 0,
             )
         }
-        val habit = checklistBlock("h", "com.h").copy(blockedHours = hours[random.nextInt(hours.size)], lockHours = if (random.nextBoolean()) workdays else null)
+        val habit = checklistBlock("h", "com.h").copy(
+            blockedHours = hours[random.nextInt(hours.size)],
+            lockHours = if (random.nextBoolean()) workdays else null,
+            bank = random.nextBoolean(),
+            followFocus = random.nextInt(3) == 0,
+        )
         val (phone, laptop, server) = pair(block("a"), block("b"), habit, checklist = mapOf("h" to items("h", 3)))
         val devices = listOf(phone, laptop)
         repeat(40) {
             val d = devices[random.nextInt(2)]
-            when (random.nextInt(11)) {
+            when (random.nextInt(15)) {
+                11 -> {
+                    val now = d.clock.nowWallMs()
+                    val events = (0 until random.nextInt(3)).associate { n ->
+                        val from = now + (random.nextInt(-60, 180)) * min
+                        "focus:e$n" to OutsideHours(OutsideHours.FOCUS, from, from + random.nextInt(10, 120) * min)
+                    }
+                    d.on(BlockEvent.OutsideRead(OutsideHours.FOCUS, events))
+                }
+                12 -> {
+                    val site = listOf("reddit.com", "x.com", "facebook.com").random(random)
+                    d.on(BlockEvent.ForegroundChanged("browser", site, if (random.nextBoolean()) setOf("@calm") else emptySet()))
+                    if (random.nextBoolean()) d.on(BlockEvent.VideoChanged(VideoNow("v${random.nextInt(4)}", d.clock.nowMonotonicMs() + random.nextInt(1, 8) * min)))
+                    repeat(1 + random.nextInt(6)) { d.clock.advance(min); d.on(BlockEvent.Tick) }
+                    d.on(BlockEvent.ForegroundChanged(null))
+                }
+                13 -> {
+                    d.world.items("h").forEach { d.on(BlockEvent.ToggleChecklistItem(it.id, true)) }
+                    d.on(if (random.nextBoolean()) BlockEvent.SaveCredit("h") else BlockEvent.Redeem("h"))
+                }
+                14 -> d.on(BlockEvent.OpenBank("h"))
                 10 -> if (d.world.block("h")?.let { !BlockEdits.locked(it, d.clock.nowWallMs()) } == true) d.edit { w ->
                     val had = w.items("h")
                     val made = when (random.nextInt(3)) {

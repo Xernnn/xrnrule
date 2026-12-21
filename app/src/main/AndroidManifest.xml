@@ -32,6 +32,12 @@
     <permission
         android:name="com.xern.xrnrule.permission.TOOLS"
         android:protectionLevel="signature" />
+    <!-- I76: xrntool's bedtime nights; both apps share the xrn signing key. -->
+    <uses-permission android:name="com.xern.xrntool.permission.BEDTIME" />
+
+    <queries>
+        <provider android:authorities="com.xern.xrntool.bedtime" />
+    </queries>
 
     <application
         android:name=".XrnruleApp"
@@ -158,6 +164,19 @@
             <intent-filter>
                 <action android:name="com.xern.xrnrule.action.HABITS_CHANGED" />
             </intent-filter>
+        </receiver>
+
+        <!-- Home-screen: time left today and what opens next. -->
+        <receiver
+            android:name=".block.HomeWidget"
+            android:exported="false"
+            android:label="@string/widget_home">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_home" />
         </receiver>
     </application>
 </manifest>

@@ -292,6 +292,44 @@ function bought(doc, block, wall) {
   return wall < g.startedAtWall + g.durationMs ? g.startedAtWall + g.durationMs : 0;
 }
 
+/**
+ * I76: a focus event or a night that is on now for [block] (followFocus / followBed), or null.
+ * Hours that have begun stay in the shared state even after the event is gone.
+ */
+export function outsideOn(doc, block, now) {
+  if (!block.followFocus && !block.followBed) return null;
+  const wall = now.getTime();
+  let best = null;
+  for (const h of Object.values(doc.outside ?? {})) {
+    if (!h || typeof h !== "object") continue;
+    if (h.kind === "focus" ? !block.followFocus : h.kind === "bed" ? !block.followBed : true) continue;
+    const start = h.startWall ?? 0, end = h.endWall ?? 0;
+    if (start <= wall && wall < end && (!best || end > best.endWall)) best = h;
+  }
+  return best;
+}
+
+/** I74: the Saturday (epoch day) of the week Monday–Sunday that [wall] is in, in [doc]'s zone. */
+function weekendOf(doc, wall) {
+  const p = partsIn(sharedZone(doc), wall);
+  // Monday=1 … Sunday=7; Saturday of that week is day 6 (java.time DAY_OF_WEEK).
+  return Date.UTC(p.y, p.m - 1, p.d) / DAY_MS + (6 - p.iso);
+}
+
+/**
+ * I74: ms saved for this weekend for [block] and not yet opened. The status page has no device of
+ * its own, so it counts every device's savings (as the laptop does).
+ */
+export function bankLeft(doc, block, now) {
+  if (!block.bank) return 0;
+  const weekend = weekendOf(doc, now.getTime());
+  const of = (entries) => Object.entries(entries ?? {}).reduce((n, [key, ms]) => {
+    const wall = Number(key.slice(key.lastIndexOf("@") + 1));
+    return key.startsWith(`${block.id}@`) && Number.isFinite(wall) && weekendOf(doc, wall) === weekend ? n + Math.max(0, ms) : n;
+  }, 0);
+  return Math.max(0, Math.min(60 * 60_000, of(doc.bank)) - of(doc.bankUsed));
+}
+
 /** A HABIT block's unlock still running, or null (I41: a self-paced one by its use, within its day). */
 function openSession(doc, block, now) {
   const s = doc.sessions?.[block.id];
@@ -319,6 +357,9 @@ export function blockStatus(doc, block, now) {
   const boughtUntil = bought(doc, block, wall);
   const windDown = windDownLeft(doc, block, now);
   const winding = `Open · ${Math.ceil(windDown / 60_000)} min to wind down`;
+  // I76: a focus event or bedtime, as blocked hours, with no wind-down; bought minutes lift them.
+  const outside = outsideOn(doc, block, now);
+  if (outside && !boughtUntil) return ["blocked", outside.kind === "bed" ? "Bedtime" : "Focus time"];
   // I44, I66: blocked hours, or a SCHEDULE block's schedule; only bought minutes lift them, or
   // the free ones at their start.
   const inHours = mode === "SCHEDULE" ? scheduleOn : !!block.blockedHours && scheduleActive(block.blockedHours, clock);

@@ -144,8 +144,16 @@ object BlockTexts {
         val limitEnd = now.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             .takeIf { engine.limitHolds(world, block, clock, target) && engine.overrideRemainingMs(world, block.id, clock) == 0L }
         // Hours are asked about from when the rest lets go: a limit over at midnight frees nothing if hours start then.
-        val after = listOfNotNull(breakEnd, limitEnd).maxOrNull() ?: clock.nowWallMs()
-        val hoursEnd = if (engine.inBlockedHours(block, FixedClock(after, zone))) hoursOverAt(engine, block, after, zone) else null
+        // Its own hours and the focus events and nights it follows (I76) may follow one another.
+        var at = listOfNotNull(breakEnd, limitEnd).maxOrNull() ?: clock.nowWallMs()
+        var hoursEnd: Long? = null
+        for (i in 0 until 8) {
+            val inHours = engine.inBlockedHours(block, FixedClock(at, zone))
+            val own = if (inHours) hoursOverAt(engine, block, at, zone) ?: break else null
+            val next = engine.outsideOverAt(world, block, own ?: at) ?: own ?: break
+            hoursEnd = next
+            at = next
+        }
         return listOfNotNull(hoursEnd, breakEnd, limitEnd).maxOrNull()
     }
 
@@ -192,7 +200,12 @@ object BlockTexts {
             null, BlockReason.HABIT -> return null
             BlockReason.LOCKDOWN -> "Locked down"
             // A block with no hours of its own isn't in any: it's the same words it was set with.
-            BlockReason.HOURS -> if ((block.blockedHours ?: block.schedule) == Schedule.ALWAYS) schedule(Schedule.ALWAYS) else "Blocked hours"
+            BlockReason.HOURS -> when {
+                engine.inBlockedHours(block, clock) ->
+                    if ((block.blockedHours ?: block.schedule) == Schedule.ALWAYS) schedule(Schedule.ALWAYS) else "Blocked hours"
+                engine.outsideOn(world, block, clock)?.kind == OutsideHours.BED -> "Bedtime" // I76
+                else -> "Focus time"
+            }
             BlockReason.BREAK -> "A break after ${duration(block.sessionMs)} in a row"
             BlockReason.LIMIT -> when {
                 engine.dailyLimitReached(world, block, clock) -> "Today's ${duration(engine.limitTodayMs(world, block, clock))} is used up"
@@ -309,7 +322,8 @@ object BlockTexts {
         // A block the break doesn't lift is open for its own reason, not because of the break.
         val pause = if (engine.pausable(block, clock)) engine.pauseRemainingMs(world, clock) else 0
         // Blocked hours coming before the unlock, the limit or the row runs out are what closes it.
-        val hoursIn = engine.hoursBeginInMs(world, block, clock)
+        val hoursIn = listOfNotNull(engine.hoursBeginInMs(world, block, clock), engine.outsideBeginInMs(world, block, clock)).minOrNull()
+        val finish = engine.finishLeftMs(world, block, clock) // I72
         val runsOutIn = listOfNotNull(
             session?.leftMs(clock),
             engine.limitTodayMs(world, block, clock).takeIf { block.hasLimit && it > 0 }?.let { (it - engine.allowanceUsedMs(world, block, clock)).coerceAtLeast(0) },
@@ -320,6 +334,7 @@ object BlockTexts {
             pause > 0 -> open("Open · break ends in ${duration(pause)}")
             bought > 0 -> open("Open · ${duration(bought)} bought")
             engine.windDownLeftMs(world, block, clock) > 0 -> open("Open · ${duration(engine.windDownLeftMs(world, block, clock))} to wind down")
+            finish > 0 -> open("Open · ${duration(finish)} to finish")
             hoursIn != null && (runsOutIn == null || hoursIn <= runsOutIn) -> open("Open · blocks at ${clockTime(clock.nowWallMs() + hoursIn, clock)}")
             session != null && session.selfPaced -> open("Open · ${duration(session.leftMs(clock))} of use left")
             session != null -> open("Open · ${duration(session.leftMs(clock))} left")

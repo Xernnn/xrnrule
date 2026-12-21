@@ -31,6 +31,11 @@ object BlockEdits {
             (new.lock?.untilWall ?: 0) < (old.lock?.untilWall ?: 0) || // I39: a shorter lock
             old.lockHours?.let { new.lockHours == null || schedulesLoosen(it, new.lockHours) } == true || // I60
             hoursLoosen(old, new) ||
+            (old.everything && (!new.everything || !old.exceptApps.containsAll(new.exceptApps))) || // I70
+            !old.freeChannels.containsAll(new.freeChannels) || // I71
+            new.finishVideoMs > old.finishVideoMs || // I72
+            (new.bank && !old.bank) || // I74
+            (old.followFocus && !new.followFocus) || (old.followBed && !new.followBed) || // I76
             // A SCHEDULE block's schedule is its hours, just compared; elsewhere it's when the rules hold.
             (old.mode != BlockMode.SCHEDULE && new.mode != BlockMode.SCHEDULE && schedulesLoosen(old.schedule, new.schedule))
     }
@@ -97,7 +102,8 @@ object BlockEdits {
     /**
      * I6: what of [other]'s targets [block]'s unlock opens: the phone packages and the laptop apps
      * both name (each device's apart, I29), the kinds both name (I67: a kind never opens what
-     * another block names as an app, [World.opensFor]), and its sites one of [block]'s is on or under.
+     * another block names as an app, [World.opensFor]), its sites one of [block]'s is on or under,
+     * and, both on everything (I70), all else they cover.
      */
     private fun reach(block: Block, other: Block): Set<String> {
         val anywhere = block.devices == Devices.BOTH || other.devices == Devices.BOTH || block.devices == other.devices // I42
@@ -105,7 +111,8 @@ object BlockEdits {
         val sites = other.targetSites.filter { site -> block.targetSites.any { Sites.matches(it, site) || Sites.matches(site, it) } }
         return (block.targetPackages intersect other.targetPackages).mapTo(mutableSetOf()) { "app:$it" } +
             (block.targetCategories intersect other.targetCategories).map { "kind:$it" } +
-            (block.targetDesktopApps intersect other.targetDesktopApps).map { "desk:$it" } + sites.map { "site:$it" }
+            (block.targetDesktopApps intersect other.targetDesktopApps).map { "desk:$it" } + sites.map { "site:$it" } +
+            listOfNotNull("all".takeIf { block.everything && other.everything })
     }
 
     /** I39: whether [block]'s settings are locked at [nowWall]. */
@@ -182,6 +189,8 @@ object BlockEdits {
             targetDesktopApps = current.targetDesktopApps.moved(old.targetDesktopApps, edited.targetDesktopApps),
             targetCategories = current.targetCategories.moved(old.targetCategories, edited.targetCategories),
             exceptSites = current.exceptSites.moved(old.exceptSites, edited.exceptSites),
+            exceptApps = current.exceptApps.moved(old.exceptApps, edited.exceptApps), // I70
+            freeChannels = current.freeChannels.moved(old.freeChannels, edited.freeChannels), // I71
             caps = rebasedCaps(old.caps, edited.caps, current.caps),
         )
     }
@@ -358,6 +367,18 @@ object BlockEdits {
             openWaitS = maxOf(a.openWaitS, b.openWaitS),
             caps = (a.caps + b.caps).groupBy { it.keys }.values.map { same -> same.minBy { it.ms } },
             windDownMs = minOf(a.windDownMs, b.windDownMs),
+            // I70: what one on everything leaves free; the other's own apps stay in [Block.targetPackages].
+            everything = a.everything || b.everything,
+            exceptApps = when {
+                a.everything && !b.everything -> a.exceptApps
+                b.everything && !a.everything -> b.exceptApps
+                else -> a.exceptApps intersect b.exceptApps
+            },
+            freeChannels = a.freeChannels intersect b.freeChannels, // I71
+            finishVideoMs = minOf(a.finishVideoMs, b.finishVideoMs), // I72
+            bank = a.bank && b.bank, // I74
+            followFocus = a.followFocus || b.followFocus, // I76
+            followBed = a.followBed || b.followBed,
         )
         return out.takeIf { !loosens(a.copy(lock = null), it.copy(lock = null)) && !loosens(b.copy(lock = null), it.copy(lock = null)) }
     }
@@ -378,6 +399,7 @@ object BlockEdits {
             limitByDay = block.limitByDay.filter { (day, ms) -> day in 1..7 && ms > 0 }, // I65
             stepDown = block.stepDown?.takeIf { it.stepMs > 0 && it.toMs > 0 },
             windDownMs = block.windDownMs.coerceAtLeast(0),
+            finishVideoMs = block.finishVideoMs.coerceAtLeast(0), // I72
             offUntilWall = block.offUntilWall.coerceAtLeast(0),
             watchSinceWall = block.watchSinceWall.coerceAtLeast(0),
             lockdownMs = block.lockdownMs.coerceAtLeast(0),

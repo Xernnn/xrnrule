@@ -89,6 +89,8 @@ class LocalServer(
     private val gate: ExtensionGate = ExtensionGate(File(config.dataDir, ExtensionGate.FILE), store.clock),
     /** Opens an address in the default browser: where a pairing key goes, and nowhere else. */
     private val opener: (String) -> Unit = {},
+    /** Cards left today (I20), and focus hours already dispatched from [OutsideReads]. */
+    private val outside: OutsideReads? = null,
 ) {
     private val guards = ConcurrentHashMap<String, Guard>()
     private val suggested = Suggested(File(config.dataDir, Suggested.FILE), usage, store.clock)
@@ -131,6 +133,7 @@ class LocalServer(
         if (path.startsWith("/ext/")) return extension(ex, path, query)
         when {
             ex.requestMethod == "GET" && path == "/api/state" -> send(ex, 200, json.encodeToString(UiState.serializer(), view(query["app"], query["site"])))
+            ex.requestMethod == "GET" && path == "/api/front" -> send(ex, 200, front())
             ex.requestMethod == "GET" && path == "/api/habits" -> send(ex, 200, habits())
             ex.requestMethod == "GET" && path == "/api/history" ->
                 send(ex, 200, history.json(store.world.value, query["days"]?.toIntOrNull() ?: History.KEEP_DAYS))
@@ -147,6 +150,7 @@ class LocalServer(
             ex.requestMethod == "POST" && path == "/api/block/delete" -> send(ex, 200, deleteBlock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/item" -> send(ex, 200, item(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/lock" -> send(ex, 200, lock(json.parseToJsonElement(body(ex)).jsonObject))
+            ex.requestMethod == "POST" && path == "/api/lockdown" -> send(ex, 200, lockdownAll(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "GET" && path == "/api/apps" -> send(ex, 200, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(DesktopApps.App.serializer()), DesktopApps.all()))
             ex.requestMethod == "POST" && path == "/api/heartbeat" -> {
                 val beat = json.decodeFromString(Foreground.Heartbeat.serializer(), body(ex))
@@ -283,6 +287,8 @@ class LocalServer(
         val event = when (body["type"]?.jsonPrimitive?.contentOrNull) {
             "redeem" -> BlockEvent.Redeem(blockId)
             "lockdown" -> BlockEvent.StartLockdown(blockId)
+            "saveCredit" -> BlockEvent.SaveCredit(blockId) // I74
+            "openBank" -> BlockEvent.OpenBank(blockId) // I74
             "timer" -> BlockEvent.TimerControl(blockId, body["running"]!!.jsonPrimitive.boolean)
             "toggle" -> BlockEvent.ToggleChecklistItem(body["itemId"]!!.jsonPrimitive.content, body["done"]!!.jsonPrimitive.boolean)
             "reset" -> BlockEvent.UserResetEarned(blockId)
@@ -384,7 +390,14 @@ class LocalServer(
     /** The habits a block can ask for (contract §2.5): not archived, and able to open one (I36). */
     private fun habits(): String {
         val list = store.world.value.habits.filter { !it.archived && it.unlockUnit != null }.sortedBy { it.position }
-            .map { buildJsonObject { put("uuid", it.id); put("name", it.name) } }
+            .map {
+                buildJsonObject {
+                    put("uuid", it.id)
+                    put("name", it.name)
+                    put("numerical", it.numerical) // I73: the form's "every N" only for an amount habit
+                    put("unlockUnit", it.unlockUnit ?: 0)
+                }
+            }
         return JsonArray(list).toString()
     }
 
@@ -588,6 +601,22 @@ class LocalServer(
         /** [sites] as the page lists them: `redd.it` folded into `reddit.com` ([Sites.shown]). */
         val shownSites: List<String>,
         val exceptSites: List<String>,
+        /** I70: every site except [exceptSites]. */
+        val everything: Boolean = false,
+        /** I71: free channel keys. */
+        val freeChannels: List<String> = emptyList(),
+        /** I72: finish-video minutes (0 = off). */
+        val finishVideoMs: Long = 0,
+        /** I76. */
+        val followFocus: Boolean = false,
+        val followBed: Boolean = false,
+        /** I74. */
+        val bank: Boolean = false,
+        /** I74: how much Save would put away now; 0 when it can't. */
+        val bankSaveMs: Long = 0,
+        /** I74: how long Open saved would open for; 0 when it can't. */
+        val bankOpenMs: Long = 0,
+        val bankLeftMs: Long = 0,
         val desktopApps: List<String>,
         val trigger: String,
         val requiredMs: Long,
@@ -661,6 +690,17 @@ class LocalServer(
         /** I64: whether it can be one of those made into one. */
         val combinable: Boolean = false,
     )
+
+    /** Time left on what's in front, for the bar widget. */
+    @Serializable
+    data class UiFront(val left: UiLeft? = null, val label: String? = null, val app: String? = null, val site: String? = null)
+
+    @Serializable
+    data class UiLeft(val ms: Long, val kind: String)
+
+    /** One better thing on the block page: cards due, else the next open habit. */
+    @Serializable
+    data class UiBetter(val kind: String, val label: String, val href: String? = null, val habitId: String? = null)
 
     @Serializable
     data class UiPending(val at: String, val deletes: Boolean, val turnsOff: Boolean = false)
@@ -758,6 +798,12 @@ class LocalServer(
         /** This daemon's version, and the checkout it was built from. */
         val version: String? = DAEMON_VERSION,
         val build: String? = DAEMON_BUILD,
+        /** Cards still to do today, when last heard. */
+        val cardsLeft: Int? = null,
+        /** One better thing on the block page (cards, else a habit). */
+        val better: UiBetter? = null,
+        /** Where the learn page is, for the cards button (`#review`). */
+        val learnUrl: String? = null,
     )
 
     private fun view(app: String? = null, site: String? = null): UiState {
@@ -784,7 +830,7 @@ class LocalServer(
             // Losing Hyprland reports once more (nothing in front), so having been seen doesn't say it is still there.
             kwinSeenAgoMs = enforcer.kwinSeenAtMs.takeIf { it > 0 && enforcer.windowSystem.watching() != false }?.let { System.currentTimeMillis() - it },
             windowSystem = enforcer.windowSystem.name,
-            extensionMissing = foreground.extensionMissing() && world.blocks.any { it.targetSites.isNotEmpty() },
+            extensionMissing = foreground.extensionMissing() && world.blocks.any { it.hasSites },
             summary = BlockTexts.summary(engine, world, clock),
             lastContactWall = shared.lastContactWall,
             phoneSeenWall = shared.phoneSeenWall,
@@ -809,7 +855,49 @@ class LocalServer(
             coming = world.pendingEdits.mapNotNull { (id, p) ->
                 p.after?.takeIf { p.before == null && world.block(id) == null }?.let { UiComing(id, it.name, BlockTexts.dayTime(p.dueWall, clock)) }
             },
+            cardsLeft = outside?.cards?.left(clock.nowMonotonicMs()),
+            better = better(world, outside?.cards?.left(clock.nowMonotonicMs())),
+            learnUrl = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn" },
         )
+    }
+
+    /** Time left on the app or site in front (the bar's feed). */
+    private fun front(): String {
+        val (app, site) = foreground.sent ?: (null to null)
+        val left = store.engine.timeLeft(store.world.value, app, site, store.clock)
+        val label = left?.blockId?.let { store.world.value.block(it)?.name }
+        return json.encodeToString(
+            UiFront.serializer(),
+            UiFront(left?.let { UiLeft(it.ms, it.kind.name) }, label, app, site),
+        )
+    }
+
+    /**
+     * I69: hold every block in force until [minutes] from now. Never shortens an existing hold.
+     * Used by the 50-minute focus key.
+     */
+    private fun lockdownAll(body: JsonObject): String {
+        val minutes = body["minutes"]?.jsonPrimitive?.longOrNull?.coerceIn(1, Defaults.HOLD_MAX_MS / 60_000) ?: return error("Set how many minutes")
+        val until = store.clock.nowWallMs() + minutes * 60_000
+        val world = store.world.value
+        val ids = world.blocks.filter { it.inForce && world.appliesHere(it) && world.locksOnLaptop(it) }.map { it.id }
+        for (id in ids) runBlocking { store.dispatchAndGet(BlockEvent.StartLockdown(id, until)) }
+        return """{"held":${ids.size},"untilWall":$until}"""
+    }
+
+    /** Cards due, else the next habit that could open something on the block page. */
+    private fun better(world: World, cards: Int?): UiBetter? {
+        if (cards != null && cards > 0) {
+            val href = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn#review" }
+            return UiBetter("cards", if (cards == 1) "1 card left" else "$cards cards left", href = href)
+        }
+        val habit = world.blocks.asSequence()
+            .filter { it.mode == BlockMode.HABIT && it.inForce && world.appliesHere(it) && it.state == BlockState.ARMED }
+            .flatMap { world.items(it.id) }
+            .mapNotNull { item -> item.habitId?.let(world::habit)?.takeIf { !item.done }?.let { item to it } }
+            .firstOrNull()
+            ?: return null
+        return UiBetter("habit", habit.second.name, habitId = habit.second.id)
     }
 
     private fun subject(world: World, app: String?, site: String?): UiSubject {
@@ -855,6 +943,15 @@ class LocalServer(
             sites = b.targetSites.sorted(),
             shownSites = Sites.shown(b.targetSites.sorted()),
             exceptSites = b.exceptSites.sorted(),
+            everything = b.everything,
+            freeChannels = b.freeChannels.sorted(),
+            finishVideoMs = b.finishVideoMs,
+            followFocus = b.followFocus,
+            followBed = b.followBed,
+            bank = b.bank,
+            bankSaveMs = engine.bankSaveMs(world, b.id, clock),
+            bankOpenMs = engine.bankOpenMs(world, b.id, clock),
+            bankLeftMs = engine.bankLeftMs(world, b, clock),
             desktopApps = b.targetDesktopApps.sorted(),
             trigger = b.trigger.type.name,
             requiredMs = if (b.trigger.type == TriggerType.CHECKLIST) 0 else b.trigger.requiredAmount,
@@ -987,9 +1084,11 @@ class LocalServer(
         sendIcon(ex, icon)
     }
 
-    /** Whether a block names [host], or a site [host] is under. */
+    /** Whether a block names [host], or a site [host] is under, or covers every site (I70). */
     private fun named(host: String): Boolean =
-        store.world.value.blocks.any { b -> (b.targetSites + b.exceptSites).any { Sites.matches(host, Sites.hostOf(it)) } }
+        store.world.value.blocks.any { b ->
+            b.everything || (b.targetSites + b.exceptSites).any { Sites.matches(host, Sites.hostOf(it)) }
+        }
 
     /**
      * The logo of what an [Icons] key names, for the pages' rows and tiles; 404 when there's none:

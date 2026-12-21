@@ -32,7 +32,7 @@ application {
 
 // The laptop's own version: the page's Settings and the sync servers (X-Version) get it. The repo's
 // tags are the phone's releases, so `git describe` called this daemon by the phone's number.
-version = "0.12.0"
+version = "0.13.0"
 
 // The checkout it was built from (install.sh builds from one), in the start's log line and over the
 // version in Settings, so whether the installed daemon is behind main can be told.

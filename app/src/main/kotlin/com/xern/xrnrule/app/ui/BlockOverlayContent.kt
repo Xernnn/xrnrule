@@ -65,6 +65,7 @@ import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
+import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.SiteIcons
@@ -90,6 +91,9 @@ fun BlockOverlayContent(
     onSetHabitEntry: (String, Long, Long) -> Unit = { _, _, _ -> },
     onFocus: (String) -> Unit = {},
     onRedeem: (String) -> Unit,
+    onSaveCredit: (String) -> Unit = {},
+    onOpenBank: (String) -> Unit = {},
+    onOpenReview: () -> Unit = {},
     onLeave: () -> Unit,
     onOpenApp: (String) -> Unit = {},
     /** Buying minutes (contract I34): start the wait for these blocks, type the sentence, or drop it. */
@@ -213,10 +217,22 @@ fun BlockOverlayContent(
                             }
                         }
                         Gap(16)
+                        BetterThing(ui, parts, onFocus, onOpenReview)
                     }
                 }
+                if (ui != null && (strict || parts.isEmpty())) {
+                    BetterThing(ui, parts, onFocus, onOpenReview)
+                }
                 if (earned) {
-                    EarnedActions(block!!.id, block.reward.unlockDurationMs, ui, onRedeem)
+                    EarnedActions(block!!.id, block.reward.unlockDurationMs, ui, onRedeem, onSaveCredit)
+                    Gap(10)
+                }
+                if (ui != null && (ui.bankOpenMs > 0) && block != null && !earned) {
+                    PillButton(
+                        "Open saved · ${formatDuration(ui.bankOpenMs)}",
+                        onClick = { onOpenBank(block.id) },
+                        icon = Icons.Filled.LockOpen,
+                    )
                     Gap(10)
                 }
                 ui?.useBrowser?.let { use ->
@@ -411,7 +427,13 @@ private fun OverrideSection(
 }
 
 @Composable
-private fun EarnedActions(blockId: String, unlockMs: Long, ui: OverlayShieldPort.OverlayUi, onRedeem: (String) -> Unit) {
+private fun EarnedActions(
+    blockId: String,
+    unlockMs: Long,
+    ui: OverlayShieldPort.OverlayUi,
+    onRedeem: (String) -> Unit,
+    onSaveCredit: (String) -> Unit,
+) {
     if (ui.redeemRejection == RejectReason.CAP_REACHED) {
         Text(
             capReachedText(ui.unlockUsedTodayMs, ui.dailyCapMs, unlockMs, ui.othersOpen),
@@ -424,12 +446,23 @@ private fun EarnedActions(blockId: String, unlockMs: Long, ui: OverlayShieldPort
     }
     val remainMs = rememberSettleLeft(blockId)
     val ready = remainMs <= 0L
-    PillButton(
-        if (ready) "Open for ${formatDuration(unlockMs)}" else "Steady… ${remainMs / 1000 + 1}",
-        onClick = { onRedeem(blockId) },
-        enabled = ready,
-        icon = Icons.Filled.LockOpen,
-    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        PillButton(
+            if (ready) "Open for ${formatDuration(unlockMs)}" else "Steady… ${remainMs / 1000 + 1}",
+            onClick = { onRedeem(blockId) },
+            enabled = ready,
+            icon = Icons.Filled.LockOpen,
+            modifier = Modifier.weight(1f),
+        )
+        if (ui.bankSaveMs > 0 && ready) {
+            WGap(10)
+            PillButton(
+                "Save · ${formatDuration(ui.bankSaveMs)}",
+                onClick = { onSaveCredit(blockId) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
     // I9: what it spends of today's unlock time, before it's taken.
     ui.unlockCost?.let { cost ->
         Gap(6)
@@ -440,6 +473,44 @@ private fun EarnedActions(blockId: String, unlockMs: Long, ui: OverlayShieldPort
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+/**
+ * One better thing under the habits: cards left today, or the next open habit when that isn't
+ * already a row above.
+ */
+@Composable
+private fun BetterThing(
+    ui: OverlayShieldPort.OverlayUi?,
+    parts: List<HabitPart>,
+    onFocus: (String) -> Unit,
+    onOpenReview: () -> Unit,
+) {
+    if (ui == null) return
+    val cards = ui.cardsLeft
+    if (cards != null && cards > 0 && ui.reviewOpenable) {
+        TextButton(onClick = onOpenReview, modifier = Modifier.fillMaxWidth()) {
+            Text("$cards cards", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    // Already a habit row above: don't repeat it.
+    if (parts.any { it is HabitPart.Goal && !it.done }) return
+    val next = ui.goals.entries
+        .mapNotNull { (id, g) ->
+            val habit = g.habit ?: return@mapNotNull null
+            val unit = habit.unlockUnit
+            val done = when {
+                unit == null -> true
+                habit.numerical -> g.amount >= unit
+                else -> g.dayValue == HabitEntry.YES_MANUAL || g.dayValue == HabitEntry.YES_AUTO
+            }
+            if (done) null else habit.id to (habit.name.ifBlank { id })
+        }
+        .firstOrNull() ?: return
+    TextButton(onClick = { onFocus(next.first) }, modifier = Modifier.fillMaxWidth()) {
+        Text(next.second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

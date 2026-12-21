@@ -6,6 +6,7 @@ import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
+import com.xern.xrnrule.domain.Channels
 import com.xern.xrnrule.domain.ChecklistItem
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.CombineMode
@@ -47,7 +48,14 @@ import kotlinx.serialization.Serializable
 object BlockForms {
 
     @Serializable
-    data class LinkedHabit(val uuid: String, val name: String, val yesterday: Boolean = false, val goal: Boolean = false)
+    data class LinkedHabit(
+        val uuid: String,
+        val name: String,
+        val yesterday: Boolean = false,
+        val goal: Boolean = false,
+        /** I73: thousandths of the habit's unit per unlock; 0 = the habit's own. */
+        val unitAmount: Long = 0,
+    )
 
     /** One more window of a schedule (contract I30). */
     @Serializable
@@ -66,6 +74,18 @@ object BlockForms {
         val sites: List<String> = emptyList(),
         /** Hosts under [sites] to leave alone, e.g. music.youtube.com (I31). */
         val exceptSites: List<String> = emptyList(),
+        /** I70: every site (on the laptop) except [exceptSites]; phone apps stay the phone's. */
+        val everything: Boolean = false,
+        /** I71: channel keys whose watch time doesn't count on this block. */
+        val freeChannels: List<String> = emptyList(),
+        /** I72: minutes of a playing video to finish when the limit just ran out; 0 = off. */
+        val finishVideoMin: Long = 0,
+        /** I76: hold as blocked hours during Focus calendar events. */
+        val followFocus: Boolean = false,
+        /** I76: hold as blocked hours during bedtime (the phone reads nights). */
+        val followBed: Boolean = false,
+        /** I74: HABIT only; earned unlocks can be saved for the weekend. */
+        val bank: Boolean = false,
         val checklist: Boolean = true,
         val timer: Boolean = false,
         val combineOr: Boolean = false,
@@ -142,22 +162,30 @@ object BlockForms {
         val apps = form.desktopApps.filter { it.isNotBlank() }.toSet()
         val sites = form.sites.mapNotNull(Sites::normalizeTarget).toSet()
         val except = form.exceptSites.mapNotNull(Sites::normalizeTarget).toSet()
+        val free = form.freeChannels.mapNotNull(Channels::key).toSet()
         val items = form.items.map { it.trim() }.filter { it.isNotEmpty() }
         problem(
             form,
-            hasTargets = apps.isNotEmpty() || sites.isNotEmpty(),
+            hasTargets = form.everything || apps.isNotEmpty() || sites.isNotEmpty(),
             capMs = world.settings.dailyCapMs,
             creating = true,
             hasItems = items.isNotEmpty() || form.linked.isNotEmpty(),
-            onItsDevices = targetsOn(form.devices, emptySet(), apps, sites),
+            onItsDevices = targetsOn(form.devices, emptySet(), apps, sites, form.everything),
         )
             ?.let { return Result.Invalid(it) }
         val habit = form.mode == BlockMode.HABIT
+        val limited = form.mode == BlockMode.ALLOWANCE || (habit && form.limitOn)
         val block = Block(
             id = id,
             name = form.name.trim(),
             targetSites = sites,
             exceptSites = except,
+            everything = form.everything,
+            freeChannels = free,
+            finishVideoMs = if (limited) form.finishVideoMin.coerceAtLeast(0) * 60_000 else 0,
+            bank = habit && form.bank,
+            followFocus = form.mode != BlockMode.LOCKDOWN && form.followFocus,
+            followBed = form.mode != BlockMode.LOCKDOWN && form.followBed,
             targetDesktopApps = apps,
             trigger = if (habit) trigger(form.checklist, form.timer, form.timerMin, form.combineOr) else Trigger(TriggerType.CHECKLIST, Defaults.ALL_ITEMS, TriggerUnit.ITEMS),
             reward = Reward(unlockDurationMs = form.unlockMin * 60_000),
@@ -213,11 +241,11 @@ object BlockForms {
         val phone = old.targetPackages + old.targetCategories // kinds of app are the phone's too (I67)
         return problem(
             form.keeping(old),
-            hasTargets = phone.isNotEmpty() || apps.isNotEmpty() || sites.isNotEmpty(),
+            hasTargets = form.everything || phone.isNotEmpty() || apps.isNotEmpty() || sites.isNotEmpty(),
             capMs = world.settings.dailyCapMs,
             creating = false,
             hasItems = true,
-            onItsDevices = targetsOn(form.devices, phone, apps, sites),
+            onItsDevices = targetsOn(form.devices, phone, apps, sites, form.everything),
         )
     }
 
@@ -228,10 +256,18 @@ object BlockForms {
 
     private fun edited(old: Block, form: Form, clock: Clock): Block {
         val kept = form.keeping(old)
+        val limited = old.mode == BlockMode.ALLOWANCE || (old.mode == BlockMode.HABIT && form.limitOn)
+        // exceptApps stays the phone's: a laptop edit never drops or rewrites it.
         return old.copy(
             name = form.name.trim(),
             targetSites = form.sites.mapNotNull(Sites::normalizeTarget).toSet(),
             exceptSites = form.exceptSites.mapNotNull(Sites::normalizeTarget).toSet(),
+            everything = form.everything,
+            freeChannels = form.freeChannels.mapNotNull(Channels::key).toSet(),
+            finishVideoMs = if (limited) form.finishVideoMin.coerceAtLeast(0) * 60_000 else 0,
+            bank = if (old.mode == BlockMode.HABIT) form.bank else old.bank,
+            followFocus = old.mode != BlockMode.LOCKDOWN && form.followFocus,
+            followBed = old.mode != BlockMode.LOCKDOWN && form.followBed,
             targetDesktopApps = form.desktopApps.filter { it.isNotBlank() }.toSet(),
             trigger = if (old.mode == BlockMode.HABIT && hadTimer(old)) {
                 old.trigger.copy(requiredAmount = form.timerMin * 60_000, combineMode = if (form.combineOr) CombineMode.OR else CombineMode.AND)
@@ -375,13 +411,14 @@ object BlockForms {
         habitId = habit.uuid,
         linkedDay = if (habit.yesterday) LinkedDay.YESTERDAY else LinkedDay.TODAY,
         countsGoal = habit.goal,
+        unitAmount = habit.unitAmount.coerceAtLeast(0), // I73
     )
 
     /** I42: whether a block on [devices] blocks anything there: phone apps hold on the phone, laptop apps on the laptop, sites on both. */
-    private fun targetsOn(devices: Devices, phoneApps: Set<String>, laptopApps: Set<String>, sites: Set<String>): Boolean = when (devices) {
-        Devices.BOTH -> phoneApps.isNotEmpty() || laptopApps.isNotEmpty() || sites.isNotEmpty()
-        Devices.PHONE -> phoneApps.isNotEmpty() || sites.isNotEmpty()
-        Devices.LAPTOP -> laptopApps.isNotEmpty() || sites.isNotEmpty()
+    private fun targetsOn(devices: Devices, phoneApps: Set<String>, laptopApps: Set<String>, sites: Set<String>, everything: Boolean = false): Boolean = when (devices) {
+        Devices.BOTH -> everything || phoneApps.isNotEmpty() || laptopApps.isNotEmpty() || sites.isNotEmpty()
+        Devices.PHONE -> everything || phoneApps.isNotEmpty() || sites.isNotEmpty()
+        Devices.LAPTOP -> everything || laptopApps.isNotEmpty() || sites.isNotEmpty()
     }
 
     /** The phone's hints (`CreateBlockScreen`), first one that applies. */
@@ -393,8 +430,8 @@ object BlockForms {
             // which is no limit at all and which BlockEdits.loosens doesn't take for a bigger one.
             minutes(form).any { it > MAX_MINUTES } ->
                 "That's more minutes than there are in a year"
-            !hasTargets -> "Pick a laptop app or add a website to block"
-            !onItsDevices -> "Laptop apps aren't blocked on the phone: add a website, or phone apps on the phone"
+            !hasTargets -> "Pick a laptop app, add a website, or block everything"
+            !onItsDevices -> "Laptop apps aren't blocked on the phone: add a website, block everything, or phone apps on the phone"
             form.name.isBlank() -> "Give the block a name"
             limited(form) && !form.dailyOn && form.rowMin <= 0 && form.opensPerDay <= 0 && !capped -> "Set minutes a day, minutes in a row, or opens a day"
             limited(form) && form.dailyOn && form.allowanceMin <= 0 -> "Set how many minutes a day"
@@ -446,7 +483,7 @@ object BlockForms {
             form.lockMore.map { Triple(it.days, it.startMin, it.endMin) }
 
     private fun minutes(form: Form): List<Long> =
-        listOf(form.timerMin, form.unlockMin, form.allowanceMin, form.rowMin, form.rowBreakMin, form.lockdownMin) +
+        listOf(form.timerMin, form.unlockMin, form.allowanceMin, form.rowMin, form.rowBreakMin, form.lockdownMin, form.finishVideoMin) +
             listOfNotNull(form.stepTo, form.stepBy, form.windDownMin) + form.byDay.orEmpty().values + form.caps.orEmpty().map { it.min }
 
     private fun badTimes(windows: List<Triple<Set<Int>, Int, Int>>) = windows.any { (days, start, end) ->

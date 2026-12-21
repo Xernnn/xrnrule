@@ -51,6 +51,16 @@ password signs in to each of them).
     PUT  /icons/<key>         a device's copy: a raster image of at most ICON_MAX bytes, told by its
                               first bytes (never SVG, which could carry script); 204. At most
                               ICONS_MAX per user, the one written longest ago dropped first
+    GET  /outside?kind=focus  {"kind": "focus", "hours": {id: {"start": ms, "end": ms}}}: the owner's
+                              focus hours from now-24 h to now+48 h, for blocks that follow them
+                              (contract I76): the timed events of the hub's calendar in a calendar
+                              named Focus, or with #focus in their title or description, any case.
+                              An id is one occurrence's, the same on every read; it has no ":".
+                              400 for another kind
+    GET  /cards               {"left": n, "due": n}: xrnlrn's cards left of today over every deck
+                              (new, learning and due), and the due ones among them (learning too)
+                              Both read the owner's hub (below), at most HUB_CACHE_S old, and answer
+                              503 when it can't be read, and for any other user: never an empty answer
     POST /session             with Basic auth: sets the web pages' login cookie (below); a
                               device token can't
     DELETE /session           signs the browser out, and ends its cookie on every server (below)
@@ -81,6 +91,11 @@ out ends that one cookie: its SHA-256 goes on `signed-out.json` beside session.k
 have run out, a list that xrnhub, xrnloop-sync and xrnins (which take the same cookie) also write
 to and refuse.
 
+/outside and /cards come from the owner's xrnhub, named in the --hub file (default
+~/.config/xrnrule/hub.json): {"user": "alex", "hub": "http://127.0.0.1:5238", "token": "xrnhub_..."},
+a read-only token for `calendar,cards` (`xrnhub.py token add --paths calendar,cards`). Only that
+user is answered. With no file, or a wrong one, both answer 503 and nothing else changes.
+
     python3 xrnrule-sync.py --data ~/xrnrule-sync/data --users ~/.config/xrn-sync/users \
         --web ~/xrnrule-sync/web
 """
@@ -103,6 +118,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.request
 import zlib
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -173,6 +189,13 @@ UPDATE_TYPES = {
 PUBLIC_UPDATES = (".xml", ".crx")
 SESSION_COOKIE = "xrn_session"
 SESSION_S = 30 * 86400
+HUB_TIMEOUT_S = 10  # a device waits on the answer
+HUB_CACHE_S = 60
+OUTSIDE_BEFORE_MS = 24 * 3600 * 1000  # /outside gives the hours that touch this much before now
+OUTSIDE_AHEAD_MS = 48 * 3600 * 1000  # and this much after
+OUTSIDE_KINDS = ("focus",)
+FOCUS_CALENDAR = "focus"
+FOCUS_TAG = re.compile(r"#focus(?!\w)", re.IGNORECASE)
 
 args = None
 lock = threading.Lock()
@@ -190,6 +213,9 @@ versions_dirty = set()  # users whose versions.json is behind what's here
 events_lock = threading.Lock()
 events = {}  # user -> list of event dicts, oldest first, mirrored to events.jsonl
 event_keys = {}  # user -> the event_key of each of events[user], so a batch needn't go over them all
+hub_lock = threading.Lock()
+hub_answers = {}  # (hub, token, path) -> (time.monotonic() it was read, what its reader made of it)
+hub_said = {}  # a hub path, or the hub file -> the trouble with it the log last said
 limits_lock = threading.Lock()
 limits = {}  # user -> {block: {device id: {day start ms (str): ms}}}, mirrored to limits.json
 limits_written = {}  # user -> time.monotonic() of the last limits.json write
@@ -1584,6 +1610,135 @@ def etag_version(header):
     return (header or "").strip().removeprefix("W/").strip('"')
 
 
+class HubUnread(Exception):
+    """The owner's hub couldn't be read, or said nothing to go by. Answered 503, never with an empty
+    answer: a device takes no focus hours as none planned, and would let through what they block."""
+
+
+def hub_config(path):
+    """The hub file, {"user", "hub", "token"}, or None when there is none. A wrong one raises ValueError."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise ValueError(str(e))
+    if not isinstance(config, dict):
+        raise ValueError("not an object")
+    for key in ("user", "hub", "token"):
+        if not isinstance(config.get(key), str) or not config[key]:
+            raise ValueError(f"needs \"{key}\"")
+    if not re.fullmatch(r"https?://[^\s?#]+", config["hub"]):
+        raise ValueError("\"hub\" must be an http address")
+    return config
+
+
+def hub_trouble(about, text):
+    """The log gets trouble with [about], a hub path or the hub file, once: when it begins or
+    changes, and when it ends ([text] ""); not per request."""
+    with hub_lock:
+        if hub_said.get(about, "") == text:
+            return
+        hub_said[about] = text
+    sys.stderr.write(f"hub: {about}: {text or 'fine again'}\n")
+    sys.stderr.flush()
+
+
+def hub_read(config, path, reader):
+    """What [reader] makes of the hub's answer to [path], read at most HUB_CACHE_S ago. Only what
+    the reader took is kept: an answer it refused is asked for again next time. Raises HubUnread."""
+    key = (config["hub"], config["token"], path)
+    with hub_lock:
+        hit = hub_answers.get(key)
+    if hit and time.monotonic() - hit[0] < HUB_CACHE_S:
+        return hit[1]
+    request = urllib.request.Request(config["hub"].rstrip("/") + path, headers={"Authorization": "Bearer " + config["token"]})
+    try:
+        with urllib.request.urlopen(request, timeout=HUB_TIMEOUT_S) as answer:
+            found = reader(json.loads(answer.read(MAX_BODY)))
+    except Exception as e:  # down, refused, or an answer of another shape: nothing is known
+        hub_trouble(path.partition("?")[0], str(e))
+        raise HubUnread from e
+    hub_trouble(path.partition("?")[0], "")
+    with hub_lock:
+        now = time.monotonic()
+        for old in [k for k, (at, _) in hub_answers.items() if now - at >= HUB_CACHE_S]:
+            del hub_answers[old]
+        hub_answers[key] = (now, found)
+    return found
+
+
+def hub_ms(text):
+    """Epoch ms of a time as the hub writes it ("2026-11-18T09:00:00+09:00"), or None for a whole
+    day ("2026-11-18") or anything else."""
+    try:
+        moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    return (moment - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1)
+
+
+def focus_hours(answer):
+    """The focus hours in the hub's calendar answer: its timed events in a calendar named Focus, or
+    tagged #focus in their title or description, any case. {id: (start ms, end ms)}. An id is the
+    same for an occurrence on every read, and different for each occurrence of a repeating event:
+    the hub's events have no uid, so it is made of the calendar, title and start."""
+    if not isinstance(answer, dict) or answer.get("ready") is not True or not isinstance(answer.get("events"), list):
+        raise ValueError("no calendar read yet")
+    found = {}
+    for event in answer["events"]:
+        if not isinstance(event, dict) or event.get("allDay") is not False:
+            continue
+        start, end = hub_ms(event.get("start")), hub_ms(event.get("end"))
+        if start is None or end is None or end <= start:
+            continue
+        calendar, title, notes = (event.get(k) if isinstance(event.get(k), str) else ""
+                                  for k in ("calendar", "title", "description"))
+        if calendar.strip().casefold() != FOCUS_CALENDAR and not FOCUS_TAG.search(title) and not FOCUS_TAG.search(notes):
+            continue
+        made = f"{event['uid']}|{event['start']}" if isinstance(event.get("uid"), str) and event["uid"] \
+            else f"{calendar}|{title}|{event['start']}"
+        key = hashlib.sha256(made.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+        if key in found:  # the same event twice: the two as one
+            start, end = min(start, found[key][0]), max(end, found[key][1])
+        found[key] = (start, end)
+    return found
+
+
+def outside_now(config, now_ms):
+    """/outside?kind=focus: the focus hours that touch OUTSIDE_BEFORE_MS before now to OUTSIDE_AHEAD_MS
+    after. The hub's days are this machine's, as it runs beside it."""
+    lo, hi = now_ms - OUTSIDE_BEFORE_MS, now_ms + OUTSIDE_AHEAD_MS
+    first, last = (datetime.fromtimestamp(t / 1000).date().isoformat() for t in (lo, hi))
+    hours = hub_read(config, f"/api/v1/calendar?from={first}&to={last}", focus_hours)
+    return {"kind": "focus", "hours": {k: {"start": s, "end": e} for k, (s, e) in sorted(hours.items(), key=lambda kv: kv[1])
+                                       if s < hi and e > lo}}
+
+
+def cards_left(answer):
+    """/cards: the cards left of today over every deck, new, learning and due, and of those the ones
+    due (learning counts as due). A deck's figures have those of the decks under it ("A::B" is in
+    "A"), so only the topmost are added up. A hub that knows no decks hasn't read any: it says nothing."""
+    if not isinstance(answer, dict) or not isinstance(answer.get("day"), str) or not isinstance(answer.get("decks"), list):
+        raise ValueError("no decks read")
+    decks = answer["decks"]
+    for d in decks:
+        if not isinstance(d, dict) or not isinstance(d.get("name"), str) or not all(
+                isinstance(d.get(k), int) and not isinstance(d[k], bool) and d[k] >= 0 for k in ("new", "learning", "due")):
+            raise ValueError("a deck of another shape")
+    names = {d["name"] for d in decks}
+
+    def under_another(name):
+        parts = name.split("::")
+        return any("::".join(parts[:n]) in names for n in range(1, len(parts)))
+
+    top = [d for d in decks if not under_another(d["name"])]
+    return {"left": sum(d["new"] + d["learning"] + d["due"] for d in top), "due": sum(d["learning"] + d["due"] for d in top)}
+
+
 # The request line and X-Forwarded-For come from the caller. Written to the log as they are, a
 # control character in them could rewrite the terminal the log is read in, or (a \r) start a line
 # of its own for xrnhub's log reader. Escaped as http.server's own log_message, replaced here, does.
@@ -1827,6 +1982,11 @@ class Handler(BaseHTTPRequestHandler):
             if user:
                 self.send(200, json.dumps(icon_index(user), separators=(",", ":")), "application/json; charset=utf-8")
             return
+        if path in ("/outside", "/cards"):
+            user = self.login()
+            if user:
+                self.from_hub(user, path, query)
+            return
         if path.startswith("/icons/"):
             return self.icon(path[len("/icons/"):])
         if path != "/state":
@@ -2048,6 +2208,27 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 shutil.copyfileobj(f, self.wfile)
 
+    def from_hub(self, user, path, query):
+        """GET /outside and /cards: the owner's hub, read with its token. 503 whenever it can't be."""
+        if path == "/outside" and query.get("kind") not in OUTSIDE_KINDS:
+            return self.send(400, "kind must be one of: " + ", ".join(OUTSIDE_KINDS))
+        try:
+            config = hub_config(args.hub)
+            hub_trouble(args.hub, "")
+        except ValueError as e:
+            hub_trouble(args.hub, str(e))
+            config = None
+        if config is None or config["user"] != user:
+            return self.send(503, "no hub is read for this user")
+        try:
+            if path == "/outside":
+                answer = outside_now(config, int(time.time() * 1000))
+            else:
+                answer = hub_read(config, "/api/v1/cards", cards_left)
+        except HubUnread:
+            return self.send(503, "the hub can't be read")
+        self.send(200, json.dumps(answer, separators=(",", ":")), "application/json; charset=utf-8")
+
     def static(self, path):
         if path in ("", "/"):
             path = "/index.html"
@@ -2079,9 +2260,12 @@ def main():
     p.add_argument("--users", required=True, help="htpasswd file with bcrypt hashes")
     p.add_argument("--web", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "web"),
                    help="the status page's folder")
+    p.add_argument("--hub", default="~/.config/xrnrule/hub.json",
+                   help="the owner's hub and its read-only token, for /outside and /cards")
     args = p.parse_args()
     args.data = os.path.expanduser(args.data)
     args.users = os.path.expanduser(args.users)
+    args.hub = os.path.expanduser(args.hub)
     args.web = os.path.abspath(os.path.expanduser(args.web))
     mimetypes.add_type("text/javascript", ".js")
     SECURITY_HEADERS["Content-Security-Policy"] = content_policy(args.web)

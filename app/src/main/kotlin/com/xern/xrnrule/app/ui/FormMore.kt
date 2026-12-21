@@ -44,6 +44,7 @@ import com.xern.xrnrule.app.ui.theme.LocalKinds
 import com.xern.xrnrule.app.ui.theme.TABULAR
 import com.xern.xrnrule.domain.AppKind
 import com.xern.xrnrule.domain.CapDraft
+import com.xern.xrnrule.domain.Channels
 import com.xern.xrnrule.domain.Companions
 import com.xern.xrnrule.domain.Sites
 import java.util.UUID
@@ -117,7 +118,12 @@ private val WIND_DOWN_CHOICES = listOf(5L, 10L, 15L, 20L)
  */
 @Composable
 internal fun LimitMore(form: BlockFormState, kind: KindColors, labels: Map<String, String>) {
-    var open by remember { mutableStateOf(form.caps.isNotEmpty() || form.byDay.isNotEmpty() || form.stepOn || form.carryHalf) }
+    var open by remember {
+        mutableStateOf(
+            form.caps.isNotEmpty() || form.byDay.isNotEmpty() || form.stepOn || form.carryHalf ||
+                form.freeChannels.isNotEmpty() || form.finishMinutes > 0,
+        )
+    }
     Gap(6)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(vertical = 10.dp),
@@ -147,7 +153,69 @@ internal fun LimitMore(form: BlockFormState, kind: KindColors, labels: Map<Strin
                 // What one device left over isn't the other's to carry.
                 if (!form.perDevice) ToggleLine("Carry half of the rest over", form.carryHalf) { form.carryHalf = it }
             }
+            FreeChannelsRow(form)
+            FinishVideoRow(form, kind)
         }
+    }
+}
+
+/** I71: channels typed in; each entry must be a channel key. */
+@Composable
+private fun FreeChannelsRow(form: BlockFormState) {
+    var draft by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    Gap(8)
+    Text("Free channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Gap(4)
+    form.freeChannels.sorted().forEach { channel ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(channel, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "Take $channel off",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp).clickable { form.freeChannels = form.freeChannels - channel },
+            )
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FieldBox(
+            draft,
+            onChange = { draft = it; bad = false },
+            placeholder = "@handle",
+            modifier = Modifier.weight(1f),
+            container = Color.Black.copy(alpha = 0.18f),
+        )
+        WGap(8)
+        Text(
+            "Add",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable {
+                    val key = Channels.key(draft)
+                    if (key == null) {
+                        bad = draft.isNotBlank()
+                    } else {
+                        form.freeChannels = form.freeChannels + key
+                        draft = ""
+                        bad = false
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** I72: once the minutes are gone, a short video may finish. */
+@Composable
+private fun FinishVideoRow(form: BlockFormState, kind: KindColors) {
+    Gap(8)
+    ToggleLine("Finish a video", form.finishMinutes > 0) { form.finishMinutes = if (it) 5 else 0 }
+    if (form.finishMinutes > 0) {
+        Gap(4)
+        MinuteChips(listOf(3L, 5L, 10L, 15L), form.finishMinutes, kind, format = ::shortMinutes) { form.finishMinutes = it }
     }
 }
 

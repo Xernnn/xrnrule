@@ -14,7 +14,7 @@
 // page, with shared.js listed before it in the manifest's background.scripts, and has no importScripts.
 if (typeof importScripts === "function" && !self.Xrn) importScripts("shared.js");
 
-const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
+const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, BLOCK_PAUSE_MS, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
 const OWN_PAGE = chrome.runtime.getURL("block.html");
 /** Our redirect rules' ids. Each rewrite removes the whole range first. */
 const DNR_BASE = 1000;
@@ -293,8 +293,26 @@ async function moveBlockedTabs(rules) {
   for (const tab of tabs) {
     const location = locationOf(tab.url || "");
     if (!blockedBy(rules, location) || onEngine(tab.url, engine)) continue;
-    chrome.tabs.update(tab.id, { url: blockUrl(pageOf(rules), OWN_PAGE, location, tab.url) }).catch(() => {});
+    // Plan #26: ask the page to pause (grey) for 3 s, then move even if it ignores the prompt.
+    await pauseThenMove(tab.id, blockUrl(pageOf(rules), OWN_PAGE, location, tab.url));
   }
+}
+
+/**
+ * Tell the tab's content script to grey and wait [BLOCK_PAUSE_MS], then send it to [url]. A page
+ * that never answers (or refuses) is still moved after the pause.
+ */
+async function pauseThenMove(tabId, url) {
+  try {
+    await Promise.race([
+      chrome.tabs.sendMessage(tabId, { type: "pauseBeforeBlock", ms: BLOCK_PAUSE_MS }),
+      new Promise((r) => setTimeout(r, BLOCK_PAUSE_MS + 500)),
+    ]);
+  } catch {
+    // no content script: still wait the pause so a flash of the site isn't a way past
+    await new Promise((r) => setTimeout(r, BLOCK_PAUSE_MS));
+  }
+  chrome.tabs.update(tabId, { url }).catch(() => {});
 }
 
 let pairing = null;
@@ -344,10 +362,16 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
  * the page is in a private window, which xrnrule blocks like any other but leaves out of the
  * time it keeps per site (docs/laptop-screen-time.md).
  */
-async function beat(host, focused, standIn = false, playing = false, inPrivate = false) {
+async function beat(host, focused, standIn = false, playing = false, inPrivate = false, extras = {}) {
   if (!(await showAccess())) return { ...(await unanswered(host)), access: false };
   try {
-    const verdict = await call("/ext/heartbeat", { host, focused, standIn, playing, inPrivate, incognito, version: chrome.runtime.getManifest().version });
+    const body = { host, focused, standIn, playing, inPrivate, incognito, version: chrome.runtime.getManifest().version };
+    // I71 / I72: only a focused page's own beat carries channels and the playing video.
+    if (focused) {
+      if (extras.channels !== undefined) body.channels = extras.channels;
+      if (extras.video !== undefined) body.video = extras.video;
+    }
+    const verdict = await call("/ext/heartbeat", body);
     badge(true);
     const rules = await cachedRules();
     if (!rules || rules.v !== verdict.rules) refreshRules();
@@ -381,7 +405,7 @@ async function beatActive() {
   const host = tab ? locationOf(tab.url || "") : null;
   const verdict = await beat(host, focused, false, false, !!tab?.incognito);
   if (verdict.blocked && tab && host) {
-    chrome.tabs.update(tab.id, { url: blockUrl(verdict.page, OWN_PAGE, verdict.site || host, tab.url) }).catch(() => {});
+    await pauseThenMove(tab.id, blockUrl(verdict.page, OWN_PAGE, verdict.site || host, tab.url));
   }
 }
 
@@ -417,7 +441,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         // xrnrule's own pages are no site in front: the script in them stops at this answer.
         if (onEngine(sender?.url, await engineUrl())) return { engine: true };
         // Our block page stands in for a site only as the tab's own page, never framed by another.
-        return beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito);
+        const extras = {};
+        if (msg.channels !== undefined) extras.channels = msg.channels;
+        if (msg.video !== undefined) extras.video = msg.video;
+        return beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito, extras);
       })().then(reply);
       return true; // the reply comes later
     case "check": // the popup: about a host, without saying it's in front

@@ -224,7 +224,8 @@ const deskService = (id) => {
   const word = String(id).split(".").pop().toLowerCase();
   return Object.keys(PAIRS).find((domain) => domain.split(".")[0] === word);
 };
-const covers = (site, domain) => {
+/** Whether [site] is [domain] or a host under it (for PAIRS folding). */
+const siteUnder = (site, domain) => {
   const host = String(site).split("/")[0];
   return host === domain || host.endsWith(`.${domain}`);
 };
@@ -248,8 +249,8 @@ export function blockLogos(b, names = (id) => id) {
   const sites = [];
   for (const site of [...all].sort()) {
     if (ALIASES[site] && named.has(ALIASES[site])) continue;
-    if (Object.entries(PAIRS).some(([domain, apps]) => covers(site, domain) && apps.some((a) => packages.includes(a)))) continue;
-    if (Object.keys(PAIRS).some((domain) => covers(site, domain) && anyDesk.some((id) => deskService(id) === domain))) continue;
+    if (Object.entries(PAIRS).some(([domain, apps]) => siteUnder(site, domain) && apps.some((a) => packages.includes(a)))) continue;
+    if (Object.keys(PAIRS).some((domain) => siteUnder(site, domain) && anyDesk.some((id) => deskService(id) === domain))) continue;
     const host = site.split("/")[0];
     if (!sites.includes(host)) sites.push(host);
   }
@@ -402,8 +403,13 @@ export function kindNames(ids = []) {
 /**
  * What a block covers, a part per kind, for its icons' title (coverText): its sites, how many phone apps
  * (the pages know their count, not their names), its laptop apps, its [kinds] of app, and what it leaves alone.
+ * [everything] (I70): the whole phone or browser, with [except] and [exceptApps] as what stays free.
  */
-export function coverParts({ sites = [], phoneApps = 0, laptopApps = [], kinds = [], except = [] }) {
+export function coverParts({ sites = [], phoneApps = 0, laptopApps = [], kinds = [], except = [], everything = false, exceptApps = 0 } = {}) {
+  if (everything) {
+    const left = [...except, ...(exceptApps > 0 ? [`${exceptApps} app${exceptApps === 1 ? "" : "s"}`] : [])];
+    return [{ kind: "all", text: left.length ? `Everything · ${left.join(", ")} except` : "Everything" }];
+  }
   return [
     sites.length > 0 && { kind: "site", text: sites.join(", ") },
     phoneApps > 0 && { kind: "phone", text: `${phoneApps} app${phoneApps === 1 ? "" : "s"}` },

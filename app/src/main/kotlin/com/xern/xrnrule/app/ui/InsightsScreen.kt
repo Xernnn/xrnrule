@@ -171,6 +171,12 @@ data class InsightsUi(
     val screen: ScreenTimeSummary? = null,
     /** Apps and sites that take a good part of the day, with no rule. */
     val suggestions: List<Suggestions.Suggestion> = emptyList(),
+    /** #31: time and tries with a rule vs without. */
+    val ruleSplit: RuleSplit? = null,
+    /** #32: before and after the newest RULE change in the range. */
+    val beforeAfter: RuleBeforeAfter? = null,
+    /** #33: pickups a day over the range. */
+    val pickups: PickupsSummary? = null,
 )
 
 /**
@@ -293,10 +299,12 @@ fun InsightsScreen(
         )
         InsightsModel.topTargets(appTime, siteTime, summary.targets, blocks, blockId, laptopApps, laptopSites, previous)
     }
+    val phoneAppsByDay = remember(usage) { usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } } }
+    val phoneSitesByDay = remember(siteDays) { siteDays.mapKeys { LocalDate.ofEpochDay(it.key) } }
     val screen = remember(usage, siteDays, laptopUse, device, blockId, range, blocks, minute) {
         InsightsModel.screenTime(
-            phoneApps = usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } },
-            phoneSites = siteDays.mapKeys { LocalDate.ofEpochDay(it.key) },
+            phoneApps = phoneAppsByDay,
+            phoneSites = phoneSitesByDay,
             laptop = laptopUse.days,
             blocks = blocks,
             blockId = blockId,
@@ -305,6 +313,20 @@ fun InsightsScreen(
             nowWallMs = now,
             zone = zone,
         )
+    }
+    val ruleSplit = remember(apps, summary, blocks, blockId) {
+        InsightsModel.ruleCovered(apps.associate { it.target to it.ms }, summary.targets, blocks, blockId)
+    }
+    val beforeAfter = remember(summary.changes, blocks, phoneAppsByDay, phoneSitesByDay, laptopUse, device, blockId, range, minute) {
+        InsightsModel.beforeAfterRule(
+            summary.changes, blocks, phoneAppsByDay, phoneSitesByDay, laptopUse.days, device, now, zone, blockId,
+        )
+    }
+    val pickups = remember(usage, laptopUse, device, range, minute) {
+        val phoneMarks = usage.mapNotNull { d -> d.marks?.let { d.date to it } }.toMap()
+        val laptopMarks = laptopUse.days.mapNotNull { (d, use) -> use.marks?.let { d to it } }.toMap()
+        InsightsModel.pickups(phoneMarks, laptopMarks, range, device, now, zone)
+            .takeIf { it.days.isNotEmpty() }
     }
     val dayStart = clock.startOfLocalDayMs()
     val limits = world.blocks.filter { it.dailyAllowanceMs > 0 && (it.mode == BlockMode.ALLOWANCE || it.mode == BlockMode.HABIT) }.associate { b ->
@@ -332,6 +354,9 @@ fun InsightsScreen(
             appLabel = appLabel,
             screen = screen,
             suggestions = suggestions,
+            ruleSplit = ruleSplit,
+            beforeAfter = beforeAfter,
+            pickups = pickups,
         ),
         range = range,
         onRange = { range = it },
@@ -414,6 +439,9 @@ internal fun InsightsContent(
             MostTried(s, ui, device)
             ByBlock(s, ui, range, picked, onBlock)
             ui.screen?.let { ScreenCard(it, range, device, s.today) }
+            ui.ruleSplit?.let { RuleSplitCard(it) }
+            ui.beforeAfter?.let { BeforeAfterCard(it, ui) }
+            ui.pickups?.let { PickupsCard(it, range, s.today, ui.zone) }
             TopCard("Apps", ui.apps, ui, range, showSetup = device != DeviceFilter.LAPTOP && !ui.usageAccess, setupLabel = "Allow usage access", onSetup = onAllowUsage)
             TopCard("Sites", ui.sites, ui, range, showSetup = device != DeviceFilter.LAPTOP && !ui.sitesOn, setupLabel = "Set up the browser extension", onSetup = onSetUpSites)
             if (picked == null && ui.suggestions.isNotEmpty()) SuggestedCard(ui, onSuggestion, onDismiss)
@@ -872,6 +900,95 @@ private fun ScreenFigure(icon: ImageVector, ms: Long, color: Color, where: Strin
         Icon(icon, contentDescription = where, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
         WGap(4)
         Text(formatDuration(ms), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = TABULAR))
+    }
+}
+
+/** #31: time with a rule vs without, figures only. */
+@Composable
+private fun RuleSplitCard(split: RuleSplit) {
+    if (split.withMs == 0L && split.withoutMs == 0L && split.withTries == 0 && split.withoutTries == 0) return
+    Panel {
+        PanelTitle("With a rule")
+        Gap(10)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
+                Muted("With")
+                Gap(2)
+                Text(formatDuration(split.withMs), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR))
+                if (split.withTries > 0) Muted("${split.withTries}")
+            }
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
+                Muted("Without")
+                Gap(2)
+                Text(formatDuration(split.withoutMs), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR))
+                if (split.withoutTries > 0) Muted("${split.withoutTries}")
+            }
+        }
+    }
+}
+
+/** #32: a block's targets before and after its newest rule change. */
+@Composable
+private fun BeforeAfterCard(ba: RuleBeforeAfter, ui: InsightsUi) {
+    val name = ui.blocks.firstOrNull { it.id == ba.blockId }?.name ?: ba.blockId
+    Panel {
+        PanelTitle("Before · after") {
+            Muted(name, style = MaterialTheme.typography.bodyMedium)
+        }
+        Gap(10)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
+                Muted("Before")
+                Gap(2)
+                Text(formatDuration(ba.beforeMs), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR))
+            }
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
+                Muted("After")
+                Gap(2)
+                Text(formatDuration(ba.afterMs), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR))
+            }
+        }
+    }
+}
+
+/** #33: pickups a day, figures only. */
+@Composable
+private fun PickupsCard(summary: PickupsSummary, range: InsightRange, today: LocalDate, zone: ZoneId) {
+    Panel {
+        PanelTitle("Pickups") {
+            Text(summary.total.toString(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR))
+        }
+        if (range != InsightRange.TODAY && summary.days.isNotEmpty()) {
+            Gap(14)
+            val most = summary.days.maxOf { it.pickups }.coerceAtLeast(1)
+            val n = summary.days.size
+            val empty = MaterialTheme.colorScheme.surfaceVariant
+            Canvas(Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = "Pickups a day" }) {
+                val slot = size.width / n
+                val barW = (slot * if (n > 12) 0.64f else 0.5f).coerceAtMost(26.dp.toPx())
+                val radius = (barW / 2).coerceAtMost(3.dp.toPx())
+                summary.days.forEachIndexed { i, d ->
+                    val x = slot * i + (slot - barW) / 2
+                    if (d.pickups == 0) {
+                        drawRoundRect(empty, Offset(x, size.height - 2.dp.toPx()), Size(barW, 2.dp.toPx()), CornerRadius(radius, radius))
+                    } else {
+                        val h = size.height * d.pickups / most
+                        drawRoundRect(DataColor, Offset(x, size.height - h), Size(barW, h), CornerRadius(radius, radius))
+                    }
+                }
+            }
+            Gap(4)
+            AxisLabels(axisLabels(summary.days.map { Bar(it.date, null, emptyList()) }, range, today), n, strong = n - 1)
+        } else if (summary.days.size == 1) {
+            val day = summary.days.single()
+            if (day.firstMs > 0 || day.lastMs > 0) {
+                Gap(6)
+                val clock = DateTimeFormatter.ofPattern("HH:mm")
+                val first = if (day.firstMs > 0) Instant.ofEpochMilli(day.firstMs).atZone(zone).format(clock) else "–"
+                val last = if (day.lastMs > 0) Instant.ofEpochMilli(day.lastMs).atZone(zone).format(clock) else "–"
+                Muted("$first · $last")
+            }
+        }
     }
 }
 

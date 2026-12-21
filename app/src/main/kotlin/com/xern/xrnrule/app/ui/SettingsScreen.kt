@@ -491,6 +491,7 @@ private fun HabitsPage(world: World, deps: SettingsDeps) {
                 if (i > 0) Hairline(Modifier.padding(start = 72.dp))
                 val day = world.habitDay(store.clock)
                 val today = if (habit.numerical) store.engine.habitAmount(world, habit.id, day, store.clock) else store.engine.checkValue(world, habit, day)
+                val auto = world.entry(habit.id, day)?.auto.orEmpty()
                 val used = world.blocksUsing(habit.id)
                 Row(
                     Modifier.fillMaxWidth().clickable { editing = habit }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -499,7 +500,13 @@ private fun HabitsPage(world: World, deps: SettingsDeps) {
                     HabitTile(habit)
                     WGap(14)
                     Column(Modifier.weight(1f)) {
-                        Text(habit.name, style = MaterialTheme.typography.bodyLarge)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(habit.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f, fill = false))
+                            if (auto.isNotEmpty()) {
+                                WGap(6)
+                                Text(auto, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         Text(
                             listOfNotNull(
                                 habitGoalText(habit),

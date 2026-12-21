@@ -39,6 +39,9 @@ class BlockFormState(private val start: BlockDraft) {
     /** I67: kinds of app. */
     var categories by mutableStateOf(start.categories)
     var devices by mutableStateOf(start.devices)
+    /** I70: every app and site but [exceptApps] and [exceptSites]. */
+    var everything by mutableStateOf(start.everything)
+    var exceptApps by mutableStateOf(start.exceptApps)
     /** I63: it only watches, since when (wall ms); 0 = it blocks. */
     var watchSinceWall by mutableLongStateOf(start.watchSinceWall)
 
@@ -81,6 +84,10 @@ class BlockFormState(private val start: BlockDraft) {
     var stepTo by mutableLongStateOf(start.stepTo)
     var stepBy by mutableLongStateOf(start.stepBy)
     var carryHalf by mutableStateOf(start.carryHalf)
+    /** I71: channels whose watching the limit doesn't count. */
+    var freeChannels by mutableStateOf(start.freeChannels)
+    /** I72: minutes; 0 = none. */
+    var finishMinutes by mutableLongStateOf(start.finishMinutes)
 
     // ---- blocked hours (I44) ----
     var hoursOn by mutableStateOf(start.hoursOn)
@@ -91,6 +98,9 @@ class BlockFormState(private val start: BlockDraft) {
     var hoursMore by mutableStateOf(start.hoursMore)
     /** I66: free minutes in the first hour of its blocked hours. */
     var windDownMinutes by mutableLongStateOf(start.windDownMinutes)
+    /** I76: a focus event, or bedtime, holds it as blocked hours do. */
+    var followFocus by mutableStateOf(start.followFocus)
+    var followBed by mutableStateOf(start.followBed)
 
     // ---- when ----
     var whenMode by mutableStateOf(start.whenMode)
@@ -105,13 +115,16 @@ class BlockFormState(private val start: BlockDraft) {
     var unlockMinutes by mutableLongStateOf(start.unlockMinutes)
     /** I41: an unlock is so many minutes of use over the day rather than a timer. */
     var selfPaced by mutableStateOf(start.selfPaced)
+    /** I74: an earned unlock may be saved for the weekend. */
+    var bank by mutableStateOf(start.bank)
     var hardcore by mutableStateOf(start.hardcore)
 
     /** The form as it stands. */
     fun draft() = start.copy(
         existing = existing, habits = knownHabits, name = name, apps = apps, sites = sites, exceptSites = exceptSites, devices = devices,
-        categories = categories, watchSinceWall = watchSinceWall, caps = caps, byDay = byDay, stepOn = stepOn, stepTo = stepTo,
-        stepBy = stepBy, carryHalf = carryHalf, windDownMinutes = windDownMinutes,
+        categories = categories, everything = everything, exceptApps = exceptApps, watchSinceWall = watchSinceWall, caps = caps, byDay = byDay,
+        stepOn = stepOn, stepTo = stepTo, stepBy = stepBy, carryHalf = carryHalf, windDownMinutes = windDownMinutes,
+        freeChannels = freeChannels, finishMinutes = finishMinutes, followFocus = followFocus, followBed = followBed, bank = bank,
         appTimeOn = appTimeOn, appTimeApps = appTimeApps, appTimeMinutes = appTimeMinutes, timerOn = timerOn,
         timerMinutes = timerMinutes, tasks = tasks, timerIds = timerIds, focusOn = focusOn,
         links = links, loopOn = loopOn, combineMode = combineMode, tagOn = tagOn, tags = tags, limitOn = limitOn, dailyOn = dailyOn,
@@ -142,6 +155,18 @@ class BlockFormState(private val start: BlockDraft) {
     fun setLinks(ids: Set<String>) = load(draft().withLinks(ids))
     fun setKind(kind: FormKind, on: Boolean) = load(draft().withKind(kind, on))
     fun newTask() = TaskDraft(UUID.randomUUID().toString(), null, "")
+
+    /** I70: turning everything on clears named targets; turning it off clears the except list of apps. */
+    fun turnEverything(on: Boolean) {
+        everything = on
+        if (on) {
+            apps = emptySet()
+            sites = emptySet()
+            categories = emptySet()
+        } else {
+            exceptApps = emptySet()
+        }
+    }
 
     fun targetsHint(): String? = draft().targetsHint()
     fun unlockHint(): String? = draft().unlockHint()

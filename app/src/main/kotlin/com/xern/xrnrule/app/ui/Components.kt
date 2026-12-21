@@ -157,9 +157,14 @@ fun tones(): Tones = if (MaterialTheme.colorScheme.background.luminanceIsDark())
 private fun Color.luminanceIsDark(): Boolean =
     (0.299 * red + 0.587 * green + 0.114 * blue) < 0.5
 
-/** A block's apps and websites at a glance: "Instagram + youtube.com", "Reddit + 2 more". */
-fun targetSummary(block: Block, labels: Map<String, String>): String =
-    summarizeNames(kindNames(block.targetCategories) + block.targetPackages.map { labels[it] ?: it } + block.targetSites.sorted(), empty = "Nothing")
+/** A block's apps and websites at a glance: "Instagram + youtube.com", "Everything · 3 except". */
+fun targetSummary(block: Block, labels: Map<String, String>): String {
+    if (block.everything) {
+        val except = block.exceptApps.size + block.exceptSites.size
+        return if (except == 0) "Everything" else "Everything · $except except"
+    }
+    return summarizeNames(kindNames(block.targetCategories) + block.targetPackages.map { labels[it] ?: it } + block.targetSites.sorted(), empty = "Nothing")
+}
 
 fun summarizeNames(names: List<String>, empty: String): String {
     if (names.isEmpty()) return empty
@@ -543,6 +548,8 @@ fun HabitRow(
     onClick: (() -> Unit)? = null,
     /** A habit's last days as squares, oldest first, under its label. */
     days: List<LoopRules.DayMark> = emptyList(),
+    /** I75: short mark when today's entry was written by itself. */
+    auto: String? = null,
     action: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -565,6 +572,10 @@ fun HabitRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (!auto.isNullOrEmpty()) {
+                    WGap(6)
+                    Text(auto, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (value != null) {
                     WGap(8)
                     Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
