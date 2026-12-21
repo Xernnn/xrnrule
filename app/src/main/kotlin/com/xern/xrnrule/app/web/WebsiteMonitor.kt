@@ -109,9 +109,9 @@ class ExtensionSilence(private val allowanceMs: Long = ALLOWANCE_MS) {
  * A site the extension says is in front. [timed]: whether its time is time on that site. Not on
  * the block page standing in for it, nor in a private tab: the engine still hears them (the block
  * page's site runs its wait timer, I4), but time per site leaves them out, as on the laptop
- * (docs/laptop-screen-time.md).
+ * (docs/laptop-screen-time.md). [channels]: the video channels the page says it belongs to (I71).
  */
-data class Sighting(val host: String, val timed: Boolean = true)
+data class Sighting(val host: String, val timed: Boolean = true, val channels: Set<String> = emptySet())
 
 /**
  * The site the xrnrule browser extension (in Quetta) last said is in front, handed from
@@ -124,6 +124,11 @@ object SiteSightings {
 
     private val _current = MutableStateFlow<Sighting?>(null)
     val current: StateFlow<Sighting?> = _current.asStateFlow()
+
+    private val _video = MutableStateFlow<VideoSeen?>(null)
+
+    /** I72: the video the page in front last said is playing, each report anew; gone after [FRESH_MS] without one. */
+    val video: StateFlow<VideoSeen?> = _video.asStateFlow()
 
     private val _playing = MutableStateFlow<Set<String>>(emptySet())
 
@@ -180,6 +185,7 @@ object SiteSightings {
     fun leave(site: String) {
         leaving = site to SystemClock.elapsedRealtime()
         _current.value = null
+        _video.value = null
     }
 
     /**
@@ -187,10 +193,18 @@ object SiteSightings {
      * [standIn]: from its block page, standing in for [host]. [inPrivate]: a page in a private tab
      * (extension 2.3.12 on). [fromExtension] false: the block page this app serves, which any app
      * can stand in for (it has no key, I56): it keeps its site in front, but never says the
-     * extension is there; that only the extension's own signed calls say ([heard]). Returns
+     * extension is there; that only the extension's own signed calls say ([heard]). [channels]
+     * and [video]: what the page in front says it belongs to and plays ([PageFacts]). Returns
      * whether that page should leave (see [leave]).
      */
-    fun report(host: String?, standIn: Boolean, inPrivate: Boolean = false, fromExtension: Boolean = true): Boolean {
+    fun report(
+        host: String?,
+        standIn: Boolean,
+        inPrivate: Boolean = false,
+        fromExtension: Boolean = true,
+        channels: Set<String> = emptySet(),
+        video: PageVideo? = null,
+    ): Boolean {
         if (fromExtension) heard()
         val now = SystemClock.elapsedRealtime()
         reportedAtElapsed = now
@@ -200,12 +214,18 @@ object SiteSightings {
             host != null && Sites.hostOf(site) == Sites.hostOf(host) && now - at < LEAVE_MS
         }
         if (left == null) {
-            _current.value = host?.let { Sighting(it, timed = !standIn && !inPrivate) }
+            _current.value = host?.let { Sighting(it, timed = !standIn && !inPrivate, channels = channels) }
+            if (host != null && video != null) {
+                _video.value = VideoSeen(host, video.key, now + video.leftMs, now)
+            } else if (_video.value?.host != host) {
+                _video.value = null
+            }
             return false
         }
         // The site doesn't come back in front while its tab steps off it. Each stand-in told to
         // leave starts the wait again, so a step back onto another one for the site leaves too.
         _current.value = null
+        _video.value = null
         if (standIn) leaving = left.first to now
         return standIn
     }
@@ -228,6 +248,7 @@ object SiteSightings {
     fun expire() {
         val now = SystemClock.elapsedRealtime()
         if (_current.value != null && now - reportedAtElapsed > FRESH_MS) _current.value = null
+        if (_video.value?.let { now - it.atElapsed > FRESH_MS } == true) _video.value = null
         if (playingAt.values.removeIf { now - it > FRESH_MS }) _playing.value = playingAt.keys.toSet()
     }
 }

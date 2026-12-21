@@ -87,6 +87,15 @@ class AppContainer(context: Context) {
     /** The fingerprint step in front of the app's screens. */
     val appLock = AppLock(context)
 
+    /** Focus events and nights blocks may follow (I76), and the cards left today, read by the blocker service. */
+    val outside = OutsideReads(
+        server = ::syncServer,
+        nights = { OutsideReads.askXrntool(context) },
+        dispatch = store::dispatch,
+        clock = clock,
+        scope = appScope,
+    )
+
     private fun syncServer(): IconUpload.Server? =
         shared.settings.takeIf { it.isConfigured }?.let { IconUpload.Server(it.url, it.user, it.password, it.appVersion) }
 

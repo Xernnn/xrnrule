@@ -31,6 +31,7 @@ import com.xern.xrnrule.app.web.Browsers
 import com.xern.xrnrule.app.web.Sighting
 import com.xern.xrnrule.app.web.ExtensionSilence
 import com.xern.xrnrule.app.web.SiteSightings
+import com.xern.xrnrule.app.web.VideoFollow
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
@@ -67,8 +68,8 @@ import kotlinx.coroutines.withContext
  */
 class BlockerForegroundService : LifecycleService() {
 
-    /** What the user is looking at: an app, plus the site when that app is a browser. */
-    private data class Foreground(val pkg: String?, val site: String?)
+    /** What the user is looking at: an app, plus the site when that app is a browser, and that page's channels (I71). */
+    private data class Foreground(val pkg: String?, val site: String?, val channels: Set<String> = emptySet())
 
     private data class Render(val world: World, val fg: Foreground, val shown: Foreground, val other: String?)
 
@@ -171,6 +172,7 @@ class BlockerForegroundService : LifecycleService() {
             shared = container.shared,
             websites = container.websites,
             onEvent = container.store::dispatch,
+            cardsLeft = { container.outside.cards.left(container.clock.nowMonotonicMs()) },
         )
         container.store.shield = overlay
         settingsGuard = SettingsGuardOverlay(this, container.hardcoreGuard)
@@ -215,6 +217,7 @@ class BlockerForegroundService : LifecycleService() {
         // 2. then what does: the app in front (+ the site the browser extension reports), the sites
         //    playing out of sight (I47), and the tick;
         // 3. then catch up on what the home server got while we were down.
+        container.outside.restart()
         lifecycleScope.launch {
             withContext(Dispatchers.Default) {
                 container.store.coldStart {
@@ -293,19 +296,28 @@ class BlockerForegroundService : LifecycleService() {
     private suspend fun followForeground(container: AppContainer, detector: UsageStatsDetector) {
         val detected = awake.flatMapLatest { isAwake -> if (isAwake) detector.foregroundPackage else flowOf(null) }
         var told: Foreground? = null
-        combine(detected, SiteSightings.current, awake) { pkg, seen, isAwake ->
-            InFront.of(pkg, seen, isAwake) { Browsers.isBrowser(this@BlockerForegroundService, it) }
-        }.distinctUntilChanged().collect { front ->
-            container.siteUsage.onSite(front.timedSite?.let(Sites::hostOf))
-            val fg = Foreground(front.pkg, front.site)
-            if (fg == told) return@collect // only the site's time changed: the engine heard all this
-            told = fg
-            foreground.value = fg
-            shieldFront.value = held.of(awake.value, fg)
-            val browser = fg.pkg?.takeIf { Browsers.isBrowser(this@BlockerForegroundService, it) }
-            if (browser == null) browserInFront = null
-            else if (browserInFront?.first != browser) browserInFront = browser to SystemClock.elapsedRealtime()
-            container.store.dispatch(BlockEvent.ForegroundChanged(fg.pkg, fg.site))
+        var timed: InFront? = null
+        val videos = VideoFollow()
+        // Each report of a video comes anew, its time left moved on: VideoFollow says when that's news.
+        combine(detected, SiteSightings.current, awake, SiteSightings.video) { pkg, seen, isAwake, video ->
+            InFront.of(pkg, seen, isAwake) { Browsers.isBrowser(this@BlockerForegroundService, it) } to video
+        }.distinctUntilChanged().collect { (front, video) ->
+            if (front != timed) {
+                timed = front
+                container.siteUsage.onSite(front.timedSite?.let(Sites::hostOf))
+            }
+            val fg = Foreground(front.pkg, front.site, front.channels)
+            // The same front with only the site's time or the video changed: the engine heard all this.
+            if (fg != told) {
+                told = fg
+                foreground.value = fg
+                shieldFront.value = held.of(awake.value, fg)
+                val browser = fg.pkg?.takeIf { Browsers.isBrowser(this@BlockerForegroundService, it) }
+                if (browser == null) browserInFront = null
+                else if (browserInFront?.first != browser) browserInFront = browser to SystemClock.elapsedRealtime()
+                container.store.dispatch(BlockEvent.ForegroundChanged(fg.pkg, fg.site, fg.channels))
+            }
+            videos.next(video, fg.site, SystemClock.elapsedRealtime())?.let(container.store::dispatch)
         }
     }
 
@@ -364,8 +376,10 @@ class BlockerForegroundService : LifecycleService() {
                 container.checkClock()
             }
             if (seconds % 5 == 0) checkHealth(container.store.world.value)
+            container.outside.look() // I76: focus events and nights, each at most so often
             checkShown(container.store.world.value)
             updateCornerClock()
+            HomeWidgets.maybeUpdate(this)
             seconds++
             val today = container.store.world.value.habitDay(container.clock)
             if (today != habitDay) {
@@ -443,7 +457,7 @@ class BlockerForegroundService : LifecycleService() {
                 !inCustomTab() && ExtensionApi.otherBrowsersMatter(world, container.clock)
         }?.first
         otherBrowser.value = other ?: homeShielded
-        val sitesOff = other == null && silentBrowser != null && world.blocks.any { it.inForce && it.targetSites.isNotEmpty() }
+        val sitesOff = other == null && silentBrowser != null && world.blocks.any { it.inForce && it.hasSites }
         // Sync failing for an hour: unlocks and ticks from the laptop stop arriving, silently.
         val now = System.currentTimeMillis()
         val blocksStuck = container.shared.failingSince.value?.let { now - it >= SYNC_ALERT_MS } == true
@@ -669,9 +683,11 @@ internal fun needsTicking(world: World): Boolean =
         world.pause != null ||
         world.lockdowns.isNotEmpty() || // I69: any block can be held
         world.backgroundSites.isNotEmpty() ||
+        world.finishing.isNotEmpty() || // I72: the video's time runs out
         world.blocks.any {
             it.state == BlockState.EARNED || it.mode != BlockMode.HABIT || it.hasLimit || it.blockedHours != null ||
-                it.offUntilWall > 0 || it.lockHours != null // I58: it comes back; I60: its lock begins
+                it.offUntilWall > 0 || it.lockHours != null || // I58: it comes back; I60: its lock begins
+                it.followFocus || it.followBed // I76: a focus event or a night begins
         } ||
         world.progress.values.any { it.timerRunning } ||
         world.focus?.let { it.running || it.resumeAtWall != null } == true // I37: goals reached mid-run, breaks ending
@@ -681,14 +697,15 @@ internal fun needsTicking(world: World): Boolean =
  * hears them; and [timedSite], the site whose time it is, for the site-time log. That leaves out
  * the block page standing in for a site and a private tab ([Sighting.timed]), as the laptop does
  * (docs/laptop-screen-time.md): the engine still hears them, so a wait timer runs on the block page (I4).
+ * [channels]: the site's page's video channels (I71).
  */
-internal data class InFront(val pkg: String?, val site: String?, val timedSite: String?) {
+internal data class InFront(val pkg: String?, val site: String?, val timedSite: String?, val channels: Set<String> = emptySet()) {
     companion object {
         /** Nothing while the screen is off or locked ([awake] false); a site only while a browser is in front. */
         fun of(pkg: String?, seen: Sighting?, awake: Boolean, isBrowser: (String) -> Boolean): InFront {
             if (!awake) return InFront(null, null, null)
             val site = seen?.host?.takeIf { pkg != null && isBrowser(pkg) }
-            return InFront(pkg, site, seen?.takeIf { site != null && it.timed }?.host)
+            return InFront(pkg, site, seen?.takeIf { site != null && it.timed }?.host, seen?.takeIf { site != null }?.channels.orEmpty())
         }
     }
 }

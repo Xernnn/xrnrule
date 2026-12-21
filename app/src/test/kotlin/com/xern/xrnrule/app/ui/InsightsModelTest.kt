@@ -1,14 +1,17 @@
 package com.xern.xrnrule.app.ui
 
+import com.xern.xrnrule.app.data.DayMarks
 import com.xern.xrnrule.app.data.TelemetryEvent
 import com.xern.xrnrule.app.data.UsageDay
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.RuleChange
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test

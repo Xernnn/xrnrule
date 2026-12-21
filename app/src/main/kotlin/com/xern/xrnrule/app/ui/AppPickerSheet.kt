@@ -82,6 +82,8 @@ fun AppPickerSheet(
     websites: WebsiteMonitor?,
     onDone: (PickedTargets) -> Unit,
     onDismiss: () -> Unit,
+    /** I70: the picks are left free of an everything block (apps → exceptApps, sites → exceptSites). */
+    exceptMode: Boolean = false,
 ) {
     val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     var picked by remember { mutableStateOf(initial.apps) }
@@ -142,6 +144,7 @@ fun AppPickerSheet(
                     websites = websites!!,
                     onSites = { sites = it },
                     onExcepts = { excepts = it },
+                    exceptMode = exceptMode,
                 )
             }
         }
@@ -337,18 +340,23 @@ private fun WebsitesTab(
     websites: WebsiteMonitor,
     onSites: (Set<String>) -> Unit,
     onExcepts: (Set<String>) -> Unit,
+    exceptMode: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Text("Choose websites to block", style = MaterialTheme.typography.titleMedium)
         Text(
-            "A site covers its subdomains: youtube.com covers m.youtube.com. Add a path for just one part: youtube.com/shorts.",
+            if (exceptMode) "Sites left free" else "Choose websites to block",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            if (exceptMode) "These stay open while everything else is blocked."
+            else "A site covers its subdomains: youtube.com covers m.youtube.com. Add a path for just one part: youtube.com/shorts.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Gap(10)
         SiteEntry(sites, onAdd = { onSites(sites + it) }, placeholder = "Enter a domain here")
         SiteList(sites, onRemove = { onSites(sites - it) })
-        if (sites.isNotEmpty() || excepts.isNotEmpty()) {
+        if (!exceptMode && (sites.isNotEmpty() || excepts.isNotEmpty())) {
             Gap(18)
             Text("Leave these alone", style = MaterialTheme.typography.titleMedium)
             Text(

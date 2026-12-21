@@ -601,6 +601,7 @@ fun GoalRow(
         fraction = if (habit == null || !habit.numerical) null else part.fraction,
         days = part.days,
         dim = part.done,
+        auto = part.auto.takeIf { it.isNotEmpty() },
         note = when {
             habit == null -> "This habit was deleted. Edit the block to take it out."
             habit.unlockUnit == null -> "An \"at most\" habit can't open a block"

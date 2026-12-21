@@ -109,6 +109,8 @@ class OverlayShieldPort(
     private val shared: SharedSync,
     private val websites: ExtensionWebsiteMonitor,
     private val onEvent: (BlockEvent) -> Unit,
+    /** Cards left today from the sync server, or null when unknown (block screen only). */
+    private val cardsLeft: () -> Int? = { null },
 ) : ShieldPort {
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -225,6 +227,10 @@ class OverlayShieldPort(
             overrideGrantMs = world.settings.overrideGrantMs,
             overrideWaitMs = world.settings.overrideWaitMs,
             popupsOff = popupsOff,
+            bankSaveMs = block?.let { engine.bankSaveMs(world, it.id, clock) } ?: 0,
+            bankOpenMs = block?.let { engine.bankOpenMs(world, it.id, clock) } ?: 0,
+            cardsLeft = cardsLeft(),
+            reviewOpenable = reviewOpenable(),
         )
         return Screenful(ui, ofABlock = true)
     }
@@ -335,6 +341,16 @@ class OverlayShieldPort(
                     },
                     onSetTimer = { blockId, running -> onEvent(BlockEvent.TimerControl(blockId, running)) },
                     onRedeem = { blockId -> onEvent(BlockEvent.Redeem(blockId)) },
+                    onSaveCredit = { blockId -> onEvent(BlockEvent.SaveCredit(blockId)) },
+                    onOpenBank = { blockId -> onEvent(BlockEvent.OpenBank(blockId)) },
+                    onOpenReview = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("xrnlrn://review"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
                     onLeave = ::leave,
                     onOpenApp = ::openApp,
                     onBeginOverride = { ids -> onEvent(BlockEvent.BeginOverride(ids)) },
@@ -484,7 +500,19 @@ class OverlayShieldPort(
         val focusHabitId: String? = null,
         /** HyperOS refuses screens started from here (Close going home, Focus): its pop-up switch is off. */
         val popupsOff: Boolean = false,
+        /** I74: ms that can be saved for the weekend, or opened from it. */
+        val bankSaveMs: Long = 0,
+        val bankOpenMs: Long = 0,
+        /** Cards left today, or null when unknown. */
+        val cardsLeft: Int? = null,
+        /** Whether `xrnlrn://review` resolves on this phone. */
+        val reviewOpenable: Boolean = false,
     )
+
+    private fun reviewOpenable(): Boolean =
+        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("xrnlrn://review"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .resolveActivity(context.packageManager) != null
 }
 
 /**

@@ -7,6 +7,7 @@ import android.telecom.TelecomManager
 import android.view.inputmethod.InputMethodManager
 import com.xern.xrnrule.app.block.SettingsGate
 import com.xern.xrnrule.domain.AppKind
+import com.xern.xrnrule.domain.Defaults
 
 /** I67: this phone's apps by the kind they name themselves as ([ApplicationInfo.category]). */
 object AppKinds {
@@ -19,11 +20,14 @@ object AppKinds {
         else -> null
     }
 
-    /** Kind id -> packages, every kind in it, without [never] ([SystemApps.never]). */
+    /**
+     * Kind id -> packages, every kind in it, without [never] ([SystemApps.never]); and under
+     * [Defaults.ALL_APPS] every one of [apps] but those, what a block on everything covers (I70).
+     */
     fun byKind(apps: List<InstalledApp>, never: Set<String>): Map<String, Set<String>> =
         AppKind.entries.associate { kind ->
             kind.id to apps.filter { of(it.category) == kind && it.packageName !in never }.mapTo(sortedSetOf()) { it.packageName }
-        }
+        } + (Defaults.ALL_APPS to apps.filter { it.packageName !in never }.mapTo(sortedSetOf()) { it.packageName })
 
     /** As it is on this phone now. Blocking: call off the main thread. */
     fun onThisPhone(context: Context): Map<String, Set<String>> = byKind(InstalledApps.launchable(context), SystemApps.never(context))

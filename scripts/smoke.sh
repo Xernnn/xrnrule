@@ -132,13 +132,13 @@ for candidate in com.google.android.deskclock com.android.deskclock com.google.a
   activity="$(launcher "$candidate")"
   [[ "$activity" == */* ]] && apps+=("$activity")
 done
-[ "${#apps[@]}" -ge 7 ] || die "found only ${#apps[@]} usable apps on the emulator"
+[ "${#apps[@]}" -ge 8 ] || die "found only ${#apps[@]} usable apps on the emulator"
 habit_app="${apps[0]}" pause_app="${apps[1]}" free_app="${apps[2]}" capped_app="${apps[3]}" uncapped_app="${apps[4]}"
-back_app="${apps[5]}" watched_app="${apps[6]}"
+back_app="${apps[5]}" watched_app="${apps[6]}" all_app="${apps[7]}"
 phone_app="$(launcher "$(a shell telecom get-default-dialer | tr -d '\r')")"
 [[ "$phone_app" == */* ]] || die "the emulator has no phone app"
 echo "== blocked ${habit_app%%/*}, paused ${pause_app%%/*}, free ${free_app%%/*}, capped ${capped_app%%/*} beside" \
-  "${uncapped_app%%/*}, back on later ${back_app%%/*}, watched ${watched_app%%/*}, for calls ${phone_app%%/*}"
+  "${uncapped_app%%/*}, back on later ${back_app%%/*}, watched ${watched_app%%/*}, everything-except ${all_app%%/*}/${free_app%%/*}, for calls ${phone_app%%/*}"
 
 # ---- install and seed ---------------------------------------------------------------------------
 
@@ -398,6 +398,37 @@ a shell cmd statusbar remove-tile "$pkg/.app.block.BreakTileService"
 open_app "$habit_app"
 wait_shield up 30 || failed "the break tile gave a break without its wait"
 ok "the break tile leads to the wait, not past it"
+
+# ---- everything except (I70): its own world so it doesn't cover the earlier apps ----------------
+echo "== everything except"
+cat >"$out/world-all.json" <<JSON
+{
+  "blocks": [
+    {
+      "id": "smoke-all", "name": "Smoke all", "mode": "SCHEDULE",
+      "everything": true, "exceptApps": ["${free_app%%/*}"],
+      "trigger": { "type": "TIMER", "requiredAmount": 0, "unit": "MS" }
+    }
+  ],
+  "checklist": {}
+}
+JSON
+a shell am force-stop "$pkg" >/dev/null 2>&1 || true
+a exec-in run-as "$pkg" sh -c 'cat > files/world.json' <"$out/world-all.json"
+a shell am start -n "$pkg/.app.ui.MainActivity" >/dev/null
+sleep 8
+clear_dialogs
+open_app "$all_app"
+wait_shield up 30 || failed "an everything block left an app open"
+ok "an everything block covers an app not on its except list (I70)"
+home
+wait_shield down 15 || failed "the shield stayed after going home from an everything block"
+ok "home stays free under an everything block"
+open_app "$free_app"
+stays down 6 || failed "an excepted app of an everything block got a shield"
+ok "an excepted app of an everything block stays open (I70)"
+home
+wait_shield down 10 || failed "the shield came up at home after an excepted app"
 
 a shell "run-as $pkg ls files" | grep -q "world.unreadable" && failed "the app couldn't read the seed"
 pid="$(a shell pidof "$pkg" | tr -d '\r')"

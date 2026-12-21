@@ -5,6 +5,7 @@ import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockLock
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.Clock
+import com.xern.xrnrule.domain.Finishing
 import com.xern.xrnrule.domain.Pause
 import com.xern.xrnrule.domain.PendingEdit
 import com.xern.xrnrule.domain.PendingSettings
@@ -43,6 +44,26 @@ class RulesThatStayServiceTest {
         assertTrue(needsTicking(World(blocks = listOf(habit.copy(lockHours = Schedule((1..7).toSet(), TimeWindow(0, 60)))))))
         assertTrue(needsTicking(World(blocks = listOf(habit), pendingEdits = mapOf("a" to PendingEdit(habit, null, madeAtWall = now, dueWall = now + 1)))))
         assertTrue(needsTicking(World(blocks = listOf(habit), pendingSettings = PendingSettings(Settings(), Settings(dailyCapMs = 1), now + 1))))
+    }
+
+    @Test
+    fun i76_aBlockFollowingFocusOrBedtimeKeepsTime() {
+        // A focus event beginning blocked nothing until something else moved the world.
+        assertTrue(needsTicking(World(blocks = listOf(habit.copy(followFocus = true)))))
+        assertTrue(needsTicking(World(blocks = listOf(habit.copy(followBed = true)))))
+    }
+
+    @Test
+    fun i72_aVideoLetFinishKeepsTime() {
+        assertTrue(needsTicking(World(blocks = listOf(habit), finishing = mapOf("a" to Finishing("v", 1)))))
+    }
+
+    @Test
+    fun i70_aBlockOnEverythingLooksClosely() {
+        // Before this phone's apps are sorted (or with only its sites to go by), every app may meet it.
+        val everything = limit.copy(targetPackages = emptySet(), everything = true)
+        assertTrue(World(blocks = listOf(everything)).foregroundMatters(now))
+        assertFalse(World(blocks = listOf(everything.copy(enabled = false))).foregroundMatters(now))
     }
 
     @Test

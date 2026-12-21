@@ -49,6 +49,8 @@ sealed interface HabitPart {
         val focusing: Boolean,
         /** The habit's last days, oldest first, as squares (BlockEngine.habitDays). */
         val days: List<LoopRules.DayMark> = emptyList(),
+        /** I75: what wrote today's entry by itself; empty when by hand or unknown. */
+        val auto: String = "",
     ) : HabitPart {
         private val unit: Long? get() = habit?.unlockUnit
         override val done get() = item.done || unit?.let { amount >= it } == true
@@ -72,6 +74,8 @@ data class GoalInfo(
     val day: Long,
     val dayValue: Long,
     val days: List<LoopRules.DayMark> = emptyList(),
+    /** I75: source of the day's entry when it was written by itself. */
+    val auto: String = "",
 )
 
 fun habitParts(
@@ -93,6 +97,7 @@ fun habitParts(
                     item, g?.habit, g?.amount ?: 0, g?.spent ?: 0, g?.day ?: 0, g?.dayValue ?: HabitEntry.UNKNOWN,
                     focusing = focusHabitId != null && focusHabitId == habitId,
                     days = g?.days.orEmpty(),
+                    auto = g?.auto.orEmpty(),
                 )
             } else if (item.tag != null) {
                 HabitPart.Tag(item)
@@ -133,6 +138,7 @@ fun World.goalInfo(blockId: String, engine: BlockEngine, clock: Clock): Map<Stri
         item.id to GoalInfo(
             habit, engine.habitAvailable(this, item, clock), item.spentOn(day), day, value,
             days = habit?.let { engine.habitDays(this, it, clock) }.orEmpty(),
+            auto = habit?.let { entry(it.id, day)?.auto }.orEmpty(),
         )
     }
 

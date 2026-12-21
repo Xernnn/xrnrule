@@ -234,8 +234,9 @@ internal fun BlockPage(form: BlockFormState, apps: List<InstalledApp>, websites:
     }
 }
 
-/** "Instagram", "Instagram + YouTube", "Instagram + 2 more": a name until you give it one. */
+/** "Instagram", "Instagram + YouTube", "Everything": a name until you give it one. */
 private fun autoName(form: BlockFormState, apps: List<InstalledApp>): String {
+    if (form.everything) return "Everything"
     val labels = apps.associate { it.packageName to it.label }
     val names = kindNames(form.categories) + InstalledApps.onThisPhone(form.apps, labels).map(labels::getValue) + form.sites.sorted()
     return summarizeNames(names, empty = "Block")
@@ -371,49 +372,89 @@ private fun TargetsCard(
     var picking by remember { mutableStateOf(false) }
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
     val content: @Composable ColumnScope.() -> Unit = {
-        val empty = form.apps.isEmpty() && form.sites.isEmpty() // apps and sites of its own: kinds have their own row
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RowShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable { picking = true }
-                .padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                if (empty) Icons.Filled.AddCircle else Icons.Filled.Verified,
-                contentDescription = null,
-                tint = if (empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp),
-            )
-            WGap(12)
-            Text(
-                if (empty) "Choose apps and sites" else pickedSummary(InstalledApps.onThisPhone(form.apps, labels).size, Sites.shown(form.sites).size),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp),
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        if (!empty) {
-            Gap(12)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                InstalledApps.onThisPhone(form.apps, labels).forEach { AppIcon(it, size = 26.dp) }
-                Sites.shown(form.sites.sorted()).forEach { SiteIcon(it, size = 26.dp) }
+        ToggleLine("Everything", form.everything) { form.turnEverything(it) }
+        Gap(8)
+        if (form.everything) {
+            Text("Except", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Gap(6)
+            val exceptEmpty = form.exceptApps.isEmpty() && form.exceptSites.isEmpty()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RowShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { picking = true }
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (exceptEmpty) Icons.Filled.AddCircle else Icons.Filled.Verified,
+                    contentDescription = null,
+                    tint = if (exceptEmpty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp),
+                )
+                WGap(12)
+                Text(
+                    if (exceptEmpty) "None" else pickedSummary(InstalledApps.onThisPhone(form.exceptApps, labels).size, Sites.shown(form.exceptSites).size),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
-        }
-        Gap(10)
-        KindsRow(form.categories, kinds) { form.categories = it }
-        // The other half of a service: the usual way around a block, usually without meaning to.
-        Companions.appsFor(form.sites, form.apps, labels.keys).forEach { pkg ->
+            if (!exceptEmpty) {
+                Gap(12)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InstalledApps.onThisPhone(form.exceptApps, labels).forEach { AppIcon(it, size = 26.dp) }
+                    Sites.shown(form.exceptSites.sorted()).forEach { SiteIcon(it, size = 26.dp) }
+                }
+            }
+        } else {
+            val empty = form.apps.isEmpty() && form.sites.isEmpty() // apps and sites of its own: kinds have their own row
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RowShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { picking = true }
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (empty) Icons.Filled.AddCircle else Icons.Filled.Verified,
+                    contentDescription = null,
+                    tint = if (empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp),
+                )
+                WGap(12)
+                Text(
+                    if (empty) "Choose apps and sites" else pickedSummary(InstalledApps.onThisPhone(form.apps, labels).size, Sites.shown(form.sites).size),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+            if (!empty) {
+                Gap(12)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InstalledApps.onThisPhone(form.apps, labels).forEach { AppIcon(it, size = 26.dp) }
+                    Sites.shown(form.sites.sorted()).forEach { SiteIcon(it, size = 26.dp) }
+                }
+            }
             Gap(10)
-            DashedButton("Also block the ${labels[pkg] ?: pkg} app", null) { form.apps = form.apps + pkg }
-        }
-        Companions.sitesFor(form.apps, form.sites).forEach { site ->
-            Gap(10)
-            DashedButton("Also block $site", null) { form.sites = form.sites + site }
+            KindsRow(form.categories, kinds) { form.categories = it }
+            // The other half of a service: the usual way around a block, usually without meaning to.
+            Companions.appsFor(form.sites, form.apps, labels.keys).forEach { pkg ->
+                Gap(10)
+                DashedButton("Also block the ${labels[pkg] ?: pkg} app", null) { form.apps = form.apps + pkg }
+            }
+            Companions.sitesFor(form.apps, form.sites).forEach { site ->
+                Gap(10)
+                DashedButton("Also block $site", null) { form.sites = form.sites + site }
+            }
         }
         val laptop = form.existing?.targetDesktopApps?.size ?: 0
         if (laptop > 0) {
@@ -430,12 +471,22 @@ private fun TargetsCard(
         AppPickerSheet(
             title = form.name.ifBlank { "Block" },
             apps = apps,
-            initial = PickedTargets(form.apps, form.sites, form.exceptSites),
+            initial = if (form.everything) {
+                PickedTargets(form.exceptApps, form.exceptSites, emptySet())
+            } else {
+                PickedTargets(form.apps, form.sites, form.exceptSites)
+            },
             websites = websites,
+            exceptMode = form.everything,
             onDone = { picked ->
-                form.apps = picked.apps
-                form.sites = picked.sites
-                form.exceptSites = picked.exceptSites
+                if (form.everything) {
+                    form.exceptApps = picked.apps
+                    form.exceptSites = picked.sites
+                } else {
+                    form.apps = picked.apps
+                    form.sites = picked.sites
+                    form.exceptSites = picked.exceptSites
+                }
                 picking = false
             },
             onDismiss = { picking = false },
@@ -746,6 +797,9 @@ internal fun ToggleLine(label: String, checked: Boolean, onChange: (Boolean) -> 
 /** A linked habit in the form: its tile and name, and which day's tick counts (I23). */
 @Composable
 private fun LinkRow(link: LinkDraft, habit: Habit?, onChange: (LinkDraft) -> Unit, onRemove: () -> Unit) {
+    var unitText by remember(link.uuid, link.unitAmount) {
+        mutableStateOf(if (link.unitAmount > 0) formatAmount(link.unitAmount) else "")
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -774,6 +828,26 @@ private fun LinkRow(link: LinkDraft, habit: Habit?, onChange: (LinkDraft) -> Uni
             FilterChip(selected = link.yesterday, onClick = { onChange(link.copy(yesterday = true)) }, label = { Text("Yesterday") })
             if (!link.daily || link.goal) {
                 FilterChip(selected = link.goal, onClick = { onChange(link.copy(goal = !link.goal)) }, label = { Text("Goal days") })
+            }
+        }
+        // I73: an amount habit may ask for its own amount per unlock.
+        if (habit?.numerical == true) {
+            Gap(8)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Every", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                WGap(8)
+                FieldBox(
+                    unitText,
+                    onChange = { typed ->
+                        unitText = typed
+                        onChange(link.copy(unitAmount = parseAmount(typed) ?: 0))
+                    },
+                    placeholder = habit.unlockUnit?.let(::formatAmount) ?: "0",
+                    modifier = Modifier.weight(1f),
+                    container = Color.Black.copy(alpha = 0.18f),
+                )
+                WGap(8)
+                Text(habit.unit.ifBlank { "units" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -824,6 +898,11 @@ private fun WhenSection(form: BlockFormState) {
         WhenMode.FOR_A_WHILE -> {
             MinuteChips(listOf(30, 60, 120, 240), form.lockdownMinutes, kinds.strict, format = ::shortMinutes) { form.lockdownMinutes = it }
         }
+    }
+    if (form.mode != BlockMode.LOCKDOWN && form.whenMode != WhenMode.FOR_A_WHILE) {
+        Gap(8)
+        ToggleLine("Focus events", form.followFocus) { form.followFocus = it }
+        ToggleLine("Bedtime", form.followBed) { form.followBed = it }
     }
 }
 
@@ -890,6 +969,10 @@ private fun BlockAgainCard(form: BlockFormState, capMinutes: Long) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Gap(12)
+        Hairline()
+        Gap(8)
+        ToggleLine("Save for the weekend", form.bank) { form.bank = it }
     }
     if (custom) {
         MinutesDialog(initial = form.unlockMinutes, max = capMinutes, onDismiss = { custom = false }, onConfirm = { form.unlockMinutes = it; custom = false })
@@ -1121,6 +1204,11 @@ private fun HoursCard(form: BlockFormState) {
             onMore = { form.hoursMore = it },
         )
         WindDownLine(form)
+    }
+    Gap(8)
+    HFCard {
+        ToggleLine("Focus events", form.followFocus) { form.followFocus = it }
+        ToggleLine("Bedtime", form.followBed) { form.followBed = it }
     }
 }
 
