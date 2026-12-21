@@ -392,7 +392,7 @@ data class BlockDraft(
             lockdownMs = if (mode == BlockMode.LOCKDOWN) lockdownMinutes * 60_000 else base.lockdownMs,
             selfPaced = mode == BlockMode.HABIT && selfPaced,
             enforcementTier = if (hardcore) EnforcementTier.HARDCORE else EnforcementTier.SOFT,
-            freeChannels = freeChannels,
+            freeChannels = freeChannels.mapNotNullTo(LinkedHashSet(), Channels::key),
             finishVideoMs = if (limited) finishMinutes * 60_000 else 0,
             bank = mode == BlockMode.HABIT && bank,
             followFocus = mode != BlockMode.LOCKDOWN && followFocus,

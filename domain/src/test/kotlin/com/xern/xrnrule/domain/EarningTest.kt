@@ -247,6 +247,14 @@ class EarningTest {
     }
 
     @Test
+    fun i71_aMarkInAnotherCaseIsTheSameChannel() {
+        val one = One(listOf(limited(30, sites = setOf("youtube.com")).copy(freeChannels = setOf("@calm"))))
+        one.open("com.browser", "youtube.com/watch", setOf("@Calm"))
+        one.pass(10 * min)
+        assertEquals(0L, one.used())
+    }
+
+    @Test
     fun i71_aSpentLimitBlocksItsFreeChannelsToo() {
         val one = One(listOf(limited(10, sites = setOf("youtube.com")).copy(freeChannels = setOf("@calm"))))
         one.open("com.browser", "youtube.com/watch", setOf("@loud"))

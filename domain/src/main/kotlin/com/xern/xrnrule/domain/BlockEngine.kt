@@ -755,7 +755,7 @@ class BlockEngine {
         w = w.copy(
             foregroundPkg = pkg,
             foregroundSite = site,
-            foregroundChannels = if (site == null) emptySet() else event.channels, // I71
+            foregroundChannels = if (site == null) emptySet() else event.channels.mapNotNullTo(HashSet(), Channels::key), // I71
             video = if (site == world.foregroundSite) w.video else null, // I72: another page says its own
         )
         return checkTimerTriggers(w, clock, effects)
