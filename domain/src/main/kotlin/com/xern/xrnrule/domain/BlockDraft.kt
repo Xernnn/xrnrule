@@ -26,6 +26,8 @@ data class LinkDraft(
     val goal: Boolean,
     /** Every-day habits have no "goal days" choice: ticked and goal met are the same day. */
     val daily: Boolean,
+    /** I73: an amount habit's own amount per unlock, in thousandths; 0 = the habit's. */
+    val unitAmount: Long = 0,
 )
 
 /** I64: a group of the block's targets with minutes of its own, being edited. [key] tells rows apart while they change. */
@@ -85,6 +87,9 @@ data class BlockDraft(
     val categories: Set<String> = emptySet(),
     /** I42: where it holds: the phone, the laptop, or both. */
     val devices: Devices = Devices.BOTH,
+    /** I70: every app and site but [exceptApps] and [exceptSites]. */
+    val everything: Boolean = false,
+    val exceptApps: Set<String> = emptySet(),
 
     // ---- what unlocks it ----
     val appTimeOn: Boolean = false,
@@ -129,7 +134,14 @@ data class BlockDraft(
     val stepTo: Long = 15,
     val stepBy: Long = 5,
     val carryHalf: Boolean = false,
+    /** I71: channels whose watching the limit doesn't count. */
+    val freeChannels: Set<String> = emptySet(),
+    /** I72: a video this short or shorter may finish once the minutes are gone; 0 = none. */
+    val finishMinutes: Long = 0,
 
+    /** I76: a focus event, or bedtime, holds it as blocked hours do. */
+    val followFocus: Boolean = false,
+    val followBed: Boolean = false,
     /** I66: free minutes in the first hour of its blocked hours; 0 = none. */
     val windDownMinutes: Long = 0,
     /** I63: it only watches, since when (wall ms); 0 = it blocks. */
@@ -160,6 +172,8 @@ data class BlockDraft(
     val unlockMinutes: Long = 15,
     /** I41: an unlock is so many minutes of use over the day rather than a timer. */
     val selfPaced: Boolean = false,
+    /** I74: an earned unlock may be saved for the weekend. */
+    val bank: Boolean = false,
     val hardcore: Boolean = false,
     /** I64: the laptop apps of the blocks this one is made of ([combining]); not shown on the phone. */
     val combinedDesktopApps: Set<String> = emptySet(),
@@ -258,14 +272,14 @@ data class BlockDraft(
     /** Laptop apps are added on the laptop's page; the phone's form keeps the block's. */
     private val laptopApps: Set<String> get() = existing?.targetDesktopApps ?: combinedDesktopApps
 
-    val hasTargets: Boolean get() = apps.isNotEmpty() || categories.isNotEmpty() || sites.isNotEmpty() || laptopApps.isNotEmpty()
+    val hasTargets: Boolean get() = everything || apps.isNotEmpty() || categories.isNotEmpty() || sites.isNotEmpty() || laptopApps.isNotEmpty()
 
     /** I66: whether it has hours whose first one could be eased into. */
     val windDownMatters: Boolean get() = hasHours || (mode == BlockMode.SCHEDULE && (whenMode == WhenMode.SCHEDULE && timeOn || moreWindows.isNotEmpty()))
 
     /** I42: whether anything it blocks is on the devices it holds on. */
     val hasTargetsOnItsDevices: Boolean
-        get() = when (devices) {
+        get() = everything || when (devices) {
             Devices.BOTH -> hasTargets
             Devices.PHONE -> apps.isNotEmpty() || categories.isNotEmpty() || sites.isNotEmpty()
             Devices.LAPTOP -> sites.isNotEmpty() || laptopApps.isNotEmpty()
@@ -352,7 +366,10 @@ data class BlockDraft(
             targetCategories = categories,
             targetDesktopApps = laptopApps,
             targetSites = sites,
-            exceptSites = exceptSites.filterTo(mutableSetOf()) { e -> sites.any { Sites.matches(e, it) } },
+            // On everything, a site left free needn't be under one it names (I70).
+            exceptSites = if (everything) exceptSites else exceptSites.filterTo(mutableSetOf()) { e -> sites.any { Sites.matches(e, it) } },
+            everything = everything,
+            exceptApps = if (everything) exceptApps else emptySet(),
             devices = devices,
             trigger = builtTrigger(),
             reward = (existing?.reward ?: Reward()).copy(unlockDurationMs = unlockMinutes * 60_000),
@@ -375,6 +392,11 @@ data class BlockDraft(
             lockdownMs = if (mode == BlockMode.LOCKDOWN) lockdownMinutes * 60_000 else base.lockdownMs,
             selfPaced = mode == BlockMode.HABIT && selfPaced,
             enforcementTier = if (hardcore) EnforcementTier.HARDCORE else EnforcementTier.SOFT,
+            freeChannels = freeChannels,
+            finishVideoMs = if (limited) finishMinutes * 60_000 else 0,
+            bank = mode == BlockMode.HABIT && bank,
+            followFocus = mode != BlockMode.LOCKDOWN && followFocus,
+            followBed = mode != BlockMode.LOCKDOWN && followBed,
         )
         if (!limited || !dailyOn) return built
         return DayLimitForm(dailyMinutes, byDay, stepTo.takeIf { stepOn }, stepBy.takeIf { stepOn }).onto(built, existing, today)
@@ -395,8 +417,10 @@ data class BlockDraft(
         val byHabit = old.filter { it.habitId != null && it.id !in linkedIds }.associateBy { it.habitId }
         val linked = linkItems.mapIndexed { i, l ->
             val day = if (l.yesterday) LinkedDay.YESTERDAY else LinkedDay.TODAY
-            (byId[l.itemId] ?: byHabit[l.uuid])?.copy(order = i, habitId = l.uuid, externalHabitId = null, linkedDay = day, countsGoal = l.goal)
-                ?: ChecklistItem(id = "$blockId-${newId()}", blockId = blockId, text = l.name, order = i, habitId = l.uuid, linkedDay = day, countsGoal = l.goal)
+            // I73: only an amount habit has an amount of its own to take.
+            val unit = if (habits.firstOrNull { it.id == l.uuid }?.numerical == true) l.unitAmount.coerceAtLeast(0) else 0
+            (byId[l.itemId] ?: byHabit[l.uuid])?.copy(order = i, habitId = l.uuid, externalHabitId = null, linkedDay = day, countsGoal = l.goal, unitAmount = unit)
+                ?: ChecklistItem(id = "$blockId-${newId()}", blockId = blockId, text = l.name, order = i, habitId = l.uuid, linkedDay = day, countsGoal = l.goal, unitAmount = unit)
         }
         val typed = taskItems.mapIndexed { i, t ->
             byId[t.id]?.copy(text = t.text.trim(), order = linked.size + i)
@@ -482,6 +506,13 @@ data class BlockDraft(
                 carryHalf = whole?.carryHalf == true,
                 caps = parts.map { CapDraft(it.id, fewest(it) / 60_000, it.targetPackages, it.targetDesktopApps, it.targetSites) } + ownCaps,
                 hardcore = blocks.any { it.enforcementTier == EnforcementTier.HARDCORE },
+                // I70-I76: what each eases, only as far as all of them do.
+                everything = blocks.any { it.everything },
+                exceptApps = blocks.filter { it.everything }.map { it.exceptApps }.reduceOrNull { a, b -> a intersect b }.orEmpty(),
+                freeChannels = blocks.map { it.freeChannels }.reduceOrNull { a, b -> a intersect b }.orEmpty(),
+                finishMinutes = if (blocks.any { it.finishVideoMs <= 0 }) 0 else blocks.minOf { it.finishVideoMs } / 60_000,
+                followFocus = blocks.any { it.followFocus },
+                followBed = blocks.any { it.followBed },
                 today = today,
                 replaces = blocks.mapTo(linkedSetOf()) { it.id },
                 combinedDesktopApps = blocks.flatMapTo(linkedSetOf()) { it.targetDesktopApps },
@@ -522,7 +553,7 @@ data class BlockDraft(
             val links = items.filter { it.derived && !isTimer(it) }.sortedBy { it.order }.map {
                 val id = it.habitId ?: it.externalHabitId!!
                 val habit = habits.firstOrNull { h -> h.id == id }
-                LinkDraft(it.id, id, habit?.name ?: it.text, it.linkedDay == LinkedDay.YESTERDAY, it.countsGoal, daily = habit?.let(::isDaily) ?: !it.countsGoal)
+                LinkDraft(it.id, id, habit?.name ?: it.text, it.linkedDay == LinkedDay.YESTERDAY, it.countsGoal, daily = habit?.let(::isDaily) ?: !it.countsGoal, unitAmount = it.unitAmount)
             }
             val limit = existing.takeIf { it.hasLimit }
             val dayLimit = limit?.takeIf { it.dailyAllowanceMs > 0 }?.let { DayLimitForm.of(it, today) }
@@ -588,6 +619,13 @@ data class BlockDraft(
                 unlockMinutes = existing.reward.unlockDurationMs / 60_000,
                 selfPaced = existing.selfPaced,
                 hardcore = existing.enforcementTier == EnforcementTier.HARDCORE,
+                everything = existing.everything,
+                exceptApps = existing.exceptApps,
+                freeChannels = existing.freeChannels,
+                finishMinutes = existing.finishVideoMs / 60_000,
+                bank = existing.bank,
+                followFocus = existing.followFocus,
+                followBed = existing.followBed,
             )
             return draft.copy(
                 focusOn = draft.timerIds.isNotEmpty(),
