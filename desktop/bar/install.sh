@@ -39,7 +39,9 @@ install -m 755 "$here/xrnrule.mjs" "$bin/xrnrule"
 echo "Installed. Next:"
 if [ -n "$first" ]; then
   echo "  omarchy-shell shell rescanPlugins"
-  echo "  omarchy bar put $user.xrnrule --section right"
+  echo "  the corner clock over laptop apps: add { \"id\": \"$user.xrnrule\" } to \"plugins\" in $config/omarchy/shell.json"
+  echo "  and, if you want it, the bar widget: omarchy bar put $user.xrnrule --section right"
+  echo "  omarchy restart shell"
 else
   echo "  omarchy restart shell"
 fi

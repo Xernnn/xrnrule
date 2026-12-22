@@ -6,8 +6,8 @@
   "author": "@USER@",
   "license": "MIT",
   "description": "Time left on the app or site in front, from the xrnrule laptop daemon.",
-  "kinds": ["bar-widget"],
-  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "kinds": ["bar-widget", "service"],
+  "entryPoints": { "barWidget": "BarWidget.qml", "service": "Corner.qml" },
   "barWidget": {
     "displayName": "xrnrule",
     "description": "Minutes left on what's in front; click for the label.",

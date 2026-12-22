@@ -58,6 +58,15 @@ function barText(front) {
   return clock(front.ms)
 }
 
+/** For a bar down the side, too narrow for a clock: "12m", "2h", and seconds in the last minute. */
+function shortText(front) {
+  if (!front || front.ms == null) return ''
+  var s = Math.max(0, Math.ceil(front.ms / 1000))
+  if (s <= 60) return s + 's'
+  var m = Math.floor(s / 60)
+  return m < 100 ? m + 'm' : Math.floor(m / 60) + 'h'
+}
+
 /** Tooltip / panel line. */
 function detail(front) {
   if (!front || front.ms == null) return 'Nothing counting'
@@ -68,4 +77,38 @@ function detail(front) {
 
 function urgent(front) {
   return !!(front && front.ms != null && front.ms <= 60_000)
+}
+
+// ---- the corner clock over a laptop app (Corner.qml), by the rules of extension/shared.js ----
+
+var MILESTONES_MIN = [10, 5, 3, 1]
+
+/** "12:34", or "1:05" for an hour and five minutes; empty for a site, which the extension draws on. */
+function cornerText(front) {
+  if (!front || front.ms == null || front.site) return ''
+  var s = Math.max(0, Math.ceil(front.ms / 1000))
+  var h = Math.floor(s / 3600)
+  return h > 0 ? h + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+}
+
+/** Stands out for 6 s at 10, 5, 3 and 1 minutes left, and for the last 30 s. */
+function strong(front) {
+  if (!front || front.ms == null) return false
+  return front.ms <= 30_000 || MILESTONES_MIN.some(function(m) { return front.ms <= m * 60_000 && front.ms > m * 60_000 - 6000 })
+}
+
+function dot(front) {
+  var ms = front && front.ms != null ? front.ms : Infinity
+  return ms <= 60_000 ? '#e2705a' : ms <= 300_000 ? '#e0a44a' : '#6f9bf0'
+}
+
+/** Where a clock of [w] × [h] goes on the monitor: inside the window's bottom right corner. */
+function corner(win, monitor, w, h) {
+  // Not Array.isArray: a list from Quickshell isn't a JavaScript array.
+  if (!win || !monitor || !win.at || !win.size) return null
+  var x = win.at[0] - monitor.x + win.size[0] - w - 12
+  var y = win.at[1] - monitor.y + win.size[1] - h - 12
+  var maxX = monitor.width / monitor.scale - w, maxY = monitor.height / monitor.scale - h
+  if (![x, y, maxX, maxY].every(isFinite)) return null
+  return { x: Math.round(Math.max(0, Math.min(x, maxX))), y: Math.round(Math.max(0, Math.min(y, maxY))) }
 }
