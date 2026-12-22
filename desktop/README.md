@@ -116,6 +116,9 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
 - **Opening a blocked site** turns the tab into the block page, before the site loads. Once
   the site is open again, the tab goes back where it was. On limited sites the extension can
   show a corner clock (Settings on the local page) and warns at 10, 5, 3 and 1 minutes left.
+- **The corner clock over laptop apps** (Omarchy). What's left sits faintly in the bottom right corner
+  of a limited app's window, and stands out at 10, 5, 3 and 1 minutes and for the last 30 seconds.
+  `desktop/bar/install.sh` installs it and says how to turn it on.
 - **Buying minutes.** On a daily limit's or a schedule's block page, **Take N more minutes** under
   **Back** (or **Close**, for an app) starts a wait; then type the sentence it shows. The sentence, the wait, the minutes and how many a
   day are in **Settings** on the local page (shared with the phone; easing them waits 60 s).

@@ -41,9 +41,28 @@ test('a bar down the side gets at most three characters', () => {
   assert.match(readFileSync(new URL('BarWidget.qml', folder), 'utf8'), /vertical \? Model\.shortText/)
 })
 
+test('the corner clock is for laptop apps, and leaves sites to the extension', () => {
+  assert.equal(M.cornerText({ ms: 754_000, app: 'steam', site: '' }), '12:34')
+  assert.equal(M.cornerText({ ms: 3_900_000, app: 'steam', site: '' }), '1:05')
+  assert.equal(M.cornerText({ ms: 754_000, app: 'zen', site: 'youtube.com' }), '')
+  assert.equal(M.cornerText({ ms: null, app: 'steam', site: '' }), '')
+  assert.equal(M.cornerText(null), '')
+  assert.deepEqual([600_000, 594_001, 594_000, 61_000, 60_000, 40_000, 30_000].map((ms) => M.strong({ ms })), [true, true, false, false, true, false, true])
+})
+
+test('the corner clock sits inside the window, on its own monitor', () => {
+  const at = (win, mon) => ({ ...M.corner(win, mon, 60, 26) })
+  const mon = { x: 1920, y: 0, width: 2560, height: 1440, scale: 2 }
+  assert.deepEqual(at({ at: [2000, 40], size: [400, 300] }, mon), { x: 408, y: 302 })
+  assert.deepEqual(at({ at: [3000, 600], size: [900, 900] }, mon), { x: 1220, y: 694 })
+  assert.deepEqual(at({ at: { 0: 2000, 1: 40 }, size: { 0: 400, 1: 300 } }, mon), { x: 408, y: 302 }) // Quickshell's lists aren't arrays
+  assert.equal(M.corner(null, mon, 60, 26), null)
+  assert.equal(M.corner({}, mon, 60, 26), null)
+})
+
 test('the widget name is filled in when it is installed', () => {
   assert.equal(JSON.parse(readFileSync(new URL('manifest.json', folder), 'utf8')).id, '@USER@.xrnrule')
-  for (const file of readdirSync(folder).filter((f) => f.endsWith('.qml'))) {
+  for (const file of readdirSync(folder).filter((f) => f.endsWith('Widget.qml'))) {
     const qml = readFileSync(new URL(file, folder), 'utf8')
     assert.match(qml, /@USER@\.xrnrule/)
   }
