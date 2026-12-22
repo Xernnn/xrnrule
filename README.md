@@ -525,6 +525,7 @@ top.
 
 MiSans by Xiaomi, used under the MiSans font licence (free for commercial use when the software
 notes that it uses MiSans). The font files are not covered by this repository's licence.
+The phone app's numbers are a font of their own, `xrn_hand.ttf`, drawn for the xrn apps.
 <https://hyperos.mi.com/font/en/> The phone app, the extension and the status page each carry a
 copy, with this note beside it: [app/src/main/FONTS.md](app/src/main/FONTS.md),
 [extension/fonts/README.md](extension/fonts/README.md) and [server/web/FONTS.md](server/web/FONTS.md).

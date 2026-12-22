@@ -289,7 +289,7 @@ internal fun SettingsContent(summary: SettingsSummary, onOpen: (SettingsPage) ->
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState()),
     ) {
-        PageTitle("Settings")
+        PageTitle("Settings", leading = { BrandTile() })
         Column(Modifier.padding(ScreenPadding)) {
             GroupCard {
                 SettingRow(
