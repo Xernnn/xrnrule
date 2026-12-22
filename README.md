@@ -15,7 +15,9 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.12.0 (build 40), laptop app 0.12.0, browser extension 2.4.0.
+Phone app 0.13.0 (build 41), laptop app 0.13.0, browser extension 2.5.0.
+
+**New here? [How xrnrule works](docs/guide.md)** goes through every kind of rule, with examples.
 
 ## Screenshots
 
@@ -501,7 +503,7 @@ it to sync every half hour, raising an alert when it doesn't answer.
 | `server/` | `xrnrule-sync.py`, the tiny sync server (Python), its status page (`web/`) and `deploy.sh` |
 | `scripts/` | Releases (`release.mjs`, `crx.mjs`), the packed extension and its icons, the emulator smoke test |
 
-The engine's rules (states, transitions, invariants I1–I54, multi-device sync in §2.4, the
+The engine's rules (states, transitions, invariants I1–I76, multi-device sync in §2.4, the
 habit server in §2.5) are specified in `docs/domain-contract.md`, which is in Vietnamese.
 
 ## What it's modelled on
