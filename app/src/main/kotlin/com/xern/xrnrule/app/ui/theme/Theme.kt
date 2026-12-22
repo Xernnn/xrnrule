@@ -16,10 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -111,12 +109,12 @@ private val LightScheme = lightColorScheme(
  */
 @OptIn(ExperimentalTextApi::class)
 val MiSans = FontFamily(
-    Font(R.font.misans_regular, FontWeight.Normal),
-    Font(R.font.misans_medium, FontWeight.Medium),
-    Font(R.font.misans_demibold, FontWeight.SemiBold),
-    Font(R.font.misans_semibold, FontWeight.Bold),
-    Font(R.font.misans_vf, FontWeight.ExtraBold, variationSettings = FontVariation.Settings(FontVariation.weight(630))),
-    Font(R.font.misans_vf, FontWeight.Black, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+    xrnFont(R.font.misans_regular, FontWeight.Normal, 330),
+    xrnFont(R.font.misans_medium, FontWeight.Medium, 380),
+    xrnFont(R.font.misans_demibold, FontWeight.SemiBold, 450),
+    xrnFont(R.font.misans_semibold, FontWeight.Bold, 520),
+    xrnFont(R.font.misans_vf, FontWeight.ExtraBold, 630),
+    xrnFont(R.font.misans_vf, FontWeight.Black, 700),
 )
 
 /** MiSans's tabular figures: every digit one width, so a countdown or a column of numbers doesn't jitter. */

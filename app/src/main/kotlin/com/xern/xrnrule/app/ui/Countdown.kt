@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xern.xrnrule.app.ui.theme.MiSans
 import com.xern.xrnrule.app.ui.theme.TABULAR
 
 /**
@@ -79,13 +80,13 @@ fun CountdownRing(leftMs: Long, totalMs: Long, color: Color, modifier: Modifier 
                 val minutes = seconds > 60 // a wait of minutes (I62) reads as a clock until its last one
                 Text(
                     if (minutes) "%d:%02d".format(seconds / 60, seconds % 60) else seconds.toString(),
-                    style = TextStyle(fontSize = (size.value * if (minutes) 0.25f else 0.32f).sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR),
+                    style = TextStyle(fontFamily = MiSans, fontSize = (size.value * if (minutes) 0.25f else 0.32f).sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (!minutes) {
                     Text(
                         "s",
-                        style = TextStyle(fontSize = (size.value * 0.12f).sp, fontWeight = FontWeight.SemiBold),
+                        style = TextStyle(fontFamily = MiSans, fontSize = (size.value * 0.12f).sp, fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = (size.value * 0.06f).dp, start = 2.dp),
                     )

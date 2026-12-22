@@ -11,8 +11,8 @@ import android.view.WindowManager
 import android.widget.TextView
 import androidx.compose.ui.Alignment
 import androidx.core.content.edit
-import androidx.core.content.res.ResourcesCompat
 import com.xern.xrnrule.app.R
+import com.xern.xrnrule.app.ui.theme.xrnTypeface
 import com.xern.xrnrule.domain.CornerClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,8 +79,8 @@ class CornerClockOverlay(private val context: Context) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val density = context.resources.displayMetrics.density
     // MiSans, the app's font; its tabular figures (set on the view) keep the clock from jittering.
-    private val medium by lazy { ResourcesCompat.getFont(context, R.font.misans_medium) }
-    private val bold by lazy { ResourcesCompat.getFont(context, R.font.misans_semibold) }
+    private val medium by lazy { xrnTypeface(context, R.font.misans_medium, 380) }
+    private val bold by lazy { xrnTypeface(context, R.font.misans_semibold, 520) }
 
     private var label: TextView? = null
     private var params: WindowManager.LayoutParams? = null

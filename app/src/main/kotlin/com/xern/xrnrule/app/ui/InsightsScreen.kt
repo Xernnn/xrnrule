@@ -111,6 +111,7 @@ import com.xern.xrnrule.app.data.WorldStore
 import com.xern.xrnrule.app.data.isGranted
 import com.xern.xrnrule.app.data.settingsIntent
 import com.xern.xrnrule.app.ui.theme.DataColor
+import com.xern.xrnrule.app.ui.theme.MiSans
 import com.xern.xrnrule.app.ui.theme.TABULAR
 import com.xern.xrnrule.app.web.Browsers
 import com.xern.xrnrule.app.web.WebsiteMonitor
@@ -400,7 +401,7 @@ internal fun InsightsContent(
     val s = ui.summary
     val picked = ui.blocks.firstOrNull { it.id == blockId }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        PageTitle("Insights")
+        PageTitle("Insights", leading = { BrandTile() })
         Column(
             Modifier
                 .fillMaxSize()
@@ -559,7 +560,7 @@ private fun Tile(label: String, value: String, before: String?, modifier: Modifi
         Gap(2)
         Text(
             value,
-            style = TextStyle(fontSize = if (big) 26.sp else 20.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR),
+            style = TextStyle(fontFamily = MiSans, fontSize = if (big) 26.sp else 20.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
         )

@@ -321,13 +321,11 @@ private fun XrnruleScreens(container: AppContainer) {
                                         restoreState = true
                                     }
                                 },
-                                icon = { Icon(if (selected) tab.selectedIcon else tab.icon, contentDescription = null) },
-                                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                                // No words: the tab's name is its icon's, for a screen reader.
+                                icon = { Icon(if (selected) tab.selectedIcon else tab.icon, contentDescription = tab.label) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                     indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
                                 ),
                             )
