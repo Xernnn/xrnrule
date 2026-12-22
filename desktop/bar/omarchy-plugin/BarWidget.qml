@@ -64,7 +64,7 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: Model.barText(root.front) || "·"
+    text: (vertical ? Model.shortText(root.front) : Model.barText(root.front)) || "·"
     active: Model.urgent(root.front)
     tooltipText: Model.detail(root.front)
     onPressed: function() {

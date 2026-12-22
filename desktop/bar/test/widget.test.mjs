@@ -26,6 +26,21 @@ test('read holds /api/front to what the bar draws', () => {
   assert.equal(M.read('', 1).kind, 'unreachable')
 })
 
+test('a bar down the side gets at most three characters', () => {
+  const short = (ms) => M.shortText({ ms })
+  assert.equal(short(0), '0s')
+  assert.equal(short(45_000), '45s')
+  assert.equal(short(60_000), '60s')
+  assert.equal(short(61_000), '1m')
+  assert.equal(short(754_000), '12m')
+  assert.equal(short(99 * 60_000), '99m')
+  assert.equal(short(100 * 60_000), '1h')
+  assert.equal(short(24 * 3_600_000), '24h')
+  assert.equal(M.shortText(null), '')
+  assert.equal(M.shortText({ ms: null }), '')
+  assert.match(readFileSync(new URL('BarWidget.qml', folder), 'utf8'), /vertical \? Model\.shortText/)
+})
+
 test('the widget name is filled in when it is installed', () => {
   assert.equal(JSON.parse(readFileSync(new URL('manifest.json', folder), 'utf8')).id, '@USER@.xrnrule')
   for (const file of readdirSync(folder).filter((f) => f.endsWith('.qml'))) {

@@ -58,6 +58,15 @@ function barText(front) {
   return clock(front.ms)
 }
 
+/** For a bar down the side, too narrow for a clock: "12m", "2h", and seconds in the last minute. */
+function shortText(front) {
+  if (!front || front.ms == null) return ''
+  var s = Math.max(0, Math.ceil(front.ms / 1000))
+  if (s <= 60) return s + 's'
+  var m = Math.floor(s / 60)
+  return m < 100 ? m + 'm' : Math.floor(m / 60) + 'h'
+}
+
 /** Tooltip / panel line. */
 function detail(front) {
   if (!front || front.ms == null) return 'Nothing counting'
