@@ -147,6 +147,7 @@ class LocalServer(
                 json.parseToJsonElement(body(ex)).jsonObject["target"]?.jsonPrimitive?.contentOrNull?.let(suggested::dismiss)
                 send(ex, 200, "{}")
             }
+            ex.requestMethod == "GET" && path == "/api/copy" -> send(ex, 200, copying(query["id"].orEmpty()))
             ex.requestMethod == "POST" && path == "/api/block/delete" -> send(ex, 200, deleteBlock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/item" -> send(ex, 200, item(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/lock" -> send(ex, 200, lock(json.parseToJsonElement(body(ex)).jsonObject))
@@ -411,14 +412,15 @@ class LocalServer(
         val world = store.world.value
         if (form.replaces.isNotEmpty()) return combine(world, form)
         if (form.id == null) {
-            val made = when (val r = BlockForms.create(world, form, store.clock)) {
+            fun make(w: World) = if (form.copies == null) BlockForms.create(w, form, store.clock) else BlockForms.copy(w, form, store.clock)
+            val made = when (val r = make(world)) {
                 is BlockForms.Result.Invalid -> return error(r.reason)
                 is BlockForms.Result.Ok -> r.block
             }
             // I6: a new habit block on another one's targets is a way past that one, so it asks that one's guard.
             // Built again inside the edit, against the world as it is by then.
             return guardedBy(emptyList(), BlockEdits.opens(world, null, made)) { w ->
-                (BlockForms.create(w, form, store.clock) as? BlockForms.Result.Ok)?.world ?: w
+                (make(w) as? BlockForms.Result.Ok)?.world ?: w
             }
         }
         val old = world.block(form.id) ?: return error("That block is gone.")
@@ -445,6 +447,13 @@ class LocalServer(
         return guardedBy(was, emptyList(), changed) { w ->
             if (replaced(w) != was) w else (BlockForms.combine(store.engine, w, form, store.clock) as? BlockForms.Result.Ok)?.world ?: w
         }
+    }
+
+    /** A copy of block [id], as the page shows a block, for its form to open on. */
+    private fun copying(id: String): String {
+        val world = store.world.value
+        val (block, items) = BlockForms.copied(world, id, store.clock) ?: return error("That block is gone.")
+        return json.encodeToString(UiBlock.serializer(), uiBlock(world.copy(checklist = world.checklist + (block.id to items)), block))
     }
 
     /** The block [ids] would become, as the page shows a block, for its form to open on (I64). */

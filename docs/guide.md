@@ -123,7 +123,8 @@ something on the laptop, for 50 minutes, and silences notifications.
 - **Everything** except a list. On the laptop this means every website, not desktop apps.
 
 **Combine blocks** (the ⋮ menu on **Blocks**) makes several limits one, and each old limit stays as
-minutes for its own part.
+minutes for its own part. **Copy** (hold the block's card on the phone, or its edit page on the
+laptop) opens a new block with everything filled in from one you have.
 
 A call always gets through: a blocked app that is ringing or in a call stays open for that call.
 

@@ -196,6 +196,13 @@ kia nhận nó cũng chờ 60 s của mình (I57). Lúc áp sau khi chờ, chỉ
 (`BlockEdits.settingsRebased`): thứ máy kia siết trong lúc chờ ở lại. Ngoại lệ duy nhất: lockdown **không đang chạy** thì
 sửa/xóa tự do (`BlockEdits.guardNeeded`). Test: `BlockEditsTest`.
 
+**Chép block.** Form của block mới điền sẵn từ một block đang có (`BlockDraft.copying`; laptop:
+`BlockForms.copy`). Bản chép là block riêng, id và checklist mới, `ARMED`, chưa tick gì; block gốc
+không đổi. Lưu nó đi đúng đường của block mới: một block `HABIT` chung target với block gốc là
+nới lỏng block gốc (I6), nên phải qua guard của block đó và khóa của nó từ chối. Khóa (I39) không đi
+theo; giờ khóa lặp lại (I60) chỉ đi theo ở laptop, nơi form hiện nó. Hạn mức đang giảm dần đi tiếp
+từ mức hôm nay (I65). Trigger "N mục bất kỳ" cũ thành mọi mục.
+
 **Luật từ 0.12.0.** Cũng là nới lỏng: tắt block hay để nó tắt lâu hơn (`offUntilWall` muộn hơn, hay bỏ
 ngày quay lại; I58), chuyển sang chỉ theo dõi (I63), bỏ hay đổi giờ khóa lặp lại (`lockHours`, I60; so như
 giờ chặn), bỏ một trần, tăng phút của nó hay tách nhóm của nó (I64), tăng phút của một ngày trong tuần, bỏ hay

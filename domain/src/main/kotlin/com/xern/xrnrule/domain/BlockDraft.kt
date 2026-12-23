@@ -175,7 +175,7 @@ data class BlockDraft(
     /** I74: an earned unlock may be saved for the weekend. */
     val bank: Boolean = false,
     val hardcore: Boolean = false,
-    /** I64: the laptop apps of the blocks this one is made of ([combining]); not shown on the phone. */
+    /** The laptop apps of the blocks this one is made of (I64, [combining]) or copied from ([copying]); not shown on the phone. */
     val combinedDesktopApps: Set<String> = emptySet(),
 ) {
     private fun isTimer(habitId: String) = habits.firstOrNull { it.id == habitId }?.kind == HabitKind.TIMER
@@ -531,6 +531,34 @@ data class BlockDraft(
                     moreWindows = hours.moreWindows,
                 )
             }
+        }
+
+        /**
+         * The form for a new block with everything [block] and its [items] have, named after it
+         * ([names]: every block's). A block of its own, which leaves the first as it is: its save asks
+         * [block]'s guard where the two share a target (I6). It starts on and unlocked, nothing
+         * ticked, a limit on its way down going on from what it allows [today] (I65), and one that only
+         * watches from now ([nowWall], I63).
+         */
+        fun copying(block: Block, items: List<ChecklistItem>, habits: List<Habit>, names: Collection<String>, today: Long, nowWall: Long): BlockDraft {
+            val draft = of(block, items, habits, today)
+            return draft.copy(
+                existing = null,
+                combinedDesktopApps = block.targetDesktopApps,
+                name = copyName(block.name, names),
+                tasks = draft.tasks.map { it.copy(id = null) },
+                tags = draft.tags.map { it.copy(id = null) },
+                links = draft.links.map { it.copy(itemId = null) },
+                watchSinceWall = if (block.watchSinceWall > 0) nowWall else 0,
+                // Its next step on the day the first one's is, not a week from now.
+                today = block.stepDown?.let { today - (today - it.fromDay).coerceAtLeast(0) % 7 } ?: today,
+            )
+        }
+
+        /** "Games 2", or the first number after it that no block has. */
+        private fun copyName(name: String, taken: Collection<String>): String {
+            val base = name.trim().replace(Regex("""\s+\d{1,3}$"""), "").ifEmpty { name.trim() }
+            return generateSequence(2) { it + 1 }.map { "$base $it" }.first { it !in taken }
         }
 
         /** The form for [existing] (null: a new block) and its checklist [items], opened on local day [today]. */

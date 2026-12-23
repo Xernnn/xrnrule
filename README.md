@@ -123,7 +123,7 @@ A thing can be in several blocks; whichever is strictest right now wins. A block
 parts of a site alone (music.youtube.com under youtube.com). It can name a **kind of app** (games,
 social, video, audio, news) as the phone's apps name themselves, so one installed tomorrow is in it
 too. Several limits can be made one (**Combine blocks**), each keeping its minutes inside the new
-one. And a block can **only watch**: it counts what it would have blocked, and offers to start after
+one, and a new block can start as a **copy** of one you have. And a block can **only watch**: it counts what it would have blocked, and offers to start after
 a week.
 
 **Ways through a block**, the same on the phone and the laptop:

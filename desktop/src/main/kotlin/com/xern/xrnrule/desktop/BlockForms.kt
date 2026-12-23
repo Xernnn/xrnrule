@@ -43,7 +43,7 @@ import kotlinx.serialization.Serializable
  *
  * Several blocks made into one (I64, [combine]) is a form like an edit's, of the block
  * [BlockDraft.combining] makes of them: what the form can't show (phone apps, kinds of app) comes
- * from that one.
+ * from that one. So is a copy of a block ([copy]).
  */
 object BlockForms {
 
@@ -149,6 +149,8 @@ object BlockForms {
         val lockMore: List<Window> = emptyList(),
         /** I64: the blocks this new one takes the place of ([combine]). */
         val replaces: Set<String> = emptySet(),
+        /** The block this new one is a copy of ([copy]). */
+        val copies: String? = null,
     )
 
     /** Either the changed world or why not, in the phone's words. */
@@ -232,6 +234,29 @@ object BlockForms {
         problemWith(start, form, world)?.let { return Result.Invalid(it) }
         val block = edited(start.copy(id = UUID.randomUUID().toString()), form, clock)
         return Result.Ok(world.withCombined(engine, block, form.replaces, clock), block)
+    }
+
+    /**
+     * What [BlockDraft.copying] makes of block [id] and its checklist, for the form to start from,
+     * with its locked hours, which the form here shows (I60); null when it's gone.
+     */
+    fun copied(world: World, id: String, clock: Clock, newId: String = ""): Pair<Block, List<ChecklistItem>>? {
+        val from = world.block(id) ?: return null
+        val draft = BlockDraft.copying(from, world.items(id), world.habits, world.blocks.map { it.name }, clock.epochDay(), clock.nowWallMs())
+        return draft.toBlock(newId, from.name).copy(lockHours = from.lockHours) to draft.toItems(newId, emptyList())
+    }
+
+    /** A new block from [Form.copies]: what the form can't show (phone apps, how it unlocks, its tasks) comes from that one. */
+    fun copy(world: World, form: Form, clock: Clock): Result {
+        val id = UUID.randomUUID().toString()
+        val (start, items) = form.copies?.let { copied(world, it, clock, id) } ?: return Result.Invalid("That block is gone.")
+        problemWith(start, form, world)?.let { return Result.Invalid(it) }
+        val block = edited(start, form, clock)
+        val next = world.copy(
+            blocks = world.blocks + block,
+            checklist = if (items.isEmpty()) world.checklist else world.checklist + (id to items),
+        ).withLockdownStarted(id, clock)
+        return Result.Ok(next, block)
     }
 
     /** Why [form] can't be saved over [old], or null. */

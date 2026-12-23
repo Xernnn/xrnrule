@@ -261,7 +261,7 @@ private fun XrnruleScreens(container: AppContainer) {
             }
         }
     }
-    // Forms that open filled in (a link, a suggested rule, blocks made one), each by its number in the route.
+    // Forms that open filled in (a link, a suggested rule, a copied block, blocks made one), each by its number in the route.
     val drafts = remember { ArrayList<BlockDraft>() }
     val openDraft: (BlockDraft) -> Unit = { draft ->
         drafts += draft
