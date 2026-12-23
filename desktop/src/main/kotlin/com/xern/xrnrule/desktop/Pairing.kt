@@ -2,6 +2,7 @@ package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.ExtensionPairing
+import com.xern.xrnrule.domain.epochDay
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
@@ -64,6 +65,24 @@ class ExtensionGate(private val file: File, private val clock: Clock, private va
 
     /** Whether an unsigned caller is still taken as the extension. */
     val graceOpen: Boolean @Synchronized get() = ExtensionPairing.graceOpen(state, clock.nowWallMs())
+
+    /** Nothing has paired, and soon has to have ([ExtensionPairing.pairSoon]). */
+    val pairSoon: Boolean @Synchronized get() = ExtensionPairing.pairSoon(state, clock.nowWallMs())
+
+    /** The day ([Clock.epochDay]) that was last said. */
+    private var saidOn: Long? = null
+
+    /**
+     * Whether to say so now: once a day, a popup being gone in seconds, and only while somebody is
+     * there to see it ([here]) and there is a site to close ([sites]).
+     */
+    @Synchronized
+    fun sayPairSoon(here: Boolean, sites: Boolean): Boolean {
+        val today = clock.epochDay()
+        if (!here || !sites || saidOn == today || !ExtensionPairing.pairSoon(state, clock.nowWallMs())) return false
+        saidOn = today
+        return true
+    }
 
     /** A caller was turned away for not being paired within the last [REFUSED_MS]: the extension of a browser not paired. */
     fun refusedLately(): Boolean = refusedAtMono?.let { clock.nowMonotonicMs() - it <= REFUSED_MS } == true

@@ -4,6 +4,7 @@ import com.xern.xrnrule.app.data.MemoryPrefs
 import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.ExtensionPairing.Caller
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +56,14 @@ class ExtensionServerTest {
         assertEquals(Caller.Extension(key.id), ExtensionServer.caller("POST", "/ext/heartbeat", signed(key, "POST", "/ext/heartbeat", beat), beat, pairing))
         // The served block page has a door of its own, and is never the extension there.
         assertNull(ExtensionServer.caller("POST", "/block/beat", forged, """{"host":"example.org","standIn":true}""", pairing))
+    }
+
+    @Test
+    fun i56_aPhoneNeverPairedSaysSoBeforeTheGraceEnds() {
+        val before = ExtensionPairing.GRACE_END_WALL - 86_400_000L
+        assertTrue(pairing(wall = before, paired = false).first.pairSoon)
+        assertFalse(pairing(wall = before).first.pairSoon)
+        assertFalse(pairing(wall = before - ExtensionPairing.NOTICE_MS, paired = false).first.pairSoon)
     }
 
     @Test

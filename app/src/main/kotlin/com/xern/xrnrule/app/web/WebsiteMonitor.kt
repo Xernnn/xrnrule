@@ -308,9 +308,12 @@ class ExtensionWebsiteMonitor(private val context: Context, wall: () -> Long) : 
     fun pairIntent(): Intent {
         val key = pairing.issue()
         return Intent(Intent.ACTION_VIEW, Uri.parse("${ExtensionServer.PAIR_PAGE}#${key.text}"))
-            .setPackage(extensionBrowser ?: QUETTA)
+            .setPackage(pairingBrowser)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+    /** The browser [pairIntent] goes to. */
+    val pairingBrowser: String get() = extensionBrowser ?: QUETTA
 
     /** Set by the blocker service: a browser has been in front a while and the extension is silent. */
     @Volatile

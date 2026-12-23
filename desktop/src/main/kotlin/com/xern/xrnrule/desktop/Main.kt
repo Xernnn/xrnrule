@@ -7,7 +7,9 @@ import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
+import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.appliesHere
 import com.xern.xrnrule.domain.sharedZone
 import java.io.File
 import java.nio.file.Files
@@ -171,6 +173,11 @@ fun main() = runBlocking {
                 }
             }
             extensionAlerted = missing
+
+            // I56: from 1 January 2027 a browser never paired is refused, and then closes every site with a rule.
+            if (gate.sayPairSoon(here = !foreground.locked && foreground.browsers.known.isNotEmpty(), sites = world.blocks.any { it.inForce && it.hasSites && world.appliesHere(it) })) {
+                notifier.notify("This laptop's browser isn't paired", "${ExtensionPairing.closesText(clock.zone())}. Pair it in Settings on xrnrule's page.", urgent = true)
+            }
 
             // Sync failing for an hour: the phone's unlocks and ticks stop arriving, silently.
             val failing = listOfNotNull(shared.status.value, habits.status.value).firstOrNull { !it.ok }

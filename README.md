@@ -291,7 +291,7 @@ from then on sends with each call only an HMAC made with it. A call that isn't s
 refused and counts for nothing, and an extension that isn't paired blocks as when xrnrule
 doesn't answer. Until 1 January 2027 a device never paired still takes an unsigned call, so
 extensions up to 2.3.15 keep working while the parts are updated; the first pairing ends that
-on that device.
+on that device. In the last week before then, a device never paired says so in a notification.
 
 A rule can cover one part of a site: `youtube.com/shorts` blocks Shorts and leaves the rest of
 YouTube alone, and a page moving there without loading anew is caught too. A page playing sound

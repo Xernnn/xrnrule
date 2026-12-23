@@ -54,6 +54,25 @@ class ExtensionPairingTest {
     }
 
     @Test
+    fun i56_theGracesLastWeekSaysNothingHasPaired() {
+        // Nothing said a word before 1 January 2027, and that morning every site with a rule would have closed.
+        val end = ExtensionPairing.GRACE_END_WALL
+        val fresh = ExtensionPairing.State()
+        assertFalse(ExtensionPairing.pairSoon(fresh, end - ExtensionPairing.NOTICE_MS - 1))
+        assertTrue(ExtensionPairing.pairSoon(fresh, end - ExtensionPairing.NOTICE_MS))
+        assertTrue(ExtensionPairing.pairSoon(fresh, end - 1))
+        assertFalse("then it's refused, which has words of its own", ExtensionPairing.pairSoon(fresh, end))
+        // A key handed out isn't a browser paired until the browser has used it.
+        val (waiting, key) = ExtensionPairing.issue(fresh, before)
+        assertTrue(ExtensionPairing.pairSoon(waiting, before))
+        val paired = check(waiting, ExtensionPairing.sign(key, before, "GET", "/ext/rules?focused=1", ""), before).state
+        assertFalse(ExtensionPairing.pairSoon(paired, before))
+        assertFalse(ExtensionPairing.pairSoon(ExtensionPairing.forget(paired), before))
+        assertEquals("Every site with a rule closes on 1 January", ExtensionPairing.closesText(java.time.ZoneId.of("Australia/Sydney")))
+        assertEquals("Every site with a rule closes on 31 December", ExtensionPairing.closesText(java.time.ZoneId.of("America/New_York")))
+    }
+
+    @Test
     fun i56_untilTheFirstPairingOrTheGracesEndAnyCallerWithTheHeaderIsTheExtension() {
         // Engines go out first, the extension after: an unsigned one (2.3.15 and before) keeps working meanwhile.
         val fresh = ExtensionPairing.State()

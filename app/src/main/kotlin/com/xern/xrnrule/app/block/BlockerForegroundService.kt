@@ -41,6 +41,7 @@ import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.Sites
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.appliesHere
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
@@ -467,7 +468,12 @@ class BlockerForegroundService : LifecycleService() {
         val loopUnreachable = loopStuck && container.loop.unreachable.value
         // The phone turns this off at every install, and nothing else shows until a kill goes unrepaired.
         val autostartOff = world.blocks.isNotEmpty() && OemAutostart.enabled(this) == false
-        val health = "${missing.joinToString()}|$sitesOff|$silentBrowser|$blocksStuck|$habitsStuck|$loopStuck|$loopUnreachable|$autostartOff"
+        // I56: from 1 January 2027 an extension never paired is refused, and then closes every site with a rule.
+        val monitor = container.websites
+        val pairSoon = monitor.pairing.pairSoon && monitor.isEnabled(this) &&
+            world.blocks.any { it.inForce && it.hasSites && world.appliesHere(it) }
+        val notPaired = monitor.pairing.refusedLately()
+        val health = "${missing.joinToString()}|$sitesOff|$silentBrowser|$blocksStuck|$habitsStuck|$loopStuck|$loopUnreachable|$autostartOff|$pairSoon|$notPaired"
         if (health == lastHealth) return
         lastHealth = health
 
@@ -496,6 +502,12 @@ class BlockerForegroundService : LifecycleService() {
             notifications.cancel(Notifications.ALERT_AUTOSTART_OFF)
         }
 
+        if (pairSoon) {
+            notifications.notPaired(appLabel(monitor.pairingBrowser), container.clock.zone())
+        } else {
+            notifications.cancel(Notifications.ALERT_NOT_PAIRED)
+        }
+
         if (missing.isEmpty()) {
             notifications.cancel(Notifications.ALERT_BLOCKING_OFF)
         } else {
@@ -511,11 +523,14 @@ class BlockerForegroundService : LifecycleService() {
             notifications.alert(
                 Notifications.ALERT_WEBSITES_OFF,
                 "Sites aren't blocked in $name",
-                if (home == null || home == silentBrowser) {
+                if (notPaired && (home == null || home == silentBrowser)) {
+                    "The xrnrule extension in $name isn't paired with this phone. Tap to pair it."
+                } else if (home == null || home == silentBrowser) {
                     "The xrnrule extension in $name isn't answering. Turn it on in $name's extensions page."
                 } else {
                     "Only ${appLabel(home)} has the xrnrule extension. Use it for the sites you block."
                 },
+                tap = if (notPaired) notifications.openPairing() else notifications.openApp(),
             )
         } else {
             notifications.cancel(Notifications.ALERT_WEBSITES_OFF)

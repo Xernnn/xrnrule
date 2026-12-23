@@ -59,6 +59,9 @@ class PhonePairing(
     /** Whether an unsigned caller is still taken as the extension. */
     val graceOpen: Boolean @Synchronized get() = ExtensionPairing.graceOpen(state, wall())
 
+    /** Nothing has paired, and soon has to have ([ExtensionPairing.pairSoon]). */
+    val pairSoon: Boolean @Synchronized get() = ExtensionPairing.pairSoon(state, wall())
+
     /** A caller was turned away for not being paired lately: the extension, in a browser not paired. */
     fun refusedLately(): Boolean = refusedAt?.let { mono() - it <= REFUSED_MS } == true
 

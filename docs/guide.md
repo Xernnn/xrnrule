@@ -202,7 +202,8 @@ Websites are blocked by the browser extension, so it has to be in every browser 
 
 - **Pair** it once on each device: laptop page → **Settings → Pairing**; phone →
   **Settings → Browser extension**. From 1 January 2027 an extension that was never paired is
-  refused, and then blocks every site with a rule.
+  refused, and then blocks every site with a rule. A device with none paired says so in the week
+  before.
 - Allow it in private windows, or they aren't covered.
 - **Block other browsers** closes browsers that don't have it.
 

@@ -17,7 +17,9 @@ import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.ClockKind
+import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.World
+import java.time.ZoneId
 
 /**
  * The service's notifications: the ongoing status line that keeps it in the foreground (what's
@@ -61,6 +63,7 @@ class Notifications(private val context: Context) {
         const val ALERT_UPDATE = 16
         const val ALERT_AUTOSTART_OFF = 17
         const val ALERT_SHOWN_BLOCKED = 18
+        const val ALERT_NOT_PAIRED = 19
         private const val CHANNEL_STATUS = "enforcement"
         private const val CHANNEL_ALERTS = "alerts"
 
@@ -208,6 +211,23 @@ class Notifications(private val context: Context) {
         ongoing = true,
     )
 
+    /** I56: [browser] was never paired and soon has to be. Stays until it is; a tap opens where. */
+    fun notPaired(browser: String, zone: ZoneId) = alert(
+        ALERT_NOT_PAIRED,
+        "$browser isn't paired",
+        ExtensionPairing.closesText(zone),
+        tap = openPairing(),
+        ongoing = true,
+    )
+
+    /** Opens Settings → Browser extension, where Pair is, once past the app lock. */
+    fun openPairing(): PendingIntent = PendingIntent.getActivity(
+        context,
+        4,
+        AppLinks.pairingIntent(context),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     fun cancel(id: Int) = nm.cancel(id)
 
     /** Opens the first of [packages] that can be: a blocked app comes up under its block screen. */
@@ -236,7 +256,7 @@ class Notifications(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+    fun openApp(): PendingIntent = PendingIntent.getActivity(
         context,
         0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
