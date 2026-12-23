@@ -261,7 +261,7 @@ private fun XrnruleScreens(container: AppContainer) {
             }
         }
     }
-    // Forms that open filled in (a link, a suggested rule, blocks made one), each by its number in the route.
+    // Forms that open filled in (a link, a suggested rule, a copied block, blocks made one), each by its number in the route.
     val drafts = remember { ArrayList<BlockDraft>() }
     val openDraft: (BlockDraft) -> Unit = { draft ->
         drafts += draft
@@ -295,6 +295,14 @@ private fun XrnruleScreens(container: AppContainer) {
         if (updatesLink) {
             AppLinks.updates.value = false
             openUpdates()
+        }
+    }
+    // A link from the "isn't paired" notification.
+    val pairingLink by AppLinks.pairing.collectAsStateWithLifecycle()
+    LaunchedEffect(pairingLink) {
+        if (pairingLink) {
+            AppLinks.pairing.value = false
+            nav.navigate("settings/${SettingsPage.WEBSITES.name}") { launchSingleTop = true }
         }
     }
     val openFocus: (String, Boolean) -> Unit = { id, start ->
@@ -410,6 +418,7 @@ private fun NavController.leave(entry: NavBackStackEntry) {
 object AppLinks {
     private const val EXTRA_FOCUS = "com.xern.xrnrule.app.FOCUS"
     private const val EXTRA_UPDATES = "com.xern.xrnrule.app.UPDATES"
+    private const val EXTRA_PAIRING = "com.xern.xrnrule.app.PAIRING"
     private const val EXTRA_BREAK = "com.xern.xrnrule.app.BREAK"
 
     /** A habit whose focus timer should open, until the screens pick it up. */
@@ -426,6 +435,14 @@ object AppLinks {
     fun updatesIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java)
             .putExtra(EXTRA_UPDATES, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    /** Whether Settings → Browser extension should open, until the screens pick it up. */
+    val pairing = MutableStateFlow(false)
+
+    fun pairingIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_PAIRING, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     /** A block to show on the Blocks tab, until it scrolls there. */
@@ -446,6 +463,7 @@ object AppLinks {
         if (intent?.getBooleanExtra(EXTRA_BREAK, false) == true) takeBreak.value = true
         intent?.getStringExtra(EXTRA_FOCUS)?.let { focus.value = it }
         if (intent?.getBooleanExtra(EXTRA_UPDATES, false) == true) updates.value = true
+        if (intent?.getBooleanExtra(EXTRA_PAIRING, false) == true) pairing.value = true
         // xrnrule://open?block=<id>: xrnloop's lock line and earned banner (LinksContract.OPEN_*).
         val data = intent?.data
         if (data?.scheme == LinksContract.OPEN_SCHEME && data.host == LinksContract.OPEN_HOST) {

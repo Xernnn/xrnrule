@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.13.0 (build 41), laptop app 0.13.0, browser extension 2.5.0.
+Phone app 0.15.0 (build 43), laptop app 0.15.0, browser extension 2.5.0.
 
 **New here? [How xrnrule works](docs/guide.md)** goes through every kind of rule, with examples.
 
@@ -123,7 +123,7 @@ A thing can be in several blocks; whichever is strictest right now wins. A block
 parts of a site alone (music.youtube.com under youtube.com). It can name a **kind of app** (games,
 social, video, audio, news) as the phone's apps name themselves, so one installed tomorrow is in it
 too. Several limits can be made one (**Combine blocks**), each keeping its minutes inside the new
-one. And a block can **only watch**: it counts what it would have blocked, and offers to start after
+one, and a new block can start as a **copy** of one you have. And a block can **only watch**: it counts what it would have blocked, and offers to start after
 a week.
 
 **Ways through a block**, the same on the phone and the laptop:
@@ -166,7 +166,7 @@ a week.
   by both devices and never given back, can end a lock early. A block can also lock itself at set
   hours every week.
 - **Status at a glance.** The notification shows what's open and for how long, warns 30 s
-  before an unlock ends, and says so if blocking stops working. On limited sites the extension
+  before an unlock ends and 10 minutes before an earned one is lost, and says so if blocking stops working. On limited sites the extension
   can show a corner clock of what runs out first, and warns at 10, 5, 3 and 1 minutes left.
 - **Corner timer.** Inside an app with a limit or an unlock, the time left sits faintly in a
   corner. It stands out for a few seconds at 10, 5, 3 and 1 minutes left, and for the last 30
@@ -186,9 +186,9 @@ a week.
   phone. At most 64 KB each and 400 in all; a logo goes again only when it changed, at most once
   a day.
 - **Insights.** Both devices' history (the laptop's comes through the sync server), for today,
-  7 or 30 days, all devices or one: blocked tries, time unlocked, minutes bought, breaks and
+  7, 30 or 90 days, all devices or one: blocked tries, time unlocked, minutes bought, breaks and
   habits, each over the same figure for the stretch before (once the log reaches back to its
-  first day); tries per day (per hour on Today) stacked by block, each column's split shown on
+  first day; not for 90 days, as 120 are kept); tries per day (per hour on Today) stacked by block, each column's split shown on
   hover or tap, and when in the week they come; the most tried apps and sites, and on which
   device; a row per block (tries and their trend, unlocks and time open, minutes bought, a daily
   limit's use a day against it, clean days in a row); screen time, each day's on each device, and
@@ -201,7 +201,8 @@ a week.
 - **The laptop's pages** (the laptop app's own page and the server's status page, which the hub's
   laptop window shows as Blocks) look and work like the phone's. A block's card has the real
   icons of what it covers (one alone, or four in a 2 × 2 with "+N"), its name, how it stands in
-  grey words after a coloured dot and its day so far ("4 tries · 12 min open"); at the right, a
+  grey words after a coloured dot, its day so far ("4 tries · 12 min open") and, on the laptop app's
+  page as on the phone, tomorrow's minutes or hours when they differ from today's; at the right, a
   padlock for its state, or its one allowed action (open an earned unlock, block it again after a
   lockdown): never an on/off switch. Then "DO ALL" and a row per thing it asks for, in the
   habit's own colour where the laptop knows it, with a thin bar and a round play button for a
@@ -291,7 +292,7 @@ from then on sends with each call only an HMAC made with it. A call that isn't s
 refused and counts for nothing, and an extension that isn't paired blocks as when xrnrule
 doesn't answer. Until 1 January 2027 a device never paired still takes an unsigned call, so
 extensions up to 2.3.15 keep working while the parts are updated; the first pairing ends that
-on that device.
+on that device. In the last week before then, a device never paired says so in a notification.
 
 A rule can cover one part of a site: `youtube.com/shorts` blocks Shorts and leaves the rest of
 YouTube alone, and a page moving there without loading anew is caught too. A page playing sound

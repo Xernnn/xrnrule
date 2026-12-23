@@ -160,7 +160,7 @@ private fun sampleUi(events: List<InsightEvent>, range: InsightRange, device: De
     )
     val siteTime = if (!phone) emptyMap() else mapOf("youtube.com" to 22 * MIN * k, "news.example.com" to 12 * MIN * k, "reddit.com" to 3 * MIN * k, "docs.example.org" to 5 * MIN * k)
     // The laptop's, as the server keeps it: made up, a day at a time.
-    val laptopDays = (0L until 30L).associate { back ->
+    val laptopDays = (0L until 90L).associate { back ->
         now.let { InsightsModel.today(it, zone).minusDays(back) } to UsageDay(
             apps = mapOf("zen" to (90 + back * 7 % 60) * MIN, "org.example.Editor" to (40 + back * 11 % 80) * MIN, "steam" to if (back % 3 == 0L) 35 * MIN else 0L),
             sites = mapOf("youtube.com" to (25 + back * 5 % 20) * MIN, "docs.example.org" to 20 * MIN),
@@ -172,7 +172,7 @@ private fun sampleUi(events: List<InsightEvent>, range: InsightRange, device: De
     val laptopApps = if (!laptopShown) emptyMap() else inRange.flatMap { it.apps.entries }.groupBy({ it.key }, { it.value })
         .mapValues { (id, ms) -> (mapOf("zen" to "Zen Browser", "org.example.Editor" to "Editor", "steam" to "Steam")[id] ?: id) to ms.sum() }
     val laptopSites = if (!laptopShown) emptyMap() else inRange.flatMap { it.sites.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
-    val phoneDays = (0L until 60L).associate { back -> InsightsModel.today(now, zone).minusDays(back) to appTime.mapValues { it.value.second / k * (8 + back % 5) / 10 } }
+    val phoneDays = (0L until 120L).associate { back -> InsightsModel.today(now, zone).minusDays(back) to appTime.mapValues { it.value.second / k * (8 + back % 5) / 10 } }
     // The stretch before: the same made-up days, a little more on the phone and less on the laptop.
     fun scaled(m: Map<String, Long>, num: Long) = m.mapValues { it.value * num / 10 }
     val phoneSiteDays = phoneDays.mapValues { siteTime.mapValues { it.value / k } }
@@ -238,6 +238,10 @@ fun InsightsTodayLightPreview() = Frame { Insights(sampleUi(busyEvents, InsightR
 @Preview(name = "Insights 30 days", widthDp = 393, heightDp = 2600, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun InsightsMonthPreview() = Frame { Insights(sampleUi(busyEvents, InsightRange.MONTH), InsightRange.MONTH) }
+
+@Preview(name = "Insights 30 days", widthDp = 393, heightDp = 2600, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun InsightsQuarterPreview() = Frame { Insights(sampleUi(busyEvents, InsightRange.QUARTER), InsightRange.QUARTER) }
 
 @Preview(name = "Insights today", widthDp = 393, heightDp = 2600, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
@@ -523,7 +527,7 @@ private val cards: World = run {
     World(
         blocks = listOf(
             capped,
-            sampleBlocks[0].copy(limitByDay = mapOf(6 to 60 * MIN, 7 to 60 * MIN), carryHalf = true, lockHours = Schedule((1..7).toSet(), TimeWindow(22 * 60, 7 * 60))),
+            sampleBlocks[0].copy(limitByDay = mapOf(5 to 60 * MIN, 6 to 60 * MIN), carryHalf = true, lockHours = Schedule((1..7).toSet(), TimeWindow(22 * 60, 7 * 60))),
             sampleBlocks[4].copy(watchSinceWall = at(9, 10, 0)),
             sampleBlocks[2].copy(schedule = Schedule((1..7).toSet(), TimeWindow(22 * 60, 7 * 60)), windDownMs = 15 * MIN),
             off.copy(enabled = false, offUntilWall = at(-3, 0, 0), offAtWall = at(0, 9, 0)),

@@ -3,6 +3,10 @@ package com.xern.xrnrule.domain
 import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -35,6 +39,9 @@ object ExtensionPairing {
      */
     const val GRACE_END_WALL = 1_798_761_600_000L
 
+    /** How long before [GRACE_END_WALL] an engine never paired starts saying so ([pairSoon]). */
+    const val NOTICE_MS = 7 * 24 * 60 * 60_000L
+
     /** How far a signed call's time may be from the engine's: it's the same device's clock. */
     const val SKEW_MS = 5 * 60_000L
 
@@ -60,6 +67,18 @@ object ExtensionPairing {
 
     /** Whether an unsigned caller still counts as the extension ([GRACE_END_WALL]). */
     fun graceOpen(state: State, nowWall: Long): Boolean = !state.everPaired && nowWall < GRACE_END_WALL
+
+    /**
+     * Whether it's time to say that nothing has paired here: the grace's last week. Once it ends the
+     * extension is refused, and closes every site with a rule ([GRACE_END_WALL]).
+     */
+    fun pairSoon(state: State, nowWall: Long): Boolean = graceOpen(state, nowWall) && nowWall >= GRACE_END_WALL - NOTICE_MS
+
+    /** "Every site with a rule closes on 1 January": the day the grace ends in [zone]. */
+    fun closesText(zone: ZoneId): String {
+        val day = Instant.ofEpochMilli(GRACE_END_WALL).atZone(zone).toLocalDate()
+        return "Every site with a rule closes on ${day.dayOfMonth} ${day.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)}"
+    }
 
     /** A new key to hand to a browser: the one waiting before it is dropped, as are keys past [MAX_KEYS]. */
     fun issue(state: State, nowWall: Long, random: SecureRandom = SecureRandom()): Pair<State, Key> {

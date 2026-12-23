@@ -80,6 +80,69 @@ class BlockDraftTest {
     }
 
     @Test
+    fun aCopyHasEverythingItsBlockHasButIsABlockOfItsOwn() {
+        val (made, items) = made(habitBlock.copy(tagOn = true, tags = listOf(TagDraft("k", null, "desk", Tags.id(byteArrayOf(5)))), timerOn = true, timerMinutes = 5))
+        val evening = Schedule(setOf(1, 2), TimeWindow(20 * 60, 22 * 60), listOf(DayWindow(setOf(6), TimeWindow(60, 120))))
+        val block = made.copy(
+            targetCategories = setOf("GAME"), targetDesktopApps = setOf("steam"), everything = true, exceptApps = setOf("com.maps"),
+            devices = Devices.PHONE, blockedHours = evening, dailyAllowanceMs = 40 * 60_000, limitByDay = mapOf(6 to 60L * 60_000),
+            sessionMs = 10 * 60_000, sessionBreakMs = 5 * 60_000, opensPerDay = 4, openWaitS = 9, carryHalf = true, habitFirst = true, selfPaced = true,
+            caps = listOf(TargetCap(5 * 60_000, sites = setOf("reddit.com"), desktopApps = setOf("steam"))), windDownMs = 10 * 60_000,
+            freeChannels = setOf("@lectures"), finishVideoMs = 5 * 60_000, bank = true, followFocus = true, followBed = true,
+            enforcementTier = EnforcementTier.HARDCORE,
+        )
+        // How it stands, which a new block has none of.
+        val standing = block.copy(
+            state = BlockState.EARNED, enabled = false, offAtWall = 1, offUntilWall = 2, editedAtWall = 3, checklistEditedAtWall = 4,
+            lock = BlockLock(BASE_WALL + DAY_MS, BASE_WALL), lockHours = evening,
+        )
+        val ticked = items.map { it.copy(done = true, spentEpochDay = 5, spentAmount = 1_000) }
+
+        val draft = BlockDraft.copying(standing, ticked, habits, listOf("Social", "Games"), today = 20_000, nowWall = BASE_WALL)
+        assertNull(draft.hint(60))
+        assertEquals(block.copy(id = "new", name = "Social 2"), draft.toBlock("new", "auto"))
+        val copied = draft.toItems("new", emptyList(), ids())
+        assertEquals(items.map { it.copy(id = "", blockId = "new") }, copied.map { it.copy(id = "") })
+        assertTrue("items of its own", copied.none { item -> items.any { it.id == item.id } })
+    }
+
+    @Test
+    fun aCopyIsNoEasierThanItsBlockAndAsksItsGuard() {
+        val blocks = listOf(
+            made(habitBlock).first,
+            made(habitBlock.copy(hardcore = true)).first,
+            made(BlockDraft(name = "Video", sites = setOf("youtube.com"), limitOn = true, dailyMinutes = 60, stepOn = true, stepTo = 20, stepBy = 10, today = 20_000)).first,
+            made(BlockDraft(name = "Evenings", apps = setOf("com.x"), whenMode = WhenMode.SCHEDULE, timeOn = true)).first,
+            made(BlockDraft(name = "Focus", sites = setOf("x.com"), whenMode = WhenMode.FOR_A_WHILE, lockdownMinutes = 90)).first,
+        )
+        for (block in blocks) {
+            val items = made(habitBlock).second.takeIf { block.mode == BlockMode.HABIT }.orEmpty()
+            val today = 20_015L // the limit has gone down twice
+            val draft = BlockDraft.copying(block, items, habits, listOf(block.name), today, BASE_WALL)
+            val copy = draft.toBlock("new", "auto")
+            assertFalse("${block.name}: easier", BlockEdits.loosens(block, copy.copy(id = block.id)))
+            assertEquals("${block.name}: allowed today", block.limitOn(today), copy.limitOn(today))
+            assertEquals("${block.name}: allowed later", block.limitOn(today + 70), copy.limitOn(today + 70))
+            // I6: the unlock of a copy would open what the first one blocks.
+            val opened = BlockEdits.opens(buildWorld(listOf(block), clock = FakeClock()), null, copy)
+            assertEquals(block.name, if (block.mode == BlockMode.HABIT) listOf(block) else emptyList<Block>(), opened)
+        }
+        // Any one of three opened it; the form for a new block has no such choice, so a copy asks for all.
+        val any = made(habitBlock).first.let { it.copy(trigger = it.trigger.copy(requiredAmount = 1)) }
+        assertEquals(Defaults.ALL_ITEMS, BlockDraft.copying(any, emptyList(), habits, emptyList(), 0, 0).copy(tasks = listOf(TaskDraft("a", null, "a")), loopOn = true).toBlock("n", "").trigger.requiredAmount)
+    }
+
+    @Test
+    fun aCopysNameIsTheFirstNumberFree() {
+        fun name(of: String, vararg taken: String) = BlockDraft.copying(made(habitBlock).first.copy(name = of), emptyList(), habits, taken.toList(), 0, 0).name
+        assertEquals("Games 2", name("Games", "Games"))
+        assertEquals("Games 4", name("Games 2", "Games", "Games 2", "Games 3"))
+        // One that only watches is copied watching, from now.
+        val watching = made(habitBlock).first.copy(watchSinceWall = 5)
+        assertEquals(BASE_WALL, BlockDraft.copying(watching, emptyList(), habits, emptyList(), 0, BASE_WALL).toBlock("n", "").watchSinceWall)
+    }
+
+    @Test
     fun aSaveLoosensWhenItMakesTheBlockEasierToGetPast() {
         val (block, items) = made(habitBlock)
         val form = BlockDraft.of(block, items, habits)

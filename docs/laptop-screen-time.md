@@ -121,8 +121,9 @@ in Settings, with the sync login; with sync off nothing goes. Nothing else leave
     figure. Today shows the figures alone.
   - A day's total on each device is its apps' time; sites are part of it. Laptop apps go by their
     laptop names, under a laptop icon.
-  - The phone's own time comes from the phone, not the server: its copy there is left out of what
-    the server answers, so nothing counts twice.
+  - The phone's own time comes from the phone; its copy on the server is never added to it, so
+    nothing counts twice. Days the phone has forgotten (Android keeps a week or two, the site log 31
+    days) come from that copy, the larger of the two per app and day.
 - **Laptop page and the server's status page** (the shared `insights.js`). The same Screen time
   card: the range's time, each device's when there are two, a column a day split by device, then
   the apps and the sites with their time.

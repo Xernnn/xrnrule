@@ -145,6 +145,8 @@ import kotlinx.coroutines.withContext
 
 private const val REFRESH_MS = 60_000L
 private const val DAY_MS = 86_400_000L
+/** No use asking Android for more: it forgets sooner, and the rest is the server's copy ([InsightsModel.filled]). */
+private const val ANDROID_DAYS = 60
 private const val TOP_COLLAPSED = 6
 private const val TRIED_COLLAPSED = 5
 private const val HISTORY_DAYS = 10
@@ -182,7 +184,7 @@ data class InsightsUi(
 
 /**
  * Insights: what both devices saw, from this phone's log and the laptop's (through the sync
- * server), for today, a week or a month, each figure beside the stretch before it.
+ * server), for today, a week, 30 or 90 days, each figure beside the stretch before it.
  */
 @Composable
 fun InsightsScreen(
@@ -214,7 +216,7 @@ fun InsightsScreen(
     LaunchedEffect(hasAccess, resume, range) {
         while (hasAccess) {
             // The range and the stretch before it, for each app's time beside the time before.
-            usage = withContext(Dispatchers.IO) { ScreenTime.lastDays(context, range.days * 2, zone, (context.applicationContext as? XrnruleApp)?.container?.shieldSpans) }
+            usage = withContext(Dispatchers.IO) { ScreenTime.lastDays(context, (range.days * 2).coerceAtMost(ANDROID_DAYS), zone, (context.applicationContext as? XrnruleApp)?.container?.shieldSpans) }
             delay(REFRESH_MS)
         }
     }
@@ -225,17 +227,16 @@ fun InsightsScreen(
             delay(REFRESH_MS)
         }
     }
-    // The laptop's log, from the server, once a visit: two months and a day of it, so 30 days
-    // have the 30 before them to set beside.
+    // The laptop's log, from the server, once a visit: all that's kept.
     var elsewhere by remember { mutableStateOf<List<TelemetryEvent>?>(emptyList()) }
     // Each block's limit use day by day, as the server kept it: the days before today.
     var limitRecord by remember { mutableStateOf<Map<String, Map<String, Map<Long, Long>>>>(emptyMap()) }
-    // The laptop's time per app and site, two months of it, and the phone's own copy there (docs/laptop-screen-time.md).
+    // The laptop's time per app and site, all that's kept, and the phone's own copy there (docs/laptop-screen-time.md).
     var laptopUse by remember { mutableStateOf(UsageElsewhere()) }
     LaunchedEffect(resume) {
-        elsewhere = withContext(Dispatchers.IO) { shared.eventsElsewhere(clock.nowWallMs() - (InsightRange.MONTH.days * 2 + 1) * DAY_MS) }
+        elsewhere = withContext(Dispatchers.IO) { shared.eventsElsewhere(clock.nowWallMs() - InsightsModel.KEPT_DAYS * DAY_MS) }
         withContext(Dispatchers.IO) { shared.limitsRecord() }?.let { limitRecord = it }
-        withContext(Dispatchers.IO) { shared.usageElsewhere(InsightsModel.today(clock.nowWallMs(), zone).minusDays(InsightRange.MONTH.days * 2 - 1L)) }?.let { laptopUse = it }
+        withContext(Dispatchers.IO) { shared.usageElsewhere(InsightsModel.today(clock.nowWallMs(), zone).minusDays(InsightsModel.KEPT_DAYS - 1L)) }?.let { laptopUse = it }
     }
 
     val labels = remember { HashMap<String, String>() }
@@ -269,10 +270,17 @@ fun InsightsScreen(
         val gone = days.values.flatMapTo(HashSet()) { day -> day.keys.filter { it.startsWith("app:") && it.removePrefix("app:") !in installed } }
         Suggestions.of(days, world.blocks, InsightsModel.today(now, zone), dismissed, gone + never.map { "app:$it" }, world.categoryApps)
     }
+    // The phone's time a day, the days it has forgotten from its copy on the server.
+    val phoneAppsByDay = remember(usage, laptopUse) {
+        InsightsModel.filled(usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } }, laptopUse.own.mapValues { it.value.apps })
+    }
+    val phoneSitesByDay = remember(siteDays, laptopUse) {
+        InsightsModel.filled(siteDays.mapKeys { LocalDate.ofEpochDay(it.key) }, laptopUse.own.mapValues { it.value.sites })
+    }
     // Time per app and site: the phone's own, and the laptop's from the server.
     val phoneShown = device != DeviceFilter.LAPTOP
     val laptopShown = device != DeviceFilter.PHONE
-    val (apps, sites) = remember(summary, usage, siteDays, laptopUse, phoneShown, laptopShown, device, range) {
+    val (apps, sites) = remember(summary, usage, phoneAppsByDay, phoneSitesByDay, laptopUse, phoneShown, laptopShown, device, range) {
         val appTime = HashMap<String, Pair<String, Long>>()
         val siteTime = HashMap<String, Long>()
         val laptopApps = HashMap<String, Pair<String, Long>>()
@@ -280,10 +288,10 @@ fun InsightsScreen(
         val today = InsightsModel.today(now, zone)
         val first = today.minusDays(range.days - 1L)
         if (phoneShown) {
-            usage.filter { !it.date.isBefore(first) }.flatMap { it.apps }.forEach { a ->
-                appTime[a.packageName] = a.label to ((appTime[a.packageName]?.second ?: 0L) + a.foregroundMs)
+            for (day in InsightsModel.epochDays(range, now, zone).map(LocalDate::ofEpochDay)) {
+                phoneAppsByDay[day]?.forEach { (pkg, ms) -> appTime[pkg] = (appLabel(pkg).takeIf { it != pkg } ?: laptopUse.names[pkg] ?: pkg) to ((appTime[pkg]?.second ?: 0L) + ms) }
+                phoneSitesByDay[day]?.forEach { (host, ms) -> siteTime.merge(host, ms, Long::plus) }
             }
-            InsightsModel.epochDays(range, now, zone).forEach { d -> siteDays[d]?.forEach { (host, ms) -> siteTime.merge(host, ms, Long::plus) } }
         }
         if (laptopShown) {
             laptopUse.days.filterKeys { !it.isBefore(first) && !it.isAfter(today) }.values.forEach { day ->
@@ -293,16 +301,14 @@ fun InsightsScreen(
         }
         val previous = InsightsModel.previousTime(
             range, device, now, zone,
-            phoneApps = usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } },
-            phoneSites = siteDays.mapKeys { LocalDate.ofEpochDay(it.key) },
+            phoneApps = phoneAppsByDay,
+            phoneSites = phoneSitesByDay,
             phoneOwn = laptopUse.own,
             laptop = laptopUse.days,
         )
         InsightsModel.topTargets(appTime, siteTime, summary.targets, blocks, blockId, laptopApps, laptopSites, previous)
     }
-    val phoneAppsByDay = remember(usage) { usage.associate { d -> d.date to d.apps.associate { it.packageName to it.foregroundMs } } }
-    val phoneSitesByDay = remember(siteDays) { siteDays.mapKeys { LocalDate.ofEpochDay(it.key) } }
-    val screen = remember(usage, siteDays, laptopUse, device, blockId, range, blocks, minute) {
+    val screen = remember(phoneAppsByDay, phoneSitesByDay, laptopUse, device, blockId, range, blocks, minute) {
         InsightsModel.screenTime(
             phoneApps = phoneAppsByDay,
             phoneSites = phoneSitesByDay,
@@ -324,7 +330,8 @@ fun InsightsScreen(
         )
     }
     val pickups = remember(usage, laptopUse, device, range, minute) {
-        val phoneMarks = usage.mapNotNull { d -> d.marks?.let { d.date to it } }.toMap()
+        val phoneMarks = laptopUse.own.mapNotNull { (d, use) -> use.marks?.let { d to it } }.toMap() +
+            usage.mapNotNull { d -> d.marks?.let { d.date to it } }
         val laptopMarks = laptopUse.days.mapNotNull { (d, use) -> use.marks?.let { d to it } }.toMap()
         InsightsModel.pickups(phoneMarks, laptopMarks, range, device, now, zone)
             .takeIf { it.days.isNotEmpty() }
@@ -702,7 +709,7 @@ private fun barTitle(bar: Bar, range: InsightRange, today: LocalDate): String =
 private fun axisLabels(bars: List<Bar>, range: InsightRange, today: LocalDate): List<Pair<Int, String>> = when (range) {
     InsightRange.TODAY -> listOf(0, 6, 12, 18, 23).map { it to "%02d".format(it) }
     InsightRange.WEEK -> bars.mapIndexed { i, b -> i to if (b.date == today) "Today" else b.date.format(Weekday) }
-    InsightRange.MONTH -> bars.indices.filter { (bars.lastIndex - it) % 7 == 0 }.map { it to if (bars[it].date == today) "Today" else bars[it].date.format(DayOfMonth) }
+    InsightRange.MONTH, InsightRange.QUARTER -> bars.indices.filter { (bars.lastIndex - it) % (if (range == InsightRange.MONTH) 7 else 21) == 0 }.map { it to if (bars[it].date == today) "Today" else bars[it].date.format(DayOfMonth) }
 }
 
 /** Labels under [n] columns, each centred on its column as far as the edges allow; [strong] in the text colour. */
@@ -1173,6 +1180,7 @@ internal fun previousText(row: TopTarget, range: InsightRange): String? {
         InsightRange.TODAY -> "yesterday"
         InsightRange.WEEK -> "last week"
         InsightRange.MONTH -> "30 days before"
+        InsightRange.QUARTER -> "90 days before"
     }
     return "$stretch ${if (before < 60_000) "0 min" else formatDuration(before)}"
 }

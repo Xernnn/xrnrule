@@ -644,6 +644,7 @@ function blockCard(b) {
     b.lockedUntilWall && `Locked until ${lockEnd.format(b.lockedUntilWall)}`,
     b.lockText && `Locks ${b.lockText.replace(/^(Every|Week)/, (w) => w.toLowerCase())}`,
     b.hardcore && "Hardcore",
+    !onBlockPage && b.tomorrow,
   ].filter(Boolean);
   const body = !b.enabled ? [] : b.mode === "HABIT" ? [...ruleRows(b), ...habitBody(b)] : strictBody(b);
   const head = [
@@ -691,6 +692,13 @@ async function combinePicked() {
   const names = state.blocks.filter((b) => ids.includes(b.id)).map((b) => b.name);
   picking = null;
   openForm({ ...made, name: made.name || names.join(", ") }, null, ids);
+}
+
+/** A new block's form with everything [b] has; nothing is made until it's saved. */
+async function copyBlock(b) {
+  const made = await fetch(`/api/copy?id=${encodeURIComponent(b.id)}`, { cache: "no-store" }).then((r) => r.json()).catch(() => ({ error: "The laptop app isn't answering" }));
+  if (made.error) return showFormError(made.error);
+  openForm(made, null, null, b.id);
 }
 
 // ---- locking from the card (contract I39) ---------------------------------------------------
@@ -773,9 +781,10 @@ const minutesOf = (text) => {
 
 /**
  * The form on block [b]; on a new one (null), filled in from a link's or a suggestion's [fill]
- * ({site, app, minutes}); or on what the blocks [replaces] become together, [b] as the daemon made it.
+ * ({site, app, minutes}); or on what the blocks [replaces] become together, or on a copy of the
+ * block [copies], [b] as the daemon made it.
  */
-async function openForm(b, fill = null, replaces = null) {
+async function openForm(b, fill = null, replaces = null, copies = null) {
   cancelGuard();
   message = "";
   const hours = { days: [1, 2, 3, 4, 5, 6, 7], startMin: 540, endMin: 1020, moreWindows: [] };
@@ -785,8 +794,9 @@ async function openForm(b, fill = null, replaces = null) {
     lockOn: false, lockAllDay: false, lock: { days: [1, 2, 3, 4, 5, 6, 7], startMin: 1260, endMin: 420, moreWindows: [] }, moreLimit: false, moreRest: false };
   form = b
     ? {
-      blockId: replaces ? null : b.id,
+      blockId: replaces || copies ? null : b.id,
       replaces,
+      copies,
       block: b,
       data: {
         ...base,
@@ -885,12 +895,12 @@ function closeForm() {
 /** The mode the form is about: the block's own, or the one picked for a new block. */
 function formMode() {
   const d = form.data;
-  if (form.blockId || form.replaces) return d.mode;
+  if (form.blockId || form.replaces || form.copies) return d.mode;
   return d.kind === "TIME" ? d.setTime : d.kind;
 }
 
-/** The block the form is about, as it stands; what several become (I64) stands nowhere yet. Undefined for a new one. */
-const formBlock = () => (form.replaces ? form.block : state?.blocks.find((x) => x.id === form.blockId));
+/** The block the form is about, as it stands; what several become (I64), or a copy, stands nowhere yet. Undefined for a new one. */
+const formBlock = () => (form.replaces || form.copies ? form.block : state?.blocks.find((x) => x.id === form.blockId));
 
 /** The form's page: built once, then only what the daemon changes (its tasks, its rules in words) moves. */
 function formView(b) {
@@ -919,7 +929,7 @@ function rebuildForm() {
 
 function buildForm(b) {
   const d = form.data;
-  const isNew = !form.blockId && !form.replaces;
+  const isNew = !form.blockId && !form.replaces && !form.copies;
   const mode = formMode();
   const errorBox = h("div", { class: "error" }, form.error);
   const number = (key, attrs = {}) => h("input", { type: "number", min: 1, step: 1, value: d[key], oninput: (e) => (d[key] = Number(e.target.value)), ...attrs });
@@ -1101,10 +1111,10 @@ function buildForm(b) {
       isNew && hasTasks && field("Tasks", h("textarea", { value: d.itemsText, placeholder: "One per line", oninput: (e) => (d.itemsText = e.target.value) })),
       isNew && hasTasks && h("div", { class: "field" }, h("span", {}, "Habits that unlock it"), linkList),
       !isNew && hasTasks && h("div", { class: "field" }, h("span", {}, "Tasks"), h("div", { class: "form-items" }),
-        h("div", { class: "row" },
+        form.blockId && h("div", { class: "row" },
           h("input", { type: "text", class: "new-task", placeholder: "A new task", value: d.newTask, oninput: (e) => (d.newTask = e.target.value), onkeydown: (e) => e.key === "Enter" && addTask() }),
           h("button", { class: "btn", type: "button", onclick: addTask }, icon("add"), "Add")),
-        Array.isArray(habits) && habits.length > 0 && h("div", { class: "row" },
+        form.blockId && Array.isArray(habits) && habits.length > 0 && h("div", { class: "row" },
           h("select", { id: "link-pick" }, habits.filter((x) => !b.items.some((i) => i.habit?.id === x.uuid)).map((x) => h("option", { value: x.uuid }, x.name))),
           h("button", {
             class: "btn", type: "button",
@@ -1128,8 +1138,8 @@ function buildForm(b) {
     h("div", { class: "form-notice" }),
     h("div", { class: "page-title" },
       h("button", { class: "round", type: "button", title: "Back", "aria-label": "Back", onclick: leave }, icon("back")),
-      h("h2", {}, isNew ? "New block" : form.replaces ? "Combine" : "Edit block"),
-      h("button", { class: "btn primary", type: "button", onclick: submitForm }, isNew ? "Create" : "Save")),
+      h("h2", {}, isNew || form.copies ? "New block" : form.replaces ? "Combine" : "Edit block"),
+      h("button", { class: "btn primary", type: "button", onclick: submitForm }, isNew || form.copies ? "Create" : "Save")),
     h("div", { class: "editor form", oninput: () => form.error && showFormError(""), onchange: () => form.error && showFormError("") },
       h("div", { class: "group" },
         field("Name", h("input", { type: "text", value: d.name, placeholder: "Games, Social, …", oninput: (e) => (d.name = e.target.value) })),
@@ -1143,9 +1153,10 @@ function buildForm(b) {
       restSet,
       errorBox,
       h("div", { class: "form-foot" },
-        h("button", { class: "btn primary big", type: "button", onclick: submitForm }, isNew ? "Create block" : "Save"),
+        h("button", { class: "btn primary big", type: "button", onclick: submitForm }, isNew || form.copies ? "Create block" : "Save"),
         h("button", { class: "btn ghost", type: "button", onclick: leave }, "Cancel"),
         form.blockId && h("span", { class: "spacer" }),
+        form.blockId && h("button", { class: "btn ghost", type: "button", "data-key": "copy", onclick: () => copyBlock(b) }, "Copy"),
         form.blockId && h("button", { class: "btn danger", type: "button", onclick: () => deleteBlock(b) }, icon("delete"), "Delete block"))));
 }
 
@@ -1153,7 +1164,7 @@ function itemRows(b) {
   if (!b.items.length) return [h("div", { class: "note" }, "No tasks yet")];
   return b.items.map((i) => h("div", { class: "row item" },
     h("span", {}, i.text, i.habit && h("small", {}, i.habit.yesterday ? " · habit, yesterday's tick" : " · habit"), i.tag && h("small", {}, " · NFC tag")),
-    h("button", { class: "btn ghost", type: "button", onclick: () => itemOp({ op: "remove", itemId: i.id }, `Removing “${i.text}”`) }, "Remove")));
+    form.blockId && h("button", { class: "btn ghost", type: "button", onclick: () => itemOp({ op: "remove", itemId: i.id }, `Removing “${i.text}”`) }, "Remove")));
 }
 
 function showFormError(text) {
@@ -1166,6 +1177,7 @@ async function submitForm() {
   const result = await post("/api/block", {
     id: form.blockId,
     replaces: form.replaces ?? [],
+    copies: form.copies ?? null,
     name: d.name,
     mode: formMode(),
     desktopApps: d.everything ? [] : [...form.apps],

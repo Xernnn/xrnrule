@@ -320,6 +320,14 @@ fun BlocksScreen(
                         else guarded(block, turnOffRequest(store, block))
                     },
                     onInForce = { turnOn(block.id) },
+                    onCopy = {
+                        onDraft(
+                            BlockDraft.copying(
+                                block, world.items(block.id), world.habits, world.blocks.map { it.name },
+                                store.clock.epochDay(), store.clock.nowWallMs(),
+                            ),
+                        )
+                    },
                     onDelete = { askDelete(block) },
                     guard = guard,
                     outlined = outlined == block.id,
@@ -581,6 +589,8 @@ internal fun BlockCard(
     wouldBlock: Int? = null,
     /** A block that only watches, put in force. */
     onInForce: () -> Unit = {},
+    /** A new block's form, filled in from this one. */
+    onCopy: () -> Unit = {},
     /** Shown from a link: outlined for a moment. */
     outlined: Boolean = false,
 ) {
@@ -633,6 +643,9 @@ internal fun BlockCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    BlockTexts.tomorrow(block, store.clock)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 WGap(8)
                 LockPill(block.name, active = locked || hardcore, onClick = { locking = true })
@@ -666,6 +679,7 @@ internal fun BlockCard(
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; onOpen() })
+            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; onCopy() })
             if (block.state == BlockState.EARNED) {
                 DropdownMenuItem(
                     text = { Text("Give up this unlock") },

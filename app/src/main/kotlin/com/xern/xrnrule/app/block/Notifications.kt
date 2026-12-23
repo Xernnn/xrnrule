@@ -17,7 +17,10 @@ import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.ClockKind
+import com.xern.xrnrule.domain.ExtensionPairing
+import com.xern.xrnrule.domain.Lapse
 import com.xern.xrnrule.domain.World
+import java.time.ZoneId
 
 /**
  * The service's notifications: the ongoing status line that keeps it in the foreground (what's
@@ -61,6 +64,8 @@ class Notifications(private val context: Context) {
         const val ALERT_UPDATE = 16
         const val ALERT_AUTOSTART_OFF = 17
         const val ALERT_SHOWN_BLOCKED = 18
+        const val ALERT_NOT_PAIRED = 19
+        const val ALERT_LAPSE = 20
         private const val CHANNEL_STATUS = "enforcement"
         private const val CHANNEL_ALERTS = "alerts"
 
@@ -178,9 +183,9 @@ class Notifications(private val context: Context) {
     /**
      * [tap] opens the app unless it says otherwise (an update's install confirmation). [gone]: takes
      * itself away after this long, for what's only true for a moment. [ongoing]: stays until it's
-     * cancelled, for what has to be fixed.
+     * cancelled, for what has to be fixed. [tag]: which one, where several of an [id] can show.
      */
-    fun alert(id: Int, title: String, text: String, tap: PendingIntent = openApp(), gone: Long = 0, ongoing: Boolean = false) {
+    fun alert(id: Int, title: String, text: String, tap: PendingIntent = openApp(), gone: Long = 0, ongoing: Boolean = false, tag: String? = null) {
         val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setTimeoutAfter(gone)
             .setContentTitle(title)
@@ -193,7 +198,7 @@ class Notifications(private val context: Context) {
             .setOngoing(ongoing)
             .setContentIntent(tap)
             .build()
-        nm.notify(id, notification)
+        nm.notify(tag, id, notification)
     }
 
     /**
@@ -207,6 +212,43 @@ class Notifications(private val context: Context) {
         tap = OemAutostart.fixIt(context),
         ongoing = true,
     )
+
+    /** I56: [browser] was never paired and soon has to be. Stays until it is; a tap opens where. */
+    fun notPaired(browser: String, zone: ZoneId) = alert(
+        ALERT_NOT_PAIRED,
+        "$browser isn't paired",
+        ExtensionPairing.closesText(zone),
+        tap = openPairing(),
+        ongoing = true,
+    )
+
+    /** Opens Settings → Browser extension, where Pair is, once past the app lock. */
+    fun openPairing(): PendingIntent = PendingIntent.getActivity(
+        context,
+        4,
+        AppLinks.pairingIntent(context),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /**
+     * I1: an earned unlock about to be lost. A tap opens the app it's for, so its block screen, where
+     * Open is; it takes itself away when the unlock is gone.
+     */
+    fun lapsing(lapse: Lapse, apps: List<String>, clock: Clock) = alert(
+        ALERT_LAPSE,
+        lapse.title,
+        lapse.text(clock),
+        tap = launch(apps) ?: openApp(),
+        gone = lapse.atWall - clock.nowWallMs(),
+        tag = lapse.blockId,
+    )
+
+    /** Takes [lapsing] away for the blocks whose unlock isn't waiting any more. */
+    fun lapsesGone(waiting: Set<String>) {
+        for (shown in nm.activeNotifications) {
+            if (shown.id == ALERT_LAPSE && shown.tag !in waiting) nm.cancel(shown.tag, ALERT_LAPSE)
+        }
+    }
 
     fun cancel(id: Int) = nm.cancel(id)
 
@@ -236,7 +278,7 @@ class Notifications(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+    fun openApp(): PendingIntent = PendingIntent.getActivity(
         context,
         0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),

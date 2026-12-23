@@ -1,6 +1,6 @@
 # How xrnrule works
 
-A tour of the whole app as it is in phone and laptop 0.13.0 and browser extension 2.5.0. Names in
+A tour of the whole app as it is in phone and laptop 0.15.0 and browser extension 2.5.0. Names in
 **bold** are what the screens say. The blocks in the examples are made up.
 
 1. [The idea](#1-the-idea)
@@ -31,7 +31,8 @@ Four things explain most of what you'll see:
 
 ![The laptop's page with five blocks](screenshots/laptop-blocks.png)
 
-A card shows what the block covers, how it stands now, and a row for each thing it asks for. The
+A card shows what the block covers, how it stands now, a row for each thing it asks for, and
+tomorrow's minutes or hours when they differ from today's ("Tomorrow 1 h · Mon 09:00–17:00"). The
 padlock is its state, not a switch.
 
 ## 2. Your first block
@@ -123,7 +124,8 @@ something on the laptop, for 50 minutes, and silences notifications.
 - **Everything** except a list. On the laptop this means every website, not desktop apps.
 
 **Combine blocks** (the ⋮ menu on **Blocks**) makes several limits one, and each old limit stays as
-minutes for its own part.
+minutes for its own part. **Copy** (hold the block's card on the phone, or its edit page on the
+laptop) opens a new block with everything filled in from one you have.
 
 A call always gets through: a blocked app that is ringing or in a call stays open for that call.
 
@@ -149,7 +151,9 @@ into that page, and goes back to where you were once it's open.
 ## 6. Unlock time
 
 Doing the habit *earns* an unlock. It starts when you press **Open for…**, and you have two hours to
-press it. Pressing it spends the habit, so the next unlock needs a new one.
+press it, or until midnight. Ten minutes before a timer's or a task's unlock is lost, a notification
+says so; one that habits alone earned stays earned that day. Pressing it spends the habit, so the
+next unlock needs a new one.
 
 - **Block again after** sets how long it lasts.
 - **Timer** counts from the moment you open it. **Self paced** counts only while you use it, over
@@ -202,7 +206,8 @@ Websites are blocked by the browser extension, so it has to be in every browser 
 
 - **Pair** it once on each device: laptop page → **Settings → Pairing**; phone →
   **Settings → Browser extension**. From 1 January 2027 an extension that was never paired is
-  refused, and then blocks every site with a rule.
+  refused, and then blocks every site with a rule. A device with none paired says so in the week
+  before.
 - Allow it in private windows, or they aren't covered.
 - **Block other browsers** closes browsers that don't have it.
 
@@ -214,9 +219,10 @@ Blocked desktop apps then stay open, but websites close after a minute.
 
 ## 10. Insights
 
-Pick today, 7 or 30 days, and one device or all.
+Pick today, 7, 30 or 90 days, and one device or all.
 
-- **Blocked tries**, **Unlocked**, **Bought**, **Breaks**, **Habits:** each against the time before.
+- **Blocked tries**, **Unlocked**, **Bought**, **Breaks**, **Habits:** each against the time before
+  (not for 90 days: only 120 are kept).
 - **Most tried** and **When:** what you reach for, and at what hour.
 - **Screen time:** per app and site, on each device.
 - **With a rule** and **Before · after:** whether a block changed anything.

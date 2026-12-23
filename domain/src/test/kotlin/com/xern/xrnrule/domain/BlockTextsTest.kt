@@ -70,6 +70,52 @@ class BlockTextsTest {
         assertEquals(BlockTexts.Headline("Open · blocks at 21:00", BlockTexts.Tone.OPEN), BlockTexts.headline(engine, world, block, clock))
     }
 
+    /** Thursday 15 January 2026 is [FakeClock]'s day; [ahead] days later at noon. */
+    private fun tomorrow(block: Block, ahead: Int = 0) = BlockTexts.tomorrow(block, FakeClock(wall = BASE_WALL + ahead * DAY_MS))
+
+    @Test
+    fun tomorrowSaysItsMinutesWhereTheyDiffer() {
+        val block = modeBlock("a", BlockMode.ALLOWANCE, dailyAllowanceMs = 30 * 60_000L).copy(limitByDay = mapOf(6 to 2 * 3_600_000L))
+        assertNull("Thursday: Friday is the same", tomorrow(block))
+        assertEquals("Tomorrow 2 h", tomorrow(block, 1))
+        assertEquals("Tomorrow 30 min", tomorrow(block, 2))
+        // A limit on its way down (I65), the day before its step.
+        val down = modeBlock("a", BlockMode.ALLOWANCE, dailyAllowanceMs = 30 * 60_000L)
+            .copy(stepDown = StepDown(10 * 60_000L, 5 * 60_000L, FakeClock().epochDay()))
+        assertNull(tomorrow(down, 5))
+        assertEquals("Tomorrow 25 min", tomorrow(down, 6))
+        // Only on weekdays: Saturday has none.
+        val weekdays = block.copy(limitByDay = emptyMap(), schedule = Schedule((1..5).toSet()))
+        assertEquals("Tomorrow no limit", tomorrow(weekdays, 1))
+        assertNull(tomorrow(weekdays, 2))
+        assertEquals("Tomorrow 30 min", tomorrow(weekdays, 3))
+    }
+
+    @Test
+    fun tomorrowSaysTheNextHoursWhereTheyDiffer() {
+        val block = strict(schedule = Schedule((1..5).toSet(), window(9, 17), listOf(DayWindow(setOf(5), window(20, 22)))))
+        assertEquals("Tomorrow 09:00–17:00, 20:00–22:00", tomorrow(block))
+        assertEquals("Friday: nothing until Monday", "Mon 09:00–17:00", tomorrow(block, 1))
+        assertNull("Saturday: Sunday is as free", tomorrow(block, 2))
+        assertEquals("Tomorrow 09:00–17:00", tomorrow(block, 3))
+        assertEquals("Tomorrow all day", tomorrow(strict(schedule = Schedule(setOf(5))), 0))
+        assertNull(tomorrow(strict(schedule = Schedule(all, window(9, 17)))))
+        assertNull(tomorrow(strict()))
+        assertNull("no days at all", tomorrow(strict(schedule = Schedule(emptySet()))))
+        assertEquals("its one day is today: the same in a week", "Thu 09:00–17:00", tomorrow(strict(schedule = Schedule(setOf(4), window(9, 17)))))
+    }
+
+    @Test
+    fun tomorrowSaysBothTogether() {
+        val block = modeBlock("a", BlockMode.ALLOWANCE, dailyAllowanceMs = 30 * 60_000L)
+            .copy(limitByDay = mapOf(5 to 45 * 60_000L, 6 to 60 * 60_000L), blockedHours = Schedule((1..5).toSet(), window(9, 17), listOf(DayWindow(setOf(5), window(18, 19)))))
+        assertEquals("Tomorrow 45 min · 09:00–17:00, 18:00–19:00", tomorrow(block))
+        assertEquals("Tomorrow 1 h · Mon 09:00–17:00", tomorrow(block, 1))
+        assertNull("off", tomorrow(block.copy(enabled = false)))
+        assertNull("only watching", tomorrow(block.copy(watchSinceWall = 1)))
+        assertNull(tomorrow(modeBlock("l", BlockMode.LOCKDOWN, lockdownMs = 60_000)))
+    }
+
     @Test
     fun headlineOfALimit() {
         val clock = FakeClock()

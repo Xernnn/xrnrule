@@ -761,6 +761,45 @@ class InsightsModelTest {
     }
 
     @Test
+    fun ninetyDaysHaveNothingToSetBeside() {
+        // The log goes back as far as it is kept, a try a day: the 90 days before are 30 days of it, not 90.
+        val events = merge((0..119).map { TelemetryEvent.Blocked("com.insta", at(it, 9)) }.reversed(), emergencies = mapOf("yt@${at(300, 9)}" to at(300, 9)))
+        fun of(range: InsightRange) = InsightsModel.summarize(events, blocks, range, now, zone)
+        val quarter = of(InsightRange.QUARTER)
+        assertEquals(90, quarter.tries)
+        assertEquals(90, quarter.bars.size)
+        assertEquals(LocalDate.of(2026, 8, 22), quarter.bars.first().date)
+        assertNull(quarter.previous)
+        assertEquals(30, of(InsightRange.MONTH).previous!!.tries)
+        val apps = (0..119L).associate { LocalDate.of(2026, 11, 19).minusDays(it) to mapOf("com.insta" to 60_000L) }
+        fun before(range: InsightRange) = InsightsModel.previousTime(range, DeviceFilter.ALL, now, zone, apps, emptyMap(), emptyMap(), emptyMap())
+        assertNull(before(InsightRange.QUARTER))
+        assertEquals(30 * 60_000L, before(InsightRange.MONTH)!!.apps["com.insta"])
+    }
+
+    @Test
+    fun aChangeLongAgoIsComparedOverWhatIsKeptBeforeIt() {
+        val today = LocalDate.of(2026, 11, 19)
+        val changes = listOf(InsightEvent(at(80, 22), Device.PHONE, EventKind.RULE, "yt", what = RuleChange.LOCK, label = "YouTube"))
+        // 10 min every day kept: nothing changed, and 40 days before against 80 after would say it doubled.
+        val apps = (0..120L).associate { today.minusDays(it) to mapOf("com.youtube" to 10 * 60_000L) }
+        val got = InsightsModel.beforeAfterRule(changes, blocks, apps, emptyMap(), emptyMap(), DeviceFilter.ALL, now, zone)!!
+        assertEquals(40 * 10 * 60_000L, got.beforeMs)
+        assertEquals(got.beforeMs, got.afterMs)
+    }
+
+    @Test
+    fun daysThePhoneForgotComeFromItsCopyOnTheServer() {
+        val day = LocalDate.of(2026, 11, 19)
+        val counted = mapOf(day to mapOf("a" to 50L, "b" to 5L), day.minusDays(9) to mapOf("a" to 7L))
+        val own = mapOf(day to mapOf("a" to 40L), day.minusDays(9) to mapOf("a" to 60L), day.minusDays(80) to mapOf("a" to 30L))
+        assertEquals(
+            mapOf(day to mapOf("a" to 50L, "b" to 5L), day.minusDays(9) to mapOf("a" to 60L), day.minusDays(80) to mapOf("a" to 30L)),
+            InsightsModel.filled(counted, own),
+        )
+    }
+
+    @Test
     fun pickupsChartDaysOverTheRange() {
         val today = LocalDate.of(2026, 11, 19)
         val phone = mapOf(

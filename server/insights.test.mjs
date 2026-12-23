@@ -253,6 +253,20 @@ test("each figure has the period before's: yesterday, or the 7 or 30 days before
   assert.equal(compute({ ...input, events: late }, { range: "week" }).before, null);
 });
 
+test("90 days show the 90 and nothing beside them: only 120 are kept", () => {
+  const log = Array.from({ length: 120 }, (_, i) => tried("phone", "reddit.com", TODAY - i * DAY + HOUR));
+  const usage = { phone: Object.fromEntries(Array.from({ length: 120 }, (_, i) => [new Date((dayOf(ZONE, NOW) - i) * DAY).toISOString().slice(0, 10), { apps: { "com.game": MIN } }])) };
+  // An emergency unlock is kept for good, so the log seems to begin long before it does.
+  const input = { events: mergeShared(log, { [`yt@${TODAY - 300 * DAY}`]: TODAY - 300 * DAY }), blocks, limits: {}, now: NOW, zone: ZONE, usage };
+  const quarter = compute(input, { range: "quarter" });
+  assert.deepEqual([quarter.days, quarter.bars.length, quarter.figures.tries], [90, 90, 90]);
+  assert.equal(quarter.before, null, "30 days of tries aren't the 90 days before");
+  assert.equal(quarter.screen.total, 90 * MIN);
+  assert.equal(quarter.screen.apps[0].before, undefined);
+  const month = compute(input, { range: "month" });
+  assert.deepEqual([month.before.tries, month.screen.apps[0].before], [30, 30 * MIN]);
+});
+
 test("the busiest hour of the week is the first of the busiest, Monday 00:00 onwards, as the phone has it", () => {
   // Wednesday 18 Nov in Tokyo: two at 05:00 and two at 09:00; Tuesday: one at 23:00.
   const events = mergeShared([
@@ -506,6 +520,14 @@ test("#32: before and after a rule change", () => {
   assert.equal(got.afterMs, 35 * MIN);
   assert.equal(got.beforeMs, 60 * MIN);
   assert.equal(beforeAfterRule([], blocks, use, { now: NOW, zone: ZONE }), null);
+});
+
+test("#32: a change long ago is compared over what is kept before it", () => {
+  const events = mergeShared([{ d: "phone", t: "rule", what: "lock", block: "yt", name: "YouTube", at: TODAY - 80 * DAY + 12 * HOUR }]);
+  const use = { phone: Object.fromEntries(Array.from({ length: 121 }, (_, i) => [named(i), { apps: { "com.google.android.youtube": 10 * MIN } }])) };
+  const got = beforeAfterRule(events, blocks, use, { now: NOW, zone: ZONE });
+  assert.equal(got.beforeMs, 40 * 10 * MIN);
+  assert.equal(got.afterMs, got.beforeMs, "the same every day: 80 days against 40 would say it doubled");
 });
 
 test("#33: pickups a day from day.pickups", () => {

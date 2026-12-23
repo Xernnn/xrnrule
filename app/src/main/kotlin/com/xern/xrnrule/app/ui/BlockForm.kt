@@ -120,7 +120,7 @@ fun NewBlockScreen(
     websites: WebsiteMonitor,
     guard: HardcoreGuard,
     onDone: () -> Unit,
-    /** Filled in already: from a link, a suggested rule, or blocks being made one (I64). */
+    /** Filled in already: from a link, a suggested rule, a block being copied, or blocks being made one (I64). */
     start: BlockDraft? = null,
 ) {
     val context = LocalContext.current

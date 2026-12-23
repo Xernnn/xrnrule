@@ -110,8 +110,8 @@ data class UsageDay(
 
 /**
  * The other devices' screen time by day, and their apps' names; [own] is this phone's own copy on
- * the server, kept 120 days where Android keeps its usage only so long: Insights reads it only for
- * the stretch before the one shown, never adding it to what the phone counts itself.
+ * the server, kept 120 days where Android keeps its usage only so long: Insights reads the days
+ * the phone has forgotten from it, never adding it to what the phone counts itself.
  */
 data class UsageElsewhere(
     val days: Map<LocalDate, UsageDay> = emptyMap(),
@@ -138,7 +138,12 @@ fun usageFrom(body: String, thisDevice: String): UsageElsewhere {
             val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return@forEach
             val o = use as? JsonObject ?: return@forEach
             val had = into[date] ?: UsageDay()
-            into[date] = UsageDay(sum(had.apps, figures(o["apps"])), sum(had.sites, figures(o["sites"])))
+            // Pickups are the phone's alone to count.
+            val day = figures(o["day"]).takeIf { device == thisDevice && it.isNotEmpty() }
+            into[date] = UsageDay(
+                sum(had.apps, figures(o["apps"])), sum(had.sites, figures(o["sites"])),
+                marks = day?.let { DayMarks((it["pickups"] ?: 0).toInt(), it["first"] ?: 0, it["last"] ?: 0) },
+            )
         }
     }
     val names = (root["names"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty()

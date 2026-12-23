@@ -150,11 +150,11 @@ class TelemetryLinesTest {
     @Test
     fun theLaptopsScreenTimeReadsBackByDayItsOwnDevicesAddedUp() {
         val body = """{"usage": {
-            "laptop": {"2026-11-25": {"apps": {"zen": 600000, "steam": 60000}, "sites": {"example.org": 300000}},
+            "laptop": {"2026-11-25": {"apps": {"zen": 600000, "steam": 60000}, "sites": {"example.org": 300000}, "day": {"first": 1, "last": 2}},
                        "2026-11-24": {"apps": {"zen": 1000, "bad": -5, "odd": "60000"}, "sites": []},
                        "not-a-day": {"apps": {"zen": 1}}},
             "laptop-2": {"2026-11-25": {"apps": {"zen": 5000}}},
-            "phone": {"2026-11-25": {"apps": {"com.example.reader": 99}}}
+            "phone": {"2026-11-25": {"apps": {"com.example.reader": 99}, "day": {"pickups": 12, "first": 5, "last": 9}}}
           }, "names": {"zen": "Zen Browser", "steam": 3}}"""
         val got = usageFrom(body, "phone")
         assertEquals(
@@ -165,8 +165,8 @@ class TelemetryLinesTest {
             got.days,
         )
         assertEquals(mapOf("zen" to "Zen Browser"), got.names)
-        // This phone's own copy is kept apart, for the stretch before only: never added to the rest.
-        assertEquals(mapOf(java.time.LocalDate.of(2026, 11, 25) to UsageDay(mapOf("com.example.reader" to 99L))), got.own)
+        // This phone's own copy is kept apart, for the days it has forgotten: never added to the rest.
+        assertEquals(mapOf(java.time.LocalDate.of(2026, 11, 25) to UsageDay(mapOf("com.example.reader" to 99L), marks = DayMarks(12, 5, 9))), got.own)
         assertEquals(665_000L, got.days.getValue(java.time.LocalDate.of(2026, 11, 25)).totalMs)
         assertTrue(usageFrom("not json", "phone").days.isEmpty())
         assertTrue(usageFrom("""{"usage": []}""", "phone").days.isEmpty())

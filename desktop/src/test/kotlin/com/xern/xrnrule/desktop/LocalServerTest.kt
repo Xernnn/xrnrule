@@ -16,9 +16,11 @@ import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Habit
 import com.xern.xrnrule.domain.PersistPort
 import com.xern.xrnrule.domain.Reward
+import com.xern.xrnrule.domain.Schedule
 import com.xern.xrnrule.domain.SiteIcons
 import com.xern.xrnrule.domain.StepDown
 import com.xern.xrnrule.domain.TargetCap
+import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
@@ -798,6 +800,64 @@ class LocalServerTest {
         d.clock.mono += min
         assertTrue(d.confirm(again.token()).error().orEmpty().contains("locked"))
         assertEquals(2, d.store.world.value.blocks.size)
+    }
+
+    @Test
+    fun aCopyTakesWhatTheFormCantShowAndLeavesItsBlockAlone() {
+        val games = limitOn("games", "example.org", 20).copy(targetPackages = setOf("com.example.game"), targetDesktopApps = setOf("steam"), limitByDay = mapOf(6 to 60 * min))
+        val d = Daemon(listOf(games))
+        val shown = d.getJson("/api/copy?id=games")
+        assertEquals("Games 2", shown["name"]!!.jsonPrimitive.content)
+        assertEquals("only shown so far", 1, d.store.world.value.blocks.size)
+        assertEquals(none, d.postJson("/api/block", """{"copies":"games","name":"Games 2","sites":["example.net"],"desktopApps":["steam"],"mode":"ALLOWANCE","allowanceMin":15}"""))
+        val (first, copy) = d.store.world.value.blocks
+        assertEquals(games, first)
+        assertEquals(setOf("com.example.game"), copy.targetPackages)
+        assertEquals(setOf("example.net"), copy.targetSites)
+        assertEquals(15 * min, copy.dailyAllowanceMs)
+        assertEquals(BlockMode.ALLOWANCE, copy.mode)
+        assertTrue(first.id != copy.id)
+        assertEquals("That block is gone.", d.getJson("/api/copy?id=other").error())
+        assertEquals("That block is gone.", d.postJson("/api/block", """{"copies":"other","name":"Games 3","sites":["example.net"]}""").error())
+    }
+
+    @Test
+    fun i06_aCopyOfAHabitBlockAsksThatBlocksGuard() {
+        val soft = habitOn("soft", "reddit.com")
+        val d = Daemon(listOf(habitOn("locked", "youtube.com", lockedFor = 86_400_000), habitOn("hard", "x.com", hardcore = true), soft))
+        fun copy(id: String, site: String) = d.postJson("/api/block", """{"copies":"$id","name":"Copy of $id","sites":["$site"],"timerMin":1}""")
+        // A minute's wait would open what an hour's holds: refused while that one is locked or hardcore, else its 60 s.
+        assertTrue(copy("locked", "youtube.com").error().orEmpty().contains("Locked"))
+        assertTrue(copy("hard", "x.com").error().orEmpty().contains("phone"))
+        val asked = copy("soft", "reddit.com")
+        assertEquals(min, asked.waitMs())
+        assertEquals(3, d.store.world.value.blocks.size)
+        d.clock.mono += min
+        assertEquals(none, d.confirm(asked.token()))
+        assertEquals(soft, d.block("soft"))
+        // On something else it shares nothing with the first, locked or not.
+        assertEquals(none, copy("locked", "example.net"))
+        val made = d.store.world.value.blocks.last()
+        assertEquals(TriggerType.TIMER, made.trigger.type)
+        assertNull("the lock is that block's own", made.lock)
+    }
+
+    @Test
+    fun aCopyHasItsOwnChecklistAndLockedHours() {
+        val hours = Schedule(setOf(1, 2, 3), TimeWindow(21 * 60, 7 * 60))
+        val block = habitOn("read", "example.org").copy(trigger = Trigger(TriggerType.CHECKLIST, Defaults.ALL_ITEMS, TriggerUnit.ITEMS), lockHours = hours)
+        val d = Daemon(listOf(block))
+        runBlocking { d.store.edit { w -> w.copy(checklist = mapOf("read" to listOf(ChecklistItem("i1", "read", "Stretch", 0)))) } }
+        val shown = d.getJson("/api/copy?id=read")
+        assertEquals("Stretch", shown["items"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals("[1,2,3]", shown["lockDays"].toString())
+        assertEquals(none, d.postJson("/api/block", """{"copies":"read","name":"Read 2","sites":["example.net"],"lockOn":false}"""))
+        val made = d.store.world.value.blocks.last()
+        assertNull(made.lockHours)
+        val item = d.store.world.value.items(made.id).single()
+        assertEquals("Stretch" to made.id, item.text to item.blockId)
+        assertTrue(item.id != "i1")
+        assertEquals("i1", d.store.world.value.items("read").single().id)
     }
 
     @Test
