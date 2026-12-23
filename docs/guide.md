@@ -1,6 +1,6 @@
 # How xrnrule works
 
-A tour of the whole app as it is in phone and laptop 0.13.0 and browser extension 2.5.0. Names in
+A tour of the whole app as it is in phone and laptop 0.15.0 and browser extension 2.5.0. Names in
 **bold** are what the screens say. The blocks in the examples are made up.
 
 1. [The idea](#1-the-idea)
