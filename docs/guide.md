@@ -149,7 +149,9 @@ into that page, and goes back to where you were once it's open.
 ## 6. Unlock time
 
 Doing the habit *earns* an unlock. It starts when you press **Open for…**, and you have two hours to
-press it. Pressing it spends the habit, so the next unlock needs a new one.
+press it, or until midnight. Ten minutes before a timer's or a task's unlock is lost, a notification
+says so; one that habits alone earned stays earned that day. Pressing it spends the habit, so the
+next unlock needs a new one.
 
 - **Block again after** sets how long it lasts.
 - **Timer** counts from the moment you open it. **Self paced** counts only while you use it, over

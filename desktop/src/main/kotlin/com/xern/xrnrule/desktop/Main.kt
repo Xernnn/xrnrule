@@ -8,6 +8,7 @@ import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.ExtensionPairing
+import com.xern.xrnrule.domain.LapseNotices
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
 import com.xern.xrnrule.domain.sharedZone
@@ -132,6 +133,7 @@ fun main() = runBlocking {
     var syncFailingSince: Long? = null
     var syncAlerted = false
     var phoneAlerted = false
+    val lapses = LapseNotices(BlockEngine())
     while (true) {
         val now = clock.nowMonotonicMs()
         if (now - lastMono > 10_000) {
@@ -155,6 +157,12 @@ fun main() = runBlocking {
         if (seconds % 60 == 0) withContext(Dispatchers.IO) { usage.flush() }
         val world = store.world.value
         if (needsTicking(world)) store.dispatch(BlockEvent.Tick)
+        if (!foreground.locked) {
+            for (lapse in lapses.due(world, clock)) { // I1
+                if (world.block(lapse.blockId)?.let(world::locksOnLaptop) != true) continue
+                notifier.notify(lapse.title, "${lapse.text(clock)}.")
+            }
+        }
         if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world, clock)) {
             foreground.browsers.toClose(now)?.let { app ->
                 // I49: a browser that can't block sites, or the extension turned off in this one.

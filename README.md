@@ -166,7 +166,7 @@ a week.
   by both devices and never given back, can end a lock early. A block can also lock itself at set
   hours every week.
 - **Status at a glance.** The notification shows what's open and for how long, warns 30 s
-  before an unlock ends, and says so if blocking stops working. On limited sites the extension
+  before an unlock ends and 10 minutes before an earned one is lost, and says so if blocking stops working. On limited sites the extension
   can show a corner clock of what runs out first, and warns at 10, 5, 3 and 1 minutes left.
 - **Corner timer.** Inside an app with a limit or an unlock, the time left sits faintly in a
   corner. It stands out for a few seconds at 10, 5, 3 and 1 minutes left, and for the last 30

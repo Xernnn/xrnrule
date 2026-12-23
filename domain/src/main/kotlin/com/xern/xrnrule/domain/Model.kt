@@ -131,6 +131,7 @@ enum class TargetType { AT_LEAST, AT_MOST }
 /** Contract defaults (§3). Settings can override per install; these are the fallback. */
 object Defaults {
     const val CREDIT_TTL_MS = 2L * 60 * 60 * 1000        // I1
+    const val LAPSE_NOTICE_MS = 10L * 60 * 1000          // I1: how long before an earned unlock is lost it's said
     const val DAILY_CAP_MS = 60L * 60 * 1000             // I9
     const val SKEW_TOLERANCE_MS = 5_000L                 // I3
     const val UNLOCK_WARNING_MS = 30_000L                // G3

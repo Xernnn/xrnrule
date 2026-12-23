@@ -584,6 +584,22 @@ class BlockEngine {
         return null
     }
 
+    /**
+     * When the unlock [block] has earned is lost unopened: its [Reward.creditTtlMs] after it was
+     * earned, or the end of the day its window began in, whichever is first (I1, §2.1). Null when
+     * there is none, and when habit items alone earned it: the same entries earn it again at once,
+     * so nothing is lost.
+     */
+    fun lapseAtWall(world: World, block: Block, clock: Clock): Long? {
+        if (block.state != BlockState.EARNED) return null
+        val credit = world.credits[block.id] ?: return null
+        if (habitsEarnedFrom(world, block, clock) != null) return null
+        val dayEnd = world.progress[block.id]?.let {
+            clock.localDate().plusDays(1).atStartOfDay(clock.zone()).toInstant().toEpochMilli()
+        }
+        return minOf(credit.expiresAtWall, dayEnd ?: Long.MAX_VALUE)
+    }
+
     /** I18: in a target app, or on a target site (or a subdomain of one) the block doesn't except (I31). */
     fun covers(world: World, block: Block, pkg: String?, site: String?): Boolean =
         (pkg != null && pkg in world.appTargets(block)) || // I29: a laptop app is a target like a package, on the laptop

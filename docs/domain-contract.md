@@ -648,6 +648,10 @@ sealed interface BlockEvent {
   `pkg` là trình duyệt và lớp Android đọc được host; màn hình tắt ⇒ lớp Android gửi
   `ForegroundChanged(null)` để không cộng giờ lúc máy khóa.
 - `Tick`: kiểm I1 (credit hết hạn), I3 (tamper), UNLOCKED timeUp, phát cảnh báo 30s.
+- Credit sắp mất (I1): lớp ngoài hỏi `LapseNotices.due` và báo **một lần** cho mỗi credit, 10 phút
+  trước lúc mất (`LAPSE_NOTICE_MS`; lúc mất = `lapseAtWall`: hết `creditTtlMs` hoặc hết ngày, cái
+  nào tới trước). Chỉ báo khi mở được ngay hoặc còn để dành được (I74), và không báo cho credit do
+  riêng habit item làm ra: ghi chép còn đó nên nó được làm ra lại ngay. Báo không đổi gì ở state.
 - `ToggleChecklistItem`: chỉ hiệu lực khi block ARMED (I12) và item không phải habit item (I23);
   sau khi toggle, kiểm `triggerMet`.
 - `SharedStateMerged`: lớp ngoài (điện thoại: `SharedSync`; laptop: daemon) gửi sau khi đọc server;

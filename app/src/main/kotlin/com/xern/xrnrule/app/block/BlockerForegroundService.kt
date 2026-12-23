@@ -1,6 +1,7 @@
 package com.xern.xrnrule.app.block
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -37,6 +38,7 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
+import com.xern.xrnrule.domain.LapseNotices
 import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.Sites
@@ -108,6 +110,15 @@ class BlockerForegroundService : LifecycleService() {
     private var warnedSession: Pair<String, Long>? = null
     private var lastHealth: String? = null
 
+    /** I1: the earned unlock about to be lost. The tick sleeps with the screen, so an alarm says it then. */
+    private lateinit var lapses: LapseNotices
+    private var lapseAlarmAt: Long? = null
+    private var lapsesOf: Set<String> = emptySet()
+    private val lapseAlarm = AlarmManager.OnAlarmListener {
+        lapseAlarmAt = null
+        if (rebuilt) sayLapses((application as XrnruleApp).container)
+    }
+
     /** The cold-start rebuild is done: what accrues time may reach the engine (see onCreate). */
     @Volatile
     private var rebuilt = false
@@ -165,6 +176,7 @@ class BlockerForegroundService : LifecycleService() {
         RestartLog(this).started()
         val container = (application as XrnruleApp).container
         notifications = Notifications(this).also { it.createChannels() }
+        lapses = LapseNotices(container.engine)
 
         overlay = OverlayShieldPort(
             context = this,
@@ -228,6 +240,8 @@ class BlockerForegroundService : LifecycleService() {
                         SiteSightings.playing.collect { container.store.dispatch(BlockEvent.BackgroundChanged(it)) }
                     }
                     lifecycleScope.launch { tick(container) }
+                    // Earned with the screen off (a tick on the laptop): the tick isn't running to see it.
+                    lifecycleScope.launch { container.store.world.map { it.credits }.distinctUntilChanged().collect { sayLapses(container) } }
                     lifecycleScope.launch { followCalls(container) }
                     lifecycleScope.launch { sortApps(container) }
                 }
@@ -378,6 +392,7 @@ class BlockerForegroundService : LifecycleService() {
             }
             if (seconds % 5 == 0) checkHealth(container.store.world.value)
             container.outside.look() // I76: focus events and nights, each at most so often
+            sayLapses(container)
             checkShown(container.store.world.value)
             updateCornerClock()
             HomeWidgets.maybeUpdate(this)
@@ -390,6 +405,29 @@ class BlockerForegroundService : LifecycleService() {
             }
             delay(1_000)
         }
+    }
+
+    /** Says which earned unlocks are about to be lost, and wakes up for the next one (I1). */
+    private fun sayLapses(container: AppContainer) {
+        val world = container.store.world.value
+        val clock = container.clock
+        for (lapse in lapses.due(world, clock)) {
+            notifications.lapsing(lapse, world.block(lapse.blockId)?.targetPackages.orEmpty().sorted(), clock)
+        }
+        val earned = world.credits.keys
+        if (earned != lapsesOf) {
+            lapsesOf = earned
+            notifications.lapsesGone(earned)
+        }
+        // On the monotonic clock, which nobody can set; a listener needs no permission to be exact.
+        val next = lapses.nextAtWall(world, clock)
+        if (next == lapseAlarmAt) return
+        lapseAlarmAt = next
+        val alarms = getSystemService(AlarmManager::class.java) ?: return
+        alarms.cancel(lapseAlarm)
+        if (next == null) return
+        val at = SystemClock.elapsedRealtime() + (next - clock.nowWallMs()).coerceAtLeast(0)
+        runCatching { alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, "xrnrule:lapse", lapseAlarm, null) }
     }
 
     private fun onEffect(effect: Effect, world: World) {
@@ -548,6 +586,7 @@ class BlockerForegroundService : LifecycleService() {
 
     override fun onDestroy() {
         running = false
+        getSystemService(AlarmManager::class.java)?.cancel(lapseAlarm)
         cornerClock.hide()
         overlay.dispose()
         unregisterReceiver(screenReceiver)
