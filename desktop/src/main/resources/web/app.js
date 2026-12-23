@@ -644,6 +644,7 @@ function blockCard(b) {
     b.lockedUntilWall && `Locked until ${lockEnd.format(b.lockedUntilWall)}`,
     b.lockText && `Locks ${b.lockText.replace(/^(Every|Week)/, (w) => w.toLowerCase())}`,
     b.hardcore && "Hardcore",
+    !onBlockPage && b.tomorrow,
   ].filter(Boolean);
   const body = !b.enabled ? [] : b.mode === "HABIT" ? [...ruleRows(b), ...habitBody(b)] : strictBody(b);
   const head = [

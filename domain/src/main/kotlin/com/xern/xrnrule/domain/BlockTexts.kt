@@ -2,6 +2,7 @@ package com.xern.xrnrule.domain
 
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 
 /**
@@ -289,6 +290,48 @@ object BlockTexts {
                 date.atTime(LocalTime.ofSecondOfDay((window?.startMinuteOfDay ?: 0) * 60L)).atZone(zone).toInstant().toEpochMilli()
             }
         }.filter { it > nowMs }.minOrNull()
+    }
+
+    /** What [s] blocks on [date], by the day its windows start on (I20): "09:00–12:00, 20:00–22:00", "all day"; null for nothing. */
+    private fun hoursOn(s: Schedule, date: LocalDate): String? {
+        val day = date.dayOfWeek.value
+        val windows = (listOf(DaysAndWindow(s.activeDays, s.activeWindow)) + s.moreWindows.map { DaysAndWindow(it.days, it.window) })
+            .filter { day in it.days }.map { it.window }.distinct()
+        if (windows.any { it == null }) return "all day"
+        return windows.filterNotNull().sortedBy { it.startMinuteOfDay }
+            .joinToString(", ") { "${time(it.startMinuteOfDay)}–${time(it.endMinuteOfDay)}" }.ifEmpty { null }
+    }
+
+    private data class DaysAndWindow(val days: Set<Int>, val window: TimeWindow?)
+
+    /**
+     * What tomorrow is that today isn't: its minutes (I65) and its hours, "Tomorrow 45 min ·
+     * 09:00–12:00", or the next day that has hours where tomorrow has none, "Mon 09:00–17:00". Null
+     * when it's a day like today, and for a block that holds nothing or is a lockdown. As the block
+     * is set: minutes carried over, focus events and nights aren't known the day before.
+     */
+    fun tomorrow(block: Block, clock: Clock): String? {
+        if (!block.inForce || block.mode == BlockMode.LOCKDOWN) return null
+        val today = clock.localDate()
+        val next = today.plusDays(1)
+        // A limit counts only on the days its schedule has.
+        fun limit(date: LocalDate) = if (hoursOn(block.schedule, date) == null) 0 else block.limitOn(date.toEpochDay())
+        val minutes = limit(next).takeIf { block.hasLimit && it != limit(today) }?.let { if (it > 0) duration(it) else "no limit" }
+        val hours = block.blockedHours ?: block.schedule.takeIf { block.mode == BlockMode.SCHEDULE }
+        val coming = hours?.takeIf { hoursOn(it, next) != hoursOn(it, today) }?.let { s ->
+            (1L..7L).firstNotNullOfOrNull { ahead -> today.plusDays(ahead).let { date -> hoursOn(s, date)?.let { date to it } } }
+        }
+        val parts = listOfNotNull(
+            minutes?.let { "Tomorrow $it" },
+            coming?.let { (date, times) ->
+                when {
+                    date != next -> "${DAY_NAMES[date.dayOfWeek.value - 1]} $times"
+                    minutes != null -> times
+                    else -> "Tomorrow $times"
+                }
+            },
+        )
+        return parts.joinToString(" · ").ifEmpty { null }
     }
 
     /** How [block] stands right now, the first thing its card says. */

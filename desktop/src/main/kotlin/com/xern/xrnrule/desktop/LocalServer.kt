@@ -698,6 +698,8 @@ class LocalServer(
         val lockMore: List<UiWindow> = emptyList(),
         /** I64: whether it can be one of those made into one. */
         val combinable: Boolean = false,
+        /** What tomorrow is that today isn't ([BlockTexts.tomorrow]). */
+        val tomorrow: String? = null,
     )
 
     /** Time left on what's in front, for the bar widget. */
@@ -1049,6 +1051,7 @@ class LocalServer(
             lockEnd = b.lockHours?.activeWindow?.endMinuteOfDay,
             lockMore = windows(b.lockHours),
             combinable = BlockDraft.combinable(b),
+            tomorrow = BlockTexts.tomorrow(b, clock),
         )
     }
 

@@ -643,6 +643,9 @@ internal fun BlockCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    BlockTexts.tomorrow(block, store.clock)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 WGap(8)
                 LockPill(block.name, active = locked || hardcore, onClick = { locking = true })

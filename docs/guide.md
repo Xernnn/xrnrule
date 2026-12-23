@@ -31,7 +31,8 @@ Four things explain most of what you'll see:
 
 ![The laptop's page with five blocks](screenshots/laptop-blocks.png)
 
-A card shows what the block covers, how it stands now, and a row for each thing it asks for. The
+A card shows what the block covers, how it stands now, a row for each thing it asks for, and
+tomorrow's minutes or hours when they differ from today's ("Tomorrow 1 h · Mon 09:00–17:00"). The
 padlock is its state, not a switch.
 
 ## 2. Your first block

@@ -201,7 +201,8 @@ a week.
 - **The laptop's pages** (the laptop app's own page and the server's status page, which the hub's
   laptop window shows as Blocks) look and work like the phone's. A block's card has the real
   icons of what it covers (one alone, or four in a 2 × 2 with "+N"), its name, how it stands in
-  grey words after a coloured dot and its day so far ("4 tries · 12 min open"); at the right, a
+  grey words after a coloured dot, its day so far ("4 tries · 12 min open") and, on the laptop app's
+  page as on the phone, tomorrow's minutes or hours when they differ from today's; at the right, a
   padlock for its state, or its one allowed action (open an earned unlock, block it again after a
   lockdown): never an on/off switch. Then "DO ALL" and a row per thing it asks for, in the
   habit's own colour where the laptop knows it, with a thin bar and a round play button for a
