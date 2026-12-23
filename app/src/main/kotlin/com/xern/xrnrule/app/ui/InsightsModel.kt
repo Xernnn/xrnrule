@@ -19,7 +19,7 @@ import java.time.ZoneId
 /** Where something happened. */
 enum class Device { PHONE, LAPTOP }
 
-enum class InsightRange(val label: String, val days: Int) { TODAY("Today", 1), WEEK("7 days", 7), MONTH("30 days", 30) }
+enum class InsightRange(val label: String, val days: Int) { TODAY("Today", 1), WEEK("7 d", 7), MONTH("30 d", 30), QUARTER("90 d", 90) }
 
 enum class DeviceFilter(val label: String) {
     ALL("All"), PHONE("Phone"), LAPTOP("Laptop");
@@ -215,7 +215,7 @@ object InsightsModel {
     fun select(events: List<InsightEvent>, device: DeviceFilter, blockId: String?): List<InsightEvent> =
         events.filter { device.shows(it.device) && (blockId == null || it.blockId == blockId) }
 
-    /** The first moment of the stretch before [range]: yesterday for today, the 7 or 30 days before. */
+    /** The first moment of the stretch before [range]: yesterday for today, the 7, 30 or 90 days before. */
     fun previousStart(range: InsightRange, nowWallMs: Long, zone: ZoneId): Long =
         today(nowWallMs, zone).minusDays(2L * range.days - 1).atStartOfDay(zone).toInstant().toEpochMilli()
 
@@ -253,7 +253,7 @@ object InsightsModel {
         val inRange = events.filter { it.atWallMs in start..nowWallMs }
         val previousStart = previousStart(range, nowWallMs, zone)
         val covered = logStartMs != null && Instant.ofEpochMilli(logStartMs).atZone(zone).toLocalDate() <= Instant.ofEpochMilli(previousStart).atZone(zone).toLocalDate()
-        val previous = if (covered) figures(events.filter { it.atWallMs in previousStart until start }) else null
+        val previous = if (covered && beforeKept(range)) figures(events.filter { it.atWallMs in previousStart until start }) else null
         val today = today(nowWallMs, zone)
         fun dateOf(e: InsightEvent): LocalDate = Instant.ofEpochMilli(e.atWallMs).atZone(zone).toLocalDate()
         val tries = inRange.filter { it.kind == EventKind.BLOCKED }
@@ -491,6 +491,7 @@ object InsightsModel {
         laptop: Map<LocalDate, UsageDay>,
         sitesKeptDays: Int = SITE_LOG_DAYS,
     ): Previous? {
+        if (!beforeKept(range)) return null
         val today = today(nowWallMs, zone)
         val first = today.minusDays(2L * range.days - 1)
         val dates = (0 until range.days).map { first.plusDays(it.toLong()) }
@@ -520,6 +521,24 @@ object InsightsModel {
             dates.any { phoneOwn[it]?.sites?.isNotEmpty() == true }
         return Previous(apps, sites, sitesKnown)
     }
+
+    /** How far back everything is kept: the devices' logs, and the server's copy of them and of screen time. */
+    const val KEPT_DAYS = 120
+
+    /** Whether the stretch before [range] is kept: the 90 days before 90 days aren't, and part of them would read as less. */
+    fun beforeKept(range: InsightRange): Boolean = range.days * 2 <= KEPT_DAYS
+
+    /**
+     * The phone's time a day, [counted] here filled up from its [own] copy on the server, the larger
+     * of the two per app or site as [previousTime] has it: Android forgets its usage after a week
+     * or two, and the phone's site log after 31 days.
+     */
+    fun filled(counted: Map<LocalDate, Map<String, Long>>, own: Map<LocalDate, Map<String, Long>>): Map<LocalDate, Map<String, Long>> =
+        (counted.keys + own.keys).associateWith { day ->
+            val a = counted[day].orEmpty()
+            val b = own[day].orEmpty()
+            (a.keys + b.keys).associateWith { maxOf(a[it] ?: 0L, b[it] ?: 0L) }
+        }
 
     /** How long the phone keeps its own site log (SiteUsageLog). */
     const val SITE_LOG_DAYS = 31
@@ -592,8 +611,8 @@ object InsightsModel {
 
     /**
      * #32: usage of a block's targets in the stretch before its newest RULE change in [changes]
-     * vs the same length after, up to [nowWallMs]. Null when nothing changed in the range, the
-     * block is gone, or the stretch after is under half a day.
+     * vs the same length after, up to [nowWallMs], or as long as is kept before it ([KEPT_DAYS]).
+     * Null when nothing changed in the range, the block is gone, or that is under half a day.
      */
     fun beforeAfterRule(
         changes: List<InsightEvent>,
@@ -610,7 +629,8 @@ object InsightsModel {
             .filter { it.kind == EventKind.RULE && it.blockId != null && (blockId == null || it.blockId == blockId) }
             .maxByOrNull { it.atWallMs } ?: return null
         val block = blocks.firstOrNull { it.id == change.blockId } ?: return null
-        val span = nowWallMs - change.atWallMs
+        val kept = nowWallMs - KEPT_DAYS * 86_400_000L
+        val span = minOf(nowWallMs - change.atWallMs, change.atWallMs - kept)
         if (span < 12 * 3_600_000L) return null
         val beforeStart = change.atWallMs - span
         fun of(from: Long, to: Long): Long {
@@ -641,7 +661,7 @@ object InsightsModel {
             what = change.what,
             atWallMs = change.atWallMs,
             beforeMs = of(beforeStart, change.atWallMs),
-            afterMs = of(change.atWallMs, nowWallMs),
+            afterMs = of(change.atWallMs, change.atWallMs + span),
             spanMs = span,
         )
     }

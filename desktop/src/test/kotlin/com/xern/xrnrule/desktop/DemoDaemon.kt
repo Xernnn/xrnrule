@@ -46,7 +46,7 @@ import javax.imageio.ImageIO
 import kotlin.random.Random
 
 /**
- * The laptop's page on made-up data, for looking at it: blocks of every kind, a month of history
+ * The laptop's page on made-up data, for looking at it: blocks of every kind, four months of history
  * on both devices, site icons drawn here. Nothing is enforced (no window system, no
  * notifications), nothing syncs and nothing is fetched from the network.
  *
@@ -203,12 +203,12 @@ object Demo {
         return 20
     }
 
-    /** One device's log over the last 35 days, in [FileTelemetry]'s line format, oldest first. */
+    /** One device's log over the 120 days it is kept, in [FileTelemetry]'s line format, oldest first. */
     fun log(now: Long, zone: ZoneId, seed: Int, apps: List<String>, sites: List<String>): List<Pair<Long, String>> {
         val r = Random(seed)
         val out = mutableListOf<Pair<Long, String>>()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        for (back in 0..34) {
+        for (back in 0..119) {
             val date = today.minusDays(back.toLong())
             val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
             val weekend = date.dayOfWeek.value >= 6
@@ -305,7 +305,7 @@ object Demo {
         val r = Random(11)
         val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay()
         val min = 60_000L
-        val days = (0L until 30L).associate { back ->
+        val days = (0L until 120L).associate { back ->
             val browser = (60 + r.nextInt(180)) * min
             val sites = mapOf(
                 "youtube.com" to browser * (20 + r.nextInt(25)) / 100,

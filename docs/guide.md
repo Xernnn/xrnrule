@@ -219,9 +219,10 @@ Blocked desktop apps then stay open, but websites close after a minute.
 
 ## 10. Insights
 
-Pick today, 7 or 30 days, and one device or all.
+Pick today, 7, 30 or 90 days, and one device or all.
 
-- **Blocked tries**, **Unlocked**, **Bought**, **Breaks**, **Habits:** each against the time before.
+- **Blocked tries**, **Unlocked**, **Bought**, **Breaks**, **Habits:** each against the time before
+  (not for 90 days: only 120 are kept).
 - **Most tried** and **When:** what you reach for, and at what hour.
 - **Screen time:** per app and site, on each device.
 - **With a rule** and **Before · after:** whether a block changed anything.

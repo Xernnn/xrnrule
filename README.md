@@ -186,9 +186,9 @@ a week.
   phone. At most 64 KB each and 400 in all; a logo goes again only when it changed, at most once
   a day.
 - **Insights.** Both devices' history (the laptop's comes through the sync server), for today,
-  7 or 30 days, all devices or one: blocked tries, time unlocked, minutes bought, breaks and
+  7, 30 or 90 days, all devices or one: blocked tries, time unlocked, minutes bought, breaks and
   habits, each over the same figure for the stretch before (once the log reaches back to its
-  first day); tries per day (per hour on Today) stacked by block, each column's split shown on
+  first day; not for 90 days, as 120 are kept); tries per day (per hour on Today) stacked by block, each column's split shown on
   hover or tap, and when in the week they come; the most tried apps and sites, and on which
   device; a row per block (tries and their trend, unlocks and time open, minutes bought, a daily
   limit's use a day against it, clean days in a row); screen time, each day's on each device, and

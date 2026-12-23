@@ -14,7 +14,11 @@
 
 import { h, s, icon, deviceIcon, deviceOf, duration, toneAt, toneDot, OTHER_TONE, limitTone, meter, blockLogos, cluster, logo, siteKey, targetKey, limitOn, ruleChange } from "./ui.js";
 
-export const RANGES = { today: 1, week: 7, month: 30 };
+export const RANGES = { today: 1, week: 7, month: 30, quarter: 90 };
+/** How far back the devices' logs, their screen time and the server's record of both go. */
+const KEPT_DAYS = 120;
+/** Whether the [n] days before the last [n] are kept: the 90 before 90 aren't, and part of them would read as less. */
+const beforeKept = (n) => n * 2 <= KEPT_DAYS;
 const DAY = 86_400_000;
 /** One device's habit done, logged again by the other within this, is the same one. */
 const SAME_HABIT_MS = 10 * 60_000;
@@ -227,7 +231,7 @@ const eventBlocks = (e, blocks) => {
 };
 
 /**
- * Everything the Insights page shows, for [range] ("today", "week", "month") on [device] ("all",
+ * Everything the Insights page shows, for [range] ("today", "week", "month", "quarter") on [device] ("all",
  * "phone", "laptop"), of one block or all ([block]: an id or null).
  *
  * input: {events (merged, mergeShared), blocks (normalizeBlocks), limits ({block: {device id:
@@ -260,7 +264,7 @@ export function compute(input, { range = "week", device = "all", block = null } 
   // reaches back to its first day: a log begun since would say "0 before" about days it never saw.
   const logStart = events.reduce((a, e) => Math.min(a, e.at), Infinity);
   const beforeFrom = dayStart(zone, first - n);
-  const before = logStart < dayStart(zone, first - n + 1) ? figuresOf(shown.filter((e) => e.at >= beforeFrom && e.at < from)) : null;
+  const before = beforeKept(n) && logStart < dayStart(zone, first - n + 1) ? figuresOf(shown.filter((e) => e.at >= beforeFrom && e.at < from)) : null;
 
   // Blocked tries over time, and each block's part of them: by hour for today, else by day.
   const order = [...blocks.map((b) => b.id), null];
@@ -339,12 +343,8 @@ export function compute(input, { range = "week", device = "all", block = null } 
   }
   const top = [...tops.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
 
-  const screen = input.usage
-    ? withBefore(
-      screenTime(input.usage, input.usageNames, { first, today, device, block, blocks }),
-      screenTime(input.usage, input.usageNames, { first: first - n, today: first - 1, device, block, blocks }),
-    )
-    : null;
+  const stretch = (from, to) => screenTime(input.usage, input.usageNames, { first: from, today: to, device, block, blocks });
+  const screen = !input.usage ? null : beforeKept(n) ? withBefore(stretch(first, today), stretch(first - n, first - 1)) : stretch(first, today);
 
   const ruleSplit = ruleCovered(input.usage, { first, today, device, block, blocks, top });
   const beforeAfter = beforeAfterRule(inRange, blocks, input.usage, { now, zone, device, block });
@@ -385,8 +385,9 @@ export function ruleCovered(usage, { first, today, device = "all", block = null,
 }
 
 /**
- * #32: usage of a block's targets before its newest RULE change vs the same length after.
- * Null when nothing changed, the block is gone, or the stretch after is under half a day.
+ * #32: usage of a block's targets before its newest RULE change vs the same length after, up to
+ * now or as long as is kept before it (KEPT_DAYS). Null when nothing changed, the block is gone,
+ * or that is under half a day.
  */
 export function beforeAfterRule(events, blocks, usage, { now, zone, device = "all", block = null }) {
   const change = [...(events ?? [])].filter((e) => e.t === "rule" && e.block && (!block || e.block === block))
@@ -394,7 +395,7 @@ export function beforeAfterRule(events, blocks, usage, { now, zone, device = "al
   if (!change) return null;
   const b = blocks.find((x) => x.id === change.block);
   if (!b) return null;
-  const span = now - change.at;
+  const span = Math.min(now - change.at, change.at - (now - KEPT_DAYS * DAY));
   if (span < 12 * 3_600_000) return null;
   const beforeStart = change.at - span;
   const of = (from, to) => {
@@ -417,7 +418,7 @@ export function beforeAfterRule(events, blocks, usage, { now, zone, device = "al
     }
     return total;
   };
-  return { block: b.id, what: change.what ?? null, at: change.at, beforeMs: of(beforeStart, change.at), afterMs: of(change.at, now), spanMs: span };
+  return { block: b.id, what: change.what ?? null, at: change.at, beforeMs: of(beforeStart, change.at), afterMs: of(change.at, change.at + span), spanMs: span };
 }
 
 /**
@@ -724,18 +725,20 @@ function barsChart(data) {
   const bars = data.bars;
   const hourly = data.range === "today";
   const max = niceMax(Math.max(1, ...bars.map((b) => b.total)));
-  /** [text, class] under a column, or null: 7 days by weekday, 30 by date every fifth, hours every third. */
+  /** [text, class] under a column, or null: 7 days by weekday, 30 by date every fifth, 90 every fifteenth, hours every third. */
   const tick = (b, i) => {
     if (hourly) return b.hour % 3 ? null : [String(b.hour).padStart(2, "0"), b.hour % 6 ? "minor" : ""];
     if (bars.length <= 7) return [WEEKDAY[weekdayIndex(b.day)], ""];
     const back = bars.length - 1 - i;
-    return back % 5 ? null : [tickFmt.format(new Date(b.day * DAY)), back % 10 ? "minor" : ""];
+    const step = bars.length > 31 ? 15 : 5;
+    return back % step ? null : [tickFmt.format(new Date(b.day * DAY)), back % (step * 2) ? "minor" : ""];
   };
   const isNow = (b) => (hourly ? b.hour === data.nowHour : b.day === data.today);
   const later = (b) => hourly && b.hour > data.nowHour;
   const when = (b) => (hourly ? `${hh(b.hour)}–${hh((b.hour + 1) % 24)}` : dayTitle(b.day, data.today));
 
-  const plot = h("div", { class: "bplot" }, h("i", { class: "gl", style: { top: "0" } }), h("i", { class: "gl", style: { top: "50%" } }));
+  const dense = bars.length > 31 ? " dense" : "";
+  const plot = h("div", { class: `bplot${dense}` }, h("i", { class: "gl", style: { top: "0" } }), h("i", { class: "gl", style: { top: "50%" } }));
   const tip = h("div", { class: "btip", hidden: true, "aria-hidden": "true" });
   let on = null;
   const hide = () => {
@@ -784,7 +787,7 @@ function barsChart(data) {
     h("div", { class: "baxis" }, [max, max / 2, 0].map((v, i) => h("span", { style: { top: `${i * 50}%` } }, String(Math.round(v))))),
     plot,
     h("span"),
-    h("div", { class: "blabels" }, bars.map((b, i) => {
+    h("div", { class: `blabels${dense}` }, bars.map((b, i) => {
       const [text, cls] = tick(b, i) ?? ["", ""];
       return h("span", { class: `${cls}${isNow(b) ? " now" : ""}`.trim() }, text);
     })));
@@ -908,7 +911,7 @@ function screenCard(data, view, actions) {
   return [
     devices.length > 1 && h("div", { class: "st-devs" }, devices.map((d) =>
       h("span", { title: d === "phone" ? "Phone" : "Laptop" }, deviceIcon(d), h("b", {}, duration(st[d]))))),
-    data.range !== "today" && h("div", { class: "st-days", "aria-hidden": "true" }, st.days.map((d) =>
+    data.range !== "today" && h("div", { class: `st-days${st.days.length > 31 ? " dense" : ""}`, "aria-hidden": "true" }, st.days.map((d) =>
       h("span", { class: `st-day${d.day === data.today ? " now" : ""}`, title: `${dayTitle(d.day, data.today)} · ${duration(d.total)}` },
         h("span", { class: "st-col", style: { height: `${(d.total / most) * 100}%` } },
           ["laptop", "phone"].filter((k) => d[k] > 0).map((k) => h("i", { class: `st-${k}`, style: { flex: `${d[k]} 0 0px` } })))))),
@@ -1017,7 +1020,7 @@ export function renderInsights(root, input, view, actions) {
   const peak = data.peak;
   root.replaceChildren(
     h("div", { class: "ins-controls" },
-      seg([["today", "Today"], ["week", "7 days"], ["month", "30 days"]], view.range, actions.setRange),
+      seg([["today", "Today"], ["week", "7 days"], ["month", "30 days"], ["quarter", "90 days"]], view.range, actions.setRange),
       seg([["all", "All"], ["phone", "Phone"], ["laptop", "Laptop"]], view.device, actions.setDevice, "devices"),
       picked && h("span", { class: "picked" }, cluster(picked.logos, 24), h("span", {}, picked.name),
         h("button", { type: "button", class: "icon-btn small", title: "Every block", "aria-label": "Every block", onclick: () => actions.pickBlock(null) }, icon("close")))),
@@ -1065,7 +1068,7 @@ function pickupsCard(data) {
   if (!p?.days?.length) return null;
   const most = Math.max(1, ...p.days.map((d) => d.pickups));
   return h("section", { class: "card" }, cardHead("Pickups", String(p.total)),
-    data.range !== "today" && h("div", { class: "st-days", "aria-hidden": "true" }, p.days.map((d) =>
+    data.range !== "today" && h("div", { class: `st-days${p.days.length > 31 ? " dense" : ""}`, "aria-hidden": "true" }, p.days.map((d) =>
       h("span", { class: `st-day${d.day === data.today ? " now" : ""}`, title: `${dayTitle(d.day, data.today)} · ${d.pickups}` },
         h("span", { class: "st-col", style: { height: `${(d.pickups / most) * 100}%` } },
           h("i", { class: "st-phone", style: { flex: `${d.pickups || 1} 0 0px` } }))))));
