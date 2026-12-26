@@ -358,12 +358,11 @@ private fun OverlayPartRow(
                 fraction = part.fraction,
                 note = when {
                     part.done -> null
-                    part.appLabel != null && part.running -> "Counting while you use ${part.appLabel}"
-                    part.appLabel != null -> "Start it, then use ${part.appLabel}"
+                    part.appLabel != null -> "Counts while you use ${part.appLabel}"
                     part.running -> "Counting while you wait here"
                     else -> "Start it and wait here"
                 },
-                action = if (armed && !part.done) ({
+                action = if (armed && !part.done && part.appLabel == null) ({
                     RowAction(
                         if (part.running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         if (part.running) "Pause timer" else "Start timer",
