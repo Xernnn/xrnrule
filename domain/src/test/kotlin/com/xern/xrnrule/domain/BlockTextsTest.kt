@@ -253,7 +253,7 @@ class BlockTextsTest {
     fun summaryCountsOnlyWhatHoldsHere() {
         val clock = FakeClock()
         val blocked = strict("1")
-        val open = strict("2", schedule = Schedule(all, window(21, 23)))
+        val open = strict("2", schedule = Schedule(all, window(21, 23))).copy(targetPackages = setOf("com.other"))
         val off = strict("3").copy(enabled = false)
         val laptop = strict("4").copy(devices = Devices.LAPTOP)
         val world = buildWorld(listOf(blocked, open, off, laptop), clock = clock).copy(deviceKind = DeviceKind.PHONE)
@@ -279,5 +279,49 @@ class BlockTextsTest {
         // Past the daily limit it can't be taken: the refusal says so instead.
         val full = world.copy(settings = world.settings.copy(dailyCapMs = 30L * 60_000))
         assertNull(BlockTexts.unlockCost(engine, full, "b", clock))
+    }
+
+    // "Blocked until 17:00" of a block that then still asks for its habit read as a promise.
+    @Test
+    fun hoursOfAHabitBlockSayTheHabitIsStillToDo() {
+        val clock = FakeClock()
+        val block = checklistBlock("c", target = "com.target").copy(blockedHours = Schedule(all, window(9, 17)))
+        val world = buildWorld(listOf(block), mapOf("c" to items("c", 1)), clock)
+        assertEquals("Blocked until 17:00, then do the habit", BlockTexts.headline(engine, world, block, clock).text)
+        assertEquals("Blocked hours · 5 h to go, then do the habit", BlockTexts.back(engine, world, block, clock)!!.why)
+        val limitFirst = block.copy(dailyAllowanceMs = 30 * 60_000L)
+        assertEquals("free minutes come first", "Blocked until 17:00", BlockTexts.headline(engine, buildWorld(listOf(limitFirst), clock = clock), limitFirst, clock).text)
+    }
+
+    // On a day left out of its schedule it said "1 h left today", of a limit that stops nothing that day.
+    @Test
+    fun aDayWithoutItsRulesSaysSo() {
+        val clock = FakeClock() // a Thursday
+        val block = modeBlock("a", BlockMode.ALLOWANCE, dailyAllowanceMs = 3_600_000L, schedule = Schedule(all - 4, null))
+        val world = buildWorld(listOf(block), clock = clock)
+        assertEquals(BlockTexts.Headline("Open · its rules start tomorrow", BlockTexts.Tone.OPEN), BlockTexts.headline(engine, world, block, clock))
+    }
+
+    // Its card said "4 min left today" while another block over the same site kept it shut.
+    @Test
+    fun anOpenBlockWhoseSitesAreAllShutByAnotherSaysWhich() {
+        val clock = FakeClock()
+        val a = modeBlock("a", BlockMode.ALLOWANCE, targetPackages = emptySet(), targetSites = setOf("a.example"), dailyAllowanceMs = 600_000)
+        val both = strict("both").copy(name = "Social", targetPackages = emptySet(), targetSites = setOf("a.example", "b.example"))
+        val world = engine.reduce(buildWorld(listOf(a, both), clock = clock), BlockEvent.Tick, clock).world
+        assertEquals(BlockTexts.Headline("Blocked by Social", BlockTexts.Tone.BLOCKED), BlockTexts.headline(engine, world, a, clock))
+        val more = a.copy(targetSites = setOf("a.example", "c.example"))
+        val part = engine.reduce(buildWorld(listOf(more, both), clock = clock), BlockEvent.Tick, clock).world
+        assertEquals("c.example is open", "Open · 10 min left today", BlockTexts.headline(engine, part, more, clock).text)
+    }
+
+    @Test
+    fun anEarnedUnlockTooLongForTheDaySaysSo() {
+        val clock = FakeClock()
+        val block = checklistBlock("c", unlockMs = 60 * 60_000L)
+        val earned = engine.reduce(buildWorld(listOf(block), mapOf("c" to items("c", 1)), clock), BlockEvent.ToggleChecklistItem("c-i0", true), clock).world
+        assertEquals("Ready to open", BlockTexts.headline(engine, earned, earned.block("c")!!, clock).text)
+        val used = earned.copy(unlockLog = mapOf("x@1" to 15 * 60_000L), dailyUsageEpochDay = clock.epochDay())
+        assertEquals("Done · not enough unlock time left today", BlockTexts.headline(engine, used, used.block("c")!!, clock).text)
     }
 }
