@@ -439,7 +439,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     case "beat": // a private window's page: its tab says so, which the page itself can't change
       (async () => {
         // xrnrule's own pages are no site in front: the script in them stops at this answer.
-        if (onEngine(sender?.url, await engineUrl())) return { engine: true };
+        if (onEngine(sender?.url, await engineUrl())) {
+          // Its block page goes back to the site as soon as xrnrule opens it, and an old list here
+          // would send it straight back, over and over until the next poll. The page loading is the
+          // sign: fetch the list now.
+          if ((sender?.frameId ?? 0) === 0 && new URL(sender.url).pathname === "/block") refreshRules();
+          return { engine: true };
+        }
         // Our block page stands in for a site only as the tab's own page, never framed by another.
         const extras = {};
         if (msg.channels !== undefined) extras.channels = msg.channels;

@@ -182,6 +182,19 @@ const backHere = (back, site) => {
   }
   return siteMatches(host, site.split("/")[0].toLowerCase());
 };
+/**
+ * Whether the page may go back to [url] now. The browser may not have heard yet that the site is
+ * open, and sends it right back here: then a try every two seconds, not one with every load.
+ */
+function mayReturn(url) {
+  try {
+    const last = JSON.parse(sessionStorage.getItem("returned") ?? "null");
+    const since = Date.now() - (last?.at ?? 0);
+    if (last?.url === url && since >= 0 && since < 2000) return false;
+    sessionStorage.setItem("returned", JSON.stringify({ url, at: Date.now() }));
+  } catch {} // no storage here: go
+  return true;
+}
 const siteBlocked = (host) => state.blockedSites.some((d) => siteMatches(host, d) && !(state.siteExceptions[d] ?? []).some((e) => siteMatches(host, e)));
 const appName = (id) => state?.appNames?.[id] ?? apps?.find((a) => a.id === id)?.name ?? id;
 
@@ -1612,7 +1625,7 @@ function blockPageView() {
   if (!historyLoading && Date.now() - historyAt > 60_000) loadHistory();
   const tries = Math.max(0, ...blocks.map((b) => blockDays()?.get(b.id)?.tries ?? 0));
   const what = blockedApp ? appName(blockedApp) : blockedSite;
-  if (!still && backHere(backUrl, blockedSite)) {
+  if (!still && backHere(backUrl, blockedSite) && mayReturn(backUrl)) {
     location.replace(backUrl);
     return null;
   }

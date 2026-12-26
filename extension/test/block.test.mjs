@@ -11,7 +11,7 @@ const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf
  * block.js opened at [url], with xrnrule answering every beat with [verdict]. [android]: in the
  * phone's browser; [answer]: xrnrule's own answer to the served page (null: it doesn't answer).
  */
-function blockPage(url, verdict, { android = false, answer = verdict, framed = false } = {}) {
+function blockPage(url, verdict, { android = false, answer = verdict, framed = false, storage } = {}) {
   const u = new URL(url);
   const elements = {};
   const element = (id) => (elements[id] ??= {
@@ -23,7 +23,7 @@ function blockPage(url, verdict, { android = false, answer = verdict, framed = f
   const asked = [];
   const bodyClasses = new Set();
   const sandbox = {
-    URL, URLSearchParams, console,
+    URL, URLSearchParams, console, sessionStorage: storage,
     navigator: { userAgent: android ? "Mozilla/5.0 (Linux; Android 15) Mobile" : "Mozilla/5.0 (X11; Linux x86_64)" },
     document: {
       body: { classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } },
@@ -121,4 +121,15 @@ test("served, the page reports as xrnrule's own page, never as the extension (I5
   assert.equal(init.method, "POST");
   assert.deepEqual(JSON.parse(init.body), { host: "youtube.com", focused: true, standIn: true });
   assert.ok(!("X-Xrnrule-Key" in init.headers));
+});
+
+test("sent right back by a browser that hasn't heard, the page waits before trying again", () => {
+  const kept = {};
+  const storage = { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } };
+  const back = "https://example.com/";
+  const load = () => blockPage(`${PAGE}?site=example.com#${back}`, { blocked: false }, { storage }).replaced;
+  assert.deepEqual(load(), [back]);
+  assert.deepEqual(load(), [], "a moment later: not in a loop");
+  kept.returned = JSON.stringify({ url: back, at: Date.now() - 2500 });
+  assert.deepEqual(load(), [back]);
 });
