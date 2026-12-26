@@ -172,7 +172,7 @@ fewer apps, turning it off, deleting it, and easier rules for buying minutes.
   Leaving the page cancels it.
 - **Settings → Unlocks → Making a block easier → From the next morning** makes such changes wait
   until 06:00 the next day instead.
-- **Turning a block off** asks for how long. One left off for a week is asked about.
+- **Turning a block off**, with the switch on its card on either device, asks for how long. One left off for a week is asked about.
 
 ## 8. Locks and hardcore
 

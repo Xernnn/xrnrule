@@ -61,10 +61,8 @@ import com.xern.xrnrule.app.ui.theme.DataColor
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockTexts
-import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.EnforcementTier
-import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.deleteBlock
 
 /**
@@ -101,14 +99,8 @@ fun turnOffRequest(store: WorldStore, block: Block): LoosenRequest = LoosenReque
     store.editGuarded { w ->
         // Off from the morning (I61), the days count from there.
         val from = if (w.settings.loosenNextDay) BlockEdits.nextMorning(store.clock) else store.clock.nowWallMs()
-        w.turnedOff(block.id, days, from, store.clock)
+        BlockEdits.turnedOff(w, block.id, days, from, store.clock)
     }
-}
-
-/** I58: [blockId] off from [fromWall] for [days] days, the first one part of a day; 0 = until it's turned on again. */
-internal fun World.turnedOff(blockId: String, days: Int, fromWall: Long, clock: Clock): World {
-    val until = if (days > 0) BlockEdits.offUntil(fromWall, days, clock) else 0
-    return copy(blocks = blocks.map { if (it.id == blockId) it.copy(enabled = false, offUntilWall = until) else it })
 }
 
 /** [BlockTexts.offFor], for one that begins tomorrow when [nextDay]. */

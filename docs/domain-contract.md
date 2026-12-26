@@ -196,6 +196,12 @@ kia nhận nó cũng chờ 60 s của mình (I57). Lúc áp sau khi chờ, chỉ
 (`BlockEdits.settingsRebased`): thứ máy kia siết trong lúc chờ ở lại. Ngoại lệ duy nhất: lockdown **không đang chạy** thì
 sửa/xóa tự do (`BlockEdits.guardNeeded`). Test: `BlockEditsTest`.
 
+**Sửa ở laptop** (từ 0.16.0). Trang laptop bật, tắt và sửa block như điện thoại: công tắc trên thẻ (I58;
+tắt là nới lỏng, chờ như mọi nới lỏng, bật thì ngay), app và loại app của điện thoại, thêm hay bỏ habit, timer
+hay hạn mức (`BlockForms.Form.shape`; kiểu block đi theo luật nó có, I44), và lúc nào luật được tính
+(`rulesOn`). Mọi thay đổi vẫn xét bằng `BlockEdits.loosens`, `itemsLoosen` và `opens`. Vẫn chỉ ở điện thoại:
+quét thẻ NFC (I43), hardcore, mở khóa khẩn cấp (I40).
+
 **Chép block.** Form của block mới điền sẵn từ một block đang có (`BlockDraft.copying`; laptop:
 `BlockForms.copy`). Bản chép là block riêng, id và checklist mới, `ARMED`, chưa tick gì; block gốc
 không đổi. Lưu nó đi đúng đường của block mới: một block `HABIT` chung target với block gốc là
