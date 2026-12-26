@@ -91,6 +91,9 @@
 .switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background 0.15s; }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
 .switch:checked::after { background: var(--on-accent); transform: translateX(20px); }
+.tools .switch { width: 42px; height: 28px; }
+.tools .switch::after { top: 4px; left: 4px; width: 16px; height: 16px; }
+.tools .switch:checked::after { transform: translateX(14px); }
 /* A round tick in the app lists. */
 .applist input[type="checkbox"], .form .pick {
   appearance: none; flex: none; width: 22px; height: 22px; margin: 0; border-radius: 50%; border: 1.6px solid var(--muted); display: grid; place-items: center; cursor: pointer;

@@ -97,12 +97,14 @@ Without a server it blocks on the laptop only, and nothing it does reaches the p
 
 - **Blocks** can be made on either device. On the local page, **New block** makes one with
   the phone's choices (a habit with tasks, a timer or both, a daily limit, a schedule or a
-  lockdown), covering laptop apps and websites; add phone apps to it on the phone. A daily
+  lockdown), covering websites and the apps of both devices. The phone's are those it has told
+  its screen time of, so one never opened there isn't in the list yet. A daily
   limit can also have "at most N minutes in a row, then a break" and can be shared or per
   device; a schedule can have several times; any block can leave parts of its sites alone
-  (music.youtube.com). **Edit** changes a block's name, laptop apps, sites, minutes and tasks,
-  links a task to a habit, or deletes it. Sites are shared with the phone; laptop apps only matter here. Tightening is
-  instant. Anything that loosens a block waits 60 seconds with the page open, like on the
+  (music.youtube.com). **Edit** changes all of that on a block there is, adds or drops its habit,
+  timer or limit, or deletes it. The **switch** on its card turns it off, for today, 3 days, a week
+  or until you turn it on, and back on at once. An NFC tag and hardcore are set up on the phone. Sites are shared with the phone; laptop apps only matter here. Tightening is
+  instant. Anything that loosens a block, turning it off included, waits with the page open, like on the
   phone, and a hardcore block can only be loosened on the phone.
 - **Opening a blocked app** closes it at once, and the block page opens in the browser to say
   why. When a block starts while the app is open (an unlock running out, blocked hours

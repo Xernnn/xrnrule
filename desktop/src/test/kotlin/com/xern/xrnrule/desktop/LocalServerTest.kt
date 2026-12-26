@@ -2,6 +2,7 @@ package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.AllowanceUse
 import com.xern.xrnrule.domain.Block
+import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockLock
@@ -629,6 +630,43 @@ class LocalServerTest {
         // A page of another site can't send X-Xrnrule, so it locks nothing.
         assertEquals(403, d.postWithoutHeader("/api/lock", """{"blockId":"mine","days":30}"""))
         assertEquals(now + week, lock("mine")!!.untilWall)
+    }
+
+    @Test
+    fun i58_theCardsSwitchTurnsABlockOffAfterItsWait_andOnAtOnce() {
+        val site = Block("soft", "Soft", targetSites = setOf("a.example.com"), trigger = Trigger(TriggerType.CHECKLIST, -1, TriggerUnit.ITEMS), mode = BlockMode.SCHEDULE)
+        val d = Daemon(listOf(site, site.copy(id = "hard", enforcementTier = EnforcementTier.HARDCORE), site.copy(id = "locked", lock = BlockLock(1_800_000_000_000 + 86_400_000_000, 1))))
+        fun off(id: String, days: Int = 3) = d.postJson("/api/enabled", """{"blockId":"$id","on":false,"days":$days}""")
+        fun block(id: String) = d.store.world.value.block(id)!!
+        assertTrue(off("soft", 2).error() != null)
+        assertTrue(off("hard").error().orEmpty().contains("phone"))
+        assertTrue(off("locked").error().orEmpty().contains("locked"))
+        assertEquals(403, d.postWithoutHeader("/api/enabled", """{"blockId":"soft","on":false,"days":0}"""))
+
+        val wait = off("soft")
+        assertTrue(d.confirm(wait.token()).error() != null)
+        assertTrue("still on through the wait", block("soft").enabled)
+        d.clock.mono += 60_000
+        assertEquals(null, d.confirm(wait.token()).error())
+        assertFalse(block("soft").enabled)
+        assertEquals(BlockEdits.offUntil(d.clock.nowWallMs(), 3, d.clock), block("soft").offUntilWall)
+        assertTrue(block("hard").enabled && block("locked").enabled)
+
+        assertEquals(JsonObject(emptyMap()), d.postJson("/api/enabled", """{"blockId":"soft","on":true}"""))
+        assertTrue(block("soft").enabled)
+        assertEquals(0L, block("soft").offUntilWall)
+    }
+
+    @Test
+    fun droppingTheHabitOfABlockWaits_andTakesItsTasksAlong() {
+        val habit = Block("h", "H", targetSites = setOf("a.example.com"), trigger = Trigger(TriggerType.CHECKLIST, -1, TriggerUnit.ITEMS))
+        val d = Daemon(listOf(habit), checklist = mapOf("h" to listOf(ChecklistItem("h-1", "h", "Stretch", 0))))
+        val wait = d.postJson("/api/block", """{"id":"h","name":"H","sites":["a.example.com"],"shape":true,"mode":"ALLOWANCE","checklist":false,"limitOn":true,"allowanceMin":20}""")
+        assertEquals(BlockMode.HABIT, d.store.world.value.block("h")!!.mode)
+        d.clock.mono += 60_000
+        assertEquals(null, d.confirm(wait.token()).error())
+        assertEquals(BlockMode.ALLOWANCE, d.store.world.value.block("h")!!.mode)
+        assertTrue(d.store.world.value.items("h").isEmpty())
     }
 
     @Test

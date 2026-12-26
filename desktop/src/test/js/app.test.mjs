@@ -30,7 +30,7 @@ function load(href, window = {}) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil });", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v) });", page);
   return page;
 }
 
@@ -172,4 +172,41 @@ test("a click's own change is drawn at once, and nothing is drawn between its pr
   assert.equal(page.held(), true, "the click is still to come");
   fire("click");
   assert.equal(page.held(), false, "the button draws what it changed");
+});
+
+test("the phone's apps to pick from are those it named, and those already picked", () => {
+  const { phoneAppList } = load("http://127.0.0.1:47321/");
+  const day = (...apps) => ({ apps: Object.fromEntries(apps.map((a) => [a, 1])) });
+  const history = {
+    usage: { phone: { "2026-01-01": day("com.video", "com.nameless") }, laptop: { "2026-01-01": day("steam") } },
+    usageNames: { "com.video": "Video", steam: "Steam" },
+  };
+  assert.equal(JSON.stringify(phoneAppList(new Set(["com.gone"]), history)), JSON.stringify([{ id: "com.gone", name: "com.gone" }, { id: "com.video", name: "Video" }]));
+  assert.equal(phoneAppList(new Set(), null).length, 0);
+});
+
+test("a block's kind follows its rules, and its hours go on blocking", () => {
+  const { setRule, formMode, editing } = load("http://127.0.0.1:47321/");
+  const data = {
+    mode: "SCHEDULE", checklist: false, timer: false, appTime: false, limitOn: false, hoursOn: false, hoursAllDay: false,
+    hours: { days: [1], startMin: 0, endMin: 1, moreWindows: [] }, days: [6, 7], startMin: 600, endMin: 720, moreWindows: [], allDay: false,
+  };
+  editing({ blockId: "b", data });
+  assert.equal(formMode(), "SCHEDULE");
+  setRule("limitOn", true);
+  assert.equal(formMode(), "ALLOWANCE");
+  assert.equal(data.hoursOn, true);
+  assert.equal(data.hours.days.join(), "6,7");
+  assert.equal(data.hours.startMin, 600);
+  setRule("timer", true);
+  setRule("appTime", true);
+  assert.equal(data.timer, false, "a block has one timer");
+  assert.equal(formMode(), "HABIT");
+  setRule("appTime", false);
+  setRule("limitOn", false);
+  assert.equal(formMode(), "SCHEDULE");
+  assert.equal(data.days.join(), "6,7");
+  assert.equal(data.startMin, 600);
+  editing({ blockId: "b", data: { ...data, mode: "LOCKDOWN", limitOn: true } });
+  assert.equal(formMode(), "LOCKDOWN");
 });

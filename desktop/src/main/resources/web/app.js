@@ -9,7 +9,7 @@
 // The page redraws every second, but only what has no text field in it: the block form and the
 // settings you edit are built once and kept, so typing never loses its place.
 
-import { h, s, icon, duration, checkIn, daySpans, dayStrip, limitTone, savedTheme, saveTheme, applyTheme, row, tag, joinTag, statePill, cluster, blockLogos, coverText, kindNames, habitHue, logo, siteKey, deskKey, iconSource, pooled } from "./ui.js";
+import { h, s, icon, duration, checkIn, daySpans, dayStrip, limitTone, savedTheme, saveTheme, applyTheme, row, tag, joinTag, statePill, cluster, blockLogos, coverText, kindNames, KINDS, habitHue, logo, siteKey, deskKey, iconSource, pooled } from "./ui.js";
 import { normalizeBlocks, mergeShared, renderInsights, dayByBlock, dayLine, clockAt } from "./insights.js";
 
 iconSource({ url: (key) => `/api/icon?key=${encodeURIComponent(key)}` });
@@ -571,8 +571,7 @@ function strictBody(b) {
 
 /**
  * A block's one allowed action, where its state would be: open an earned unlock, or block it
- * again once a lockdown is over. Null for every other block: the state shows instead, and there
- * is no switch to turn a block off (I-numbers in docs/domain-contract.md).
+ * again once a lockdown is over. Null for every other block: the state shows instead.
  */
 function sideAction(b) {
   if (b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection) {
@@ -682,9 +681,58 @@ function blockCard(b) {
         b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection && b.unlockCost && h("span", { class: "cost" }, b.unlockCost),
         editable && h("div", { class: "tools" },
           lockChoices(b, Date.now() + clockOffset).length > 0 && h("button", { class: "round small edit", type: "button", "data-key": `lock:${b.id}`, title: "Lock", "aria-label": `Lock ${b.name}`, onclick: () => openLock(b) }, icon("lockClock")),
-          h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit"))))),
+          h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit")),
+          onSwitch(b)))),
     body.length > 0 && h("div", { class: "rows" }, body),
     !onBlockPage && b.pending && pendingLine(`${b.pending.deletes ? "Deleted" : b.pending.turnsOff ? "Off" : "Changes"} ${b.pending.at}`, `keep:${b.id}`, () => keepAsItIs(b.id)));
+}
+
+// ---- on and off (contract I58) -----------------------------------------------------------------
+// The phone's switch: on at once; off asks for how long, then waits as any loosening does.
+
+const OFF_DAYS = [[1, "Today"], [3, "3 days"], [7, "A week"], [0, "Until I turn it on"]];
+let turningOff = null; // { blockId, name } while the length is being picked
+let offView = null; // { node, key }
+
+function onSwitch(b) {
+  return h("input", {
+    type: "checkbox", role: "switch", class: "switch", "data-key": `on:${b.id}`, checked: b.enabled, title: b.enabled ? "Turn off" : "Turn on", "aria-label": `${b.name} on`,
+    onchange: (e) => {
+      const on = e.target.checked;
+      e.target.checked = b.enabled; // as the daemon has it, until it says otherwise
+      if (on) return setOn(b.id, b.name, true);
+      turningOff = { blockId: b.id, name: b.name };
+      render();
+    },
+  });
+}
+
+async function setOn(blockId, name, on, days = 0) {
+  turningOff = null;
+  const result = await post("/api/enabled", { blockId, on, days });
+  message = result.error ?? "";
+  if (result.token) startGuard(result.token, result.waitMs, result.label ?? `Turning ${name} off`, false);
+  refresh();
+}
+
+/** Shows or takes down the picker of how long. */
+function showOff() {
+  const want = turningOff?.blockId ?? null;
+  if ((offView?.key ?? null) === want) return;
+  offView?.node.remove();
+  offView = null;
+  if (!want) return;
+  const { blockId, name } = turningOff;
+  const close = () => { turningOff = null; render(); };
+  const first = (days, label) => (days === 1 && state?.settings.loosenNextDay ? "Tomorrow" : label);
+  const node = h("div", { class: "scrim", role: "dialog", "aria-modal": "true", "aria-label": `Turn ${name} off`, onkeydown: (e) => e.key === "Escape" && close() },
+    h("div", { class: "modal" },
+      h("p", { class: "what" }, `Turn ${name} off`),
+      h("div", { class: "actions" }, OFF_DAYS.map(([days, label]) => h("button", { class: "btn outline", type: "button", "data-key": `offfor:${days}`, onclick: () => setOn(blockId, name, false, days) }, first(days, label)))),
+      h("button", { class: "btn outline", type: "button", onclick: close }, "Cancel")));
+  offView = { node, key: want };
+  document.body.append(node);
+  node.querySelector(".btn")?.focus();
 }
 
 // ---- several into one (contract I64) ---------------------------------------------------------
@@ -783,8 +831,8 @@ function showLock() {
 
 // ---- the block form ------------------------------------------------------------------------
 // The phone's create screen, on the laptop (BlockForms.kt has the rules). A new block targets
-// laptop apps and websites; phone apps are added on the phone. An edit keeps the block's kind
-// and unlock method; anything that loosens it waits 60 s with the page open.
+// apps of both devices and websites, and an edit can change its kind and how it unlocks; anything
+// that loosens it waits with the page open. An NFC tag and hardcore need the phone.
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -804,6 +852,7 @@ async function openForm(b, fill = null, replaces = null, copies = null) {
   message = "";
   const hours = { days: [1, 2, 3, 4, 5, 6, 7], startMin: 540, endMin: 1020, moreWindows: [] };
   const base = { limitOn: false, habitFirst: false, hoursOn: false, hoursAllDay: false, hours, checklist: true, timer: false, combineOr: false, timerMin: 30, unlockMin: 5, selfPaced: true, devices: "BOTH", dailyOn: true, allowanceMin: 30, rowOn: false, rowMin: 15, rowBreakMin: 15, opensOn: false, opensPerDay: 3, openWaitOn: false, openWaitS: 5, perDevice: false, lockdownMin: 60, days: [1, 2, 3, 4, 5], startMin: 540, endMin: 1020, moreWindows: [], allDay: false,
+    appTime: false, timerApps: new Set(), kinds: new Set(), rulesOn: false, appsOf: "LAPTOP", itemsText: "", linked: new Map(),
     everything: false, freeChannelsText: "", finishVideoOn: false, finishVideoMin: 5, followFocus: false, followBed: false, bank: false, moreEarn: false,
     byDayOn: false, byDay: {}, stepOn: false, stepBy: 5, stepTo: 15, carryHalf: false, capsOn: false, caps: [], windDownOn: false, windDownMin: 10, watch: false,
     lockOn: false, lockAllDay: false, lock: { days: [1, 2, 3, 4, 5, 6, 7], startMin: 1260, endMin: 420, moreWindows: [] }, moreLimit: false, moreRest: false };
@@ -817,13 +866,20 @@ async function openForm(b, fill = null, replaces = null, copies = null) {
         ...base,
         name: b.name,
         mode: b.mode,
+        checklist: b.mode === "HABIT" && b.trigger !== "TIMER",
+        timer: b.mode === "HABIT" && b.trigger !== "CHECKLIST" && !b.habitPackages?.length,
+        appTime: b.mode === "HABIT" && b.trigger !== "CHECKLIST" && b.habitPackages?.length > 0,
+        timerApps: new Set(b.habitPackages ?? []),
+        kinds: new Set(b.kinds ?? []),
+        rulesOn: b.mode !== "SCHEDULE" && b.scheduleText != null,
+        appsOf: b.desktopApps.length ? "LAPTOP" : "PHONE",
         timerMin: min(b.requiredMs) || 30,
         combineOr: b.combineOr,
         unlockMin: min(b.unlockMs),
         selfPaced: b.selfPaced,
         devices: b.devices,
         dailyOn: !b.hasLimit || b.daily != null,
-        limitOn: b.hasLimit,
+        limitOn: b.hasLimit || b.mode === "ALLOWANCE",
         habitFirst: b.habitFirst,
         hoursOn: b.hoursDays != null,
         hoursAllDay: b.hoursDays != null && b.hoursStart == null,
@@ -876,19 +932,19 @@ async function openForm(b, fill = null, replaces = null, copies = null) {
         startMin: b.scheduleStart ?? base.startMin,
         endMin: b.scheduleEnd ?? base.endMin,
         moreWindows: b.moreWindows.map((w) => ({ ...w })),
-        allDay: b.mode === "SCHEDULE" && b.scheduleStart == null,
+        allDay: b.scheduleStart == null,
         wholeDays: b.mode === "SCHEDULE" && b.scheduleStart == null,
         newTask: "",
       },
-      apps: new Set(b.desktopApps), sitesText: b.sites.join("\n"), exceptText: b.exceptSites.join("\n"), filter: "", error: "",
+      apps: new Set(b.desktopApps), phone: new Set(b.phonePackages ?? []), sitesText: b.sites.join("\n"), exceptText: b.exceptSites.join("\n"), filter: "", error: "",
     }
     : {
       blockId: null,
       data: {
-        ...base, name: "", kind: "HABIT", setTime: "SCHEDULE", itemsText: "", linked: new Map(),
+        ...base, name: "", kind: "HABIT", setTime: "SCHEDULE",
         ...(fill && { kind: "ALLOWANCE", name: fill.site ?? appName(fill.app), allowanceMin: fill.minutes ?? base.allowanceMin }),
       },
-      apps: new Set(fill?.app ? [fill.app] : []), sitesText: fill?.site ?? "", exceptText: "", filter: "", error: "",
+      apps: new Set(fill?.app ? [fill.app] : []), phone: new Set(), sitesText: fill?.site ?? "", exceptText: "", filter: "", error: "",
     };
   formNode = null;
   window.scrollTo(0, 0);
@@ -896,6 +952,7 @@ async function openForm(b, fill = null, replaces = null, copies = null) {
   const loads = [];
   if (!apps) loads.push(fetch("/api/apps").then((r) => r.json()).then((list) => (apps = list)));
   if (!habits && state?.syncConfigured) loads.push(fetch("/api/habits").then((r) => r.json()).then((list) => (habits = list)).catch(() => (habits = { error: "Can't list your habits." })));
+  if (!historyData) loads.push(loadHistory()); // the phone's apps, by the names it gave them
   await Promise.allSettled(loads);
   if (form && fill?.app && form.data.name === fill.app) form.data.name = appName(fill.app); // its name came with the list
   if (form) rebuildForm();
@@ -907,9 +964,46 @@ function closeForm() {
   render();
 }
 
+/** Whether the form can change a block's kind: any being edited but a lockdown, which stays one. */
+const reshapes = () => !!form.blockId && form.data.mode !== "LOCKDOWN";
+
+/**
+ * One way to unlock it, or its limit, turned on or off. A block has one timer. Hours keep meaning
+ * "blocked" as rules come and go: alone they are its schedule, beside a rule its blocked hours (I44).
+ */
+function setRule(key, on) {
+  const d = form.data;
+  const was = formMode();
+  d[key] = on;
+  if (on && key === "timer") d.appTime = false;
+  if (on && key === "appTime") d.timer = false;
+  const now = formMode();
+  if (reshapes() && was === "SCHEDULE" && now !== "SCHEDULE") {
+    d.hoursOn = true;
+    d.hoursAllDay = d.allDay;
+    d.hours = { days: d.days, startMin: d.startMin, endMin: d.endMin, moreWindows: d.moreWindows };
+    Object.assign(d, { rulesOn: false, days: [1, 2, 3, 4, 5, 6, 7], allDay: true, moreWindows: [] });
+  } else if (reshapes() && was !== "SCHEDULE" && now === "SCHEDULE") {
+    if (d.hoursOn) Object.assign(d, { allDay: d.hoursAllDay, days: d.hours.days, startMin: d.hours.startMin, endMin: d.hours.endMin, moreWindows: d.hours.moreWindows });
+    d.hoursOn = false;
+    d.wholeDays = true;
+  }
+}
+
+/** The phone's apps to pick from, [{id, name}]: those its screen time has named, and those picked. */
+function phoneAppList(picked, history) {
+  const ids = new Set(picked);
+  for (const [device, days] of Object.entries(history?.usage ?? {})) {
+    if (device === "laptop") continue;
+    for (const day of Object.values(days)) for (const id of Object.keys(day.apps ?? {})) if (history.usageNames[id]) ids.add(id);
+  }
+  return [...ids].map((id) => ({ id, name: history?.usageNames?.[id] ?? id })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The mode the form is about: the block's own, or the one picked for a new block. */
 function formMode() {
   const d = form.data;
+  if (reshapes()) return d.checklist || d.timer || d.appTime ? "HABIT" : d.limitOn ? "ALLOWANCE" : "SCHEDULE";
   if (form.blockId || form.replaces || form.copies) return d.mode;
   return d.kind === "TIME" ? d.setTime : d.kind;
 }
@@ -950,16 +1044,30 @@ function buildForm(b) {
   const number = (key, attrs = {}) => h("input", { type: "number", min: 1, step: 1, value: d[key], oninput: (e) => (d[key] = Number(e.target.value)), ...attrs });
   const field = (label, input) => h("label", { class: "field" }, h("span", {}, label), input);
   const check = (key, label) => h("label", { class: "check" }, h("span", {}, label), h("input", { type: "checkbox", class: "switch", checked: d[key], onchange: (e) => { d[key] = e.target.checked; rebuildForm(); } }));
-  const pick = (key, label) => h("label", { class: "check" }, h("input", { type: "checkbox", class: "pick", checked: d[key], onchange: (e) => { d[key] = e.target.checked; rebuildForm(); } }), label);
+  // A way to unlock it, or its limit: turning one changes the block's kind, and where its hours go.
+  const rule = (key, label, cls = "pick") => {
+    const box = h("input", { type: "checkbox", class: cls, "data-key": `rule:${key}`, checked: d[key], onchange: (e) => { setRule(key, e.target.checked); rebuildForm(); } });
+    return h("label", { class: "check" }, cls === "pick" ? [box, label] : [h("span", {}, label), box]);
+  };
   const seg = (key, options) => h("div", { class: "seg" }, options.map(([value, label]) =>
     h("button", { type: "button", class: d[key] === value ? "on" : "", onclick: () => { d[key] = value; rebuildForm(); } }, label)));
   const group = (title, ...children) => [title && h("h3", { class: "section" }, title), h("div", { class: "group" }, children)];
   // What most blocks don't use, behind one row; open from the start on a block that does.
   const more = (key, rows) => (d[key] ? rows() : h("button", { class: "more", type: "button", "data-key": key, onclick: () => { d[key] = true; rebuildForm(); } }, h("span", {}, "More"), icon("chevronDown")));
 
+  // A list of the phone's apps to tick, those in [picked].
+  const phoneRows = (picked, changed = () => {}) => {
+    const q = form.filter.toLowerCase();
+    const all = phoneAppList(picked, historyData);
+    if (!all.length) return [h("div", { class: "note" }, historyData ? "None yet" : "Loading your apps…")];
+    return all.filter((a) => picked.has(a.id) || !q || a.name.toLowerCase().includes(q)).map((a) => h("label", {},
+      h("input", { type: "checkbox", checked: picked.has(a.id), onchange: (e) => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); changed(); } }), a.name));
+  };
+
   // What to block
   const list = h("div", { class: "applist" });
   const drawList = () => {
+    if (d.appsOf === "PHONE") return list.replaceChildren(...phoneRows(form.phone, () => drawCaps()));
     const q = form.filter.toLowerCase();
     const shown = (apps ?? []).filter((a) => form.apps.has(a.id) || !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q));
     const missing = [...form.apps].filter((id) => !(apps ?? []).some((a) => a.id === id));
@@ -970,17 +1078,17 @@ function buildForm(b) {
           a.name, h("small", {}, a.id))));
   };
   drawList();
-  const everythingCheck = h("label", { class: "check" },
-    h("input", { type: "checkbox", checked: !!d.everything, onchange: (e) => { d.everything = e.target.checked; if (d.everything) { form.apps = new Set(); form.sitesText = ""; drawCaps(); } rebuildForm(); } }),
-    "Everything except a list");
+  const everythingCheck = h("label", { class: "check" }, h("span", {}, "Everything except a list"),
+    h("input", { type: "checkbox", class: "switch", checked: !!d.everything, onchange: (e) => { d.everything = e.target.checked; if (d.everything) { form.apps = new Set(); form.sitesText = ""; drawCaps(); } rebuildForm(); } }));
   const targetsGroup = group("What to block",
     everythingCheck,
-    !d.everything && h("input", { type: "search", placeholder: "Find a laptop app", value: form.filter, oninput: (e) => { form.filter = e.target.value; drawList(); } }),
+    !d.everything && seg("appsOf", [["PHONE", `Phone apps${form.phone.size ? ` · ${form.phone.size}` : ""}`], ["LAPTOP", `Laptop apps${form.apps.size ? ` · ${form.apps.size}` : ""}`]]),
+    !d.everything && h("input", { type: "search", placeholder: "Find an app", value: form.filter, oninput: (e) => { form.filter = e.target.value; drawList(); } }),
     !d.everything && list,
+    !d.everything && d.appsOf === "PHONE" && h("div", { class: "checks" }, [...new Set([...Object.keys(KINDS), ...d.kinds])].map((id) => h("label", { class: "check" },
+      h("input", { type: "checkbox", class: "pick", checked: d.kinds.has(id), onchange: (e) => (e.target.checked ? d.kinds.add(id) : d.kinds.delete(id)) }), `All ${(KINDS[id] ?? id).toLowerCase()}`))),
     !d.everything && field("Websites", h("textarea", { value: form.sitesText, placeholder: "youtube.com\nreddit.com", oninput: (e) => (form.sitesText = e.target.value), onchange: () => drawCaps() })),
     field(d.everything ? "Except these sites" : "Leave these alone", h("textarea", { class: "short", value: form.exceptText, placeholder: "music.youtube.com", oninput: (e) => (form.exceptText = e.target.value) })),
-    (b?.phoneApps > 0 || b?.kinds?.length > 0) && h("div", { class: "note" },
-      `+ ${[b.phoneApps > 0 && `${b.phoneApps} phone app${b.phoneApps === 1 ? "" : "s"}`, b.kinds?.length > 0 && kindNames(b.kinds)].filter(Boolean).join(" · ")}`),
     field("Blocks on", seg("devices", [["BOTH", "Both"], ["PHONE", "Phone"], ["LAPTOP", "Laptop"]])));
 
   // Days and times, for a schedule or a block's blocked hours.
@@ -1019,7 +1127,7 @@ function buildForm(b) {
     const picked = [
       ...[...form.apps].map((id) => `desk:${id}`),
       ...form.sitesText.split(/[\s,]+/).filter(Boolean).map((x) => `site:${x}`),
-      ...(b?.phonePackages ?? []).map((p) => `app:${p}`),
+      ...[...form.phone].map((p) => `app:${p}`),
     ];
     capsBox.replaceChildren(
       ...d.caps.map((c, i) => h("div", { class: "cap" },
@@ -1058,15 +1166,19 @@ function buildForm(b) {
     field("Phone and laptop", seg("perDevice", [[false, "Share one limit"], [true, "Each has its own"]])),
     more("moreLimit", moreLimits),
   ];
-  const limitSet = mode === "ALLOWANCE" ? group("Daily limit", limitFields())
-    : mode === "HABIT" && group("Daily limit",
-      check("limitOn", "Limit it too"),
+  const limitSet = mode === "ALLOWANCE" && !reshapes() ? group("Daily limit", limitFields())
+    : (mode === "HABIT" || reshapes()) && group("Daily limit",
+      rule("limitOn", mode === "HABIT" ? "Limit it too" : "Limit it", "switch"),
       d.limitOn && limitFields(),
-      d.limitOn && (d.dailyOn || d.opensOn) && field("What comes first", seg("habitFirst", [[false, "Limit first"], [true, "Habit first"]])));
+      mode === "HABIT" && d.limitOn && (d.dailyOn || d.opensOn) && field("What comes first", seg("habitFirst", [[false, "Limit first"], [true, "Habit first"]])));
   const hoursSet = (mode === "HABIT" || mode === "ALLOWANCE") && group("Blocked hours",
     check("hoursOn", "Block it outright at set times"),
     d.hoursOn && check("hoursAllDay", "All day on these days"),
     d.hoursOn && timesEditor(d.hours, d.hoursAllDay));
+  const rulesSet = (mode === "HABIT" || mode === "ALLOWANCE") && !form.replaces && !form.copies && group("When the rules count",
+    check("rulesOn", "Only at some times"),
+    d.rulesOn && check("allDay", "All day on these days"),
+    d.rulesOn && timesEditor(d, d.allDay));
   const hasHours = mode === "SCHEDULE" || (hoursSet && d.hoursOn);
   // Lock hours that are on now lock it as soon as it's saved, and only an emergency unlock ends that.
   const locksNote = h("div", { class: "note" });
@@ -1098,10 +1210,14 @@ function buildForm(b) {
 
   // How it unlocks
   let rules;
+  const ways = () => h("div", { class: "checks" }, rule("checklist", "Do tasks"), rule("appTime", "Time in phone apps"), rule("timer", "Wait on a timer"));
   if (mode === "HABIT") {
-    const hasTasks = isNew ? d.checklist : b.trigger !== "TIMER";
-    const hasTimer = isNew ? d.timer : b.trigger !== "CHECKLIST";
-    const linkList = !isNew ? null : Array.isArray(habits)
+    const ours = isNew || reshapes();
+    const hasTasks = ours ? d.checklist : b.trigger !== "TIMER";
+    const hasTimer = ours ? d.timer || d.appTime : b.trigger !== "CHECKLIST";
+    // Tasks it has are changed one by one; the first ones come with the form.
+    const firstTasks = hasTasks && (isNew || (reshapes() && !(b.mode === "HABIT" && b.trigger !== "TIMER")));
+    const linkList = !firstTasks ? null : Array.isArray(habits)
       ? h("div", { class: "applist short" }, habits.length ? habits.map((x) => {
         const on = d.linked.has(x.uuid);
         const link = on && d.linked.get(x.uuid);
@@ -1118,14 +1234,15 @@ function buildForm(b) {
       }) : h("div", { class: "note" }, "No habits yet"))
       : h("div", { class: "note" }, habits?.error ?? (state?.syncConfigured ? "Loading…" : "Needs sync"));
     rules = group("How it unlocks",
-      isNew
-        ? h("div", { class: "checks" }, pick("checklist", "Do tasks"), pick("timer", "Wait on a timer"))
+      ours
+        ? ways()
         : h("div", { class: "note form-how" }, how(b) ?? ""),
       hasTasks && hasTimer && field("Needs", seg("combineOr", [[false, "Both"], [true, "Either one"]])),
-      hasTimer && field("Timer (minutes)", number("timerMin")),
-      isNew && hasTasks && field("Tasks", h("textarea", { value: d.itemsText, placeholder: "One per line", oninput: (e) => (d.itemsText = e.target.value) })),
-      isNew && hasTasks && h("div", { class: "field" }, h("span", {}, "Habits that unlock it"), linkList),
-      !isNew && hasTasks && h("div", { class: "field" }, h("span", {}, "Tasks"), h("div", { class: "form-items" }),
+      hasTimer && field(d.appTime ? "Minutes in them" : "Timer (minutes)", number("timerMin")),
+      ours && d.appTime && h("div", { class: "field" }, h("span", {}, "Apps that count"), h("div", { class: "applist short" }, phoneRows(d.timerApps))),
+      firstTasks && field("Tasks", h("textarea", { value: d.itemsText, placeholder: "One per line", oninput: (e) => (d.itemsText = e.target.value) })),
+      firstTasks && h("div", { class: "field" }, h("span", {}, "Habits that unlock it"), linkList),
+      !firstTasks && hasTasks && h("div", { class: "field" }, h("span", {}, "Tasks"), h("div", { class: "form-items" }),
         form.blockId && h("div", { class: "row" },
           h("input", { type: "text", class: "new-task", placeholder: "A new task", value: d.newTask, oninput: (e) => (d.newTask = e.target.value), onkeydown: (e) => e.key === "Enter" && addTask() }),
           h("button", { class: "btn", type: "button", onclick: addTask }, icon("add"), "Add")),
@@ -1147,6 +1264,8 @@ function buildForm(b) {
     rules = group("Lockdown", field("Minutes", number("lockdownMin")));
   }
 
+  const waysSet = reshapes() && mode !== "HABIT" && group("How it unlocks", ways());
+
   const leave = () => { cancelGuard(); message = ""; closeForm(); };
   // An error is about what was sent: it goes as soon as something changes.
   return h("div", { class: "subpage", "data-block": form.blockId ?? "" },
@@ -1161,9 +1280,11 @@ function buildForm(b) {
         isNew && field("Kind", seg("kind", [["HABIT", "Habit"], ["ALLOWANCE", "Daily limit"], ["TIME", "Set time"]])),
         isNew && d.kind === "TIME" && seg("setTime", [["SCHEDULE", "On a schedule"], ["LOCKDOWN", "For a while, from now"]])),
       targetsGroup,
+      waysSet,
       rules,
       limitSet,
       hoursSet,
+      rulesSet,
       earnSet,
       restSet,
       errorBox,
@@ -1189,12 +1310,18 @@ function showFormError(text) {
 
 async function submitForm() {
   const d = form.data;
+  if (formMode() === "HABIT" && d.appTime && !d.timerApps.size) return showFormError("Pick the apps that count");
   const result = await post("/api/block", {
     id: form.blockId,
     replaces: form.replaces ?? [],
     copies: form.copies ?? null,
     name: d.name,
     mode: formMode(),
+    shape: reshapes(),
+    phoneApps: [...form.phone],
+    kinds: [...d.kinds],
+    timerApps: d.appTime ? [...d.timerApps] : [],
+    rulesOn: form.replaces || form.copies ? null : d.rulesOn,
     desktopApps: d.everything ? [] : [...form.apps],
     sites: d.everything ? [] : form.sitesText.split(/[\s,]+/).filter(Boolean),
     exceptSites: form.exceptText.split(/[\s,]+/).filter(Boolean),
@@ -1205,7 +1332,7 @@ async function submitForm() {
     followBed: !!d.followBed,
     bank: !!d.bank,
     checklist: d.checklist,
-    timer: d.timer,
+    timer: d.timer || d.appTime,
     combineOr: d.combineOr,
     timerMin: d.timerMin,
     unlockMin: d.unlockMin,
@@ -1737,6 +1864,7 @@ function render() {
   if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   showWait();
   showLock();
+  showOff();
 }
 
 refresh();

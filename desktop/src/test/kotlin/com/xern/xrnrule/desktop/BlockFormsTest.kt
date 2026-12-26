@@ -71,7 +71,7 @@ class BlockFormsTest {
 
     @Test
     fun theFormSaysWhatsMissing_inThePhonesWords() {
-        assertEquals("Pick a laptop app, add a website, or block everything", reason(BlockForms.create(World(), Form(name = "x", items = listOf("a")), clock)))
+        assertEquals("Pick an app, add a website, or block everything", reason(BlockForms.create(World(), Form(name = "x", items = listOf("a")), clock)))
         assertEquals("Give the block a name", reason(BlockForms.create(World(), Form(sites = listOf("a.com"), items = listOf("a")), clock)))
         assertEquals("Add at least one task", reason(BlockForms.create(World(), Form(name = "x", sites = listOf("a.com")), clock)))
         assertEquals(
@@ -89,7 +89,7 @@ class BlockFormsTest {
         val phoneOnly = ok(BlockForms.create(World(), Form(name = "x", sites = listOf("a.com"), items = listOf("a"), devices = Devices.PHONE), clock))
         assertEquals(Devices.PHONE, phoneOnly.block.devices)
         assertEquals(
-            "Laptop apps aren't blocked on the phone: add a website, block everything, or phone apps on the phone",
+            "Nothing here is blocked on that device: add a website, or one of its apps",
             reason(BlockForms.create(World(), Form(name = "y", desktopApps = listOf("steam"), items = listOf("a"), devices = Devices.PHONE), clock)),
         )
         val both = ok(BlockForms.edit(phoneOnly.world, Form(id = phoneOnly.block.id, name = "x", sites = listOf("a.com"), items = listOf("a")), clock))
@@ -371,5 +371,83 @@ class BlockFormsTest {
         val whole = Block("b", "B", targetSites = setOf("reddit.com"), mode = BlockMode.SCHEDULE, schedule = Schedule(setOf(6, 7), null), trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS))
         val form = Form(id = "b", name = "B", sites = listOf("reddit.com"), days = setOf(6, 7), allDay = true)
         assertEquals(whole.schedule, ok(BlockForms.edit(World(blocks = listOf(whole)), form, clock)).block.schedule)
+    }
+
+    private val limit = Block(
+        "b", "Video", targetSites = setOf("a.com"), targetPackages = setOf("com.video"), mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 600_000,
+        trigger = Trigger(TriggerType.CHECKLIST, -1, TriggerUnit.ITEMS),
+    )
+    private val edit = Form(id = "b", name = "Video", sites = listOf("a.com"), allowanceMin = 10, limitOn = true, shape = true, mode = BlockMode.ALLOWANCE)
+
+    @Test
+    fun anEditAddsPhoneAppsAndKinds_andTakingOneAwayLoosens() {
+        val world = World(blocks = listOf(limit))
+        val more = ok(BlockForms.edit(world, edit.copy(phoneApps = listOf("com.video", "com.photos"), kinds = listOf("game")), clock)).block
+        assertEquals(setOf("com.video", "com.photos"), more.targetPackages)
+        assertEquals(setOf("game"), more.targetCategories)
+        assertFalse(BlockEdits.loosens(limit, more))
+        assertTrue(BlockEdits.loosens(limit, ok(BlockForms.edit(world, edit.copy(phoneApps = emptyList()), clock)).block))
+        assertEquals("a form that doesn't say keeps them", limit.targetPackages, ok(BlockForms.edit(world, edit, clock)).block.targetPackages)
+        val made = ok(BlockForms.create(World(), Form(name = "New", phoneApps = listOf("com.photos"), items = listOf("Stretch")), clock)).block
+        assertEquals(setOf("com.photos"), made.targetPackages)
+    }
+
+    @Test
+    fun anEditCanAddAndDropAHabit() {
+        val world = World(blocks = listOf(limit))
+        val habit = edit.copy(mode = BlockMode.HABIT, checklist = true, habitFirst = true, linked = listOf(LinkedHabit("u1", "Plank")))
+        assertEquals("Add at least one task", reason(BlockForms.edit(world, habit.copy(linked = emptyList()), clock)))
+        val r = ok(BlockForms.edit(world, habit, clock))
+        assertEquals(BlockMode.HABIT, r.block.mode)
+        assertEquals(TriggerType.CHECKLIST, r.block.trigger.type)
+        assertEquals(600_000L, r.block.dailyAllowanceMs)
+        assertEquals(listOf("u1"), r.world.items("b").map { it.habitId })
+        assertFalse("a habit before the limit only tightens", BlockEdits.loosens(limit, r.block))
+        // Its tasks stay through an edit, and go with the habit.
+        assertEquals(1, ok(BlockForms.edit(r.world, habit.copy(linked = emptyList()), clock)).world.items("b").size)
+        val back = ok(BlockForms.edit(r.world, edit, clock))
+        assertEquals(BlockMode.ALLOWANCE, back.block.mode)
+        assertTrue(back.world.items("b").isEmpty())
+        assertTrue(BlockEdits.loosens(r.block, back.block))
+    }
+
+    @Test
+    fun anEditCanCountTimeInPhoneApps() {
+        val timed = ok(BlockForms.edit(World(blocks = listOf(limit)), edit.copy(mode = BlockMode.HABIT, checklist = false, timer = true, timerMin = 15, timerApps = listOf("com.study")), clock)).block
+        assertEquals(Trigger(TriggerType.TIMER, 900_000, TriggerUnit.MS, habitPackages = setOf("com.study")), timed.trigger)
+        // Another app that counts is another way to earn it.
+        val other = edit.copy(mode = BlockMode.HABIT, checklist = false, timer = true, timerMin = 15, timerApps = listOf("com.game"))
+        assertTrue(BlockEdits.loosens(timed, ok(BlockForms.edit(World(blocks = listOf(timed)), other, clock)).block))
+    }
+
+    @Test
+    fun hoursStayHoursAsRulesComeAndGo() {
+        val hours = limit.copy(mode = BlockMode.SCHEDULE, dailyAllowanceMs = 0, schedule = Schedule(setOf(1, 2), TimeWindow(540, 1020)))
+        val limited = ok(BlockForms.edit(World(blocks = listOf(hours)), edit.copy(hoursOn = true, hoursDays = setOf(1, 2), hoursStartMin = 540, hoursEndMin = 1020, rulesOn = false), clock)).block
+        assertEquals(Schedule.ALWAYS, limited.schedule)
+        assertEquals(hours.schedule, limited.blockedHours)
+        assertFalse(BlockEdits.loosens(hours, limited))
+        val dropped = ok(BlockForms.edit(World(blocks = listOf(hours)), edit.copy(rulesOn = false), clock)).block
+        assertTrue("its hours left out", BlockEdits.loosens(hours, dropped))
+        val back = ok(BlockForms.edit(World(blocks = listOf(limited)), edit.copy(mode = BlockMode.SCHEDULE, limitOn = false, days = setOf(1, 2), startMin = 540, endMin = 1020), clock)).block
+        assertEquals(hours, back.copy(trigger = hours.trigger, state = hours.state))
+    }
+
+    @Test
+    fun theDaysItsRulesCountCanChange() {
+        val world = World(blocks = listOf(limit))
+        val weekdays = ok(BlockForms.edit(world, edit.copy(rulesOn = true, allDay = true, days = (1..5).toSet()), clock)).block
+        assertEquals(Schedule((1..5).toSet(), null), weekdays.schedule)
+        assertTrue(BlockEdits.loosens(limit, weekdays))
+        assertEquals(weekdays.schedule, ok(BlockForms.edit(World(blocks = listOf(weekdays)), edit, clock)).block.schedule)
+        assertEquals(Schedule.ALWAYS, ok(BlockForms.edit(World(blocks = listOf(weekdays)), edit.copy(rulesOn = false), clock)).block.schedule)
+        assertEquals("Pick at least one day", reason(BlockForms.edit(world, edit.copy(rulesOn = true, days = emptySet()), clock)))
+    }
+
+    @Test
+    fun aLockdownKeepsItsKindWhateverTheFormSays() {
+        val lockdown = limit.copy(mode = BlockMode.LOCKDOWN, dailyAllowanceMs = 0, lockdownMs = 600_000)
+        assertEquals(BlockMode.LOCKDOWN, ok(BlockForms.edit(World(blocks = listOf(lockdown)), edit.copy(lockdownMin = 10), clock)).block.mode)
+        assertEquals(BlockMode.ALLOWANCE, ok(BlockForms.edit(World(blocks = listOf(limit)), edit.copy(mode = BlockMode.LOCKDOWN), clock)).block.mode)
     }
 }

@@ -29,6 +29,7 @@ import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
 import com.xern.xrnrule.domain.epochDay
+import com.xern.xrnrule.domain.itemsLoosen
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
@@ -150,6 +151,7 @@ class LocalServer(
             ex.requestMethod == "GET" && path == "/api/copy" -> send(ex, 200, copying(query["id"].orEmpty()))
             ex.requestMethod == "POST" && path == "/api/block/delete" -> send(ex, 200, deleteBlock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/item" -> send(ex, 200, item(json.parseToJsonElement(body(ex)).jsonObject))
+            ex.requestMethod == "POST" && path == "/api/enabled" -> send(ex, 200, enabled(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/lock" -> send(ex, 200, lock(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "POST" && path == "/api/lockdown" -> send(ex, 200, lockdownAll(json.parseToJsonElement(body(ex)).jsonObject))
             ex.requestMethod == "GET" && path == "/api/apps" -> send(ex, 200, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(DesktopApps.App.serializer()), DesktopApps.all()))
@@ -317,8 +319,8 @@ class LocalServer(
      * unlock would open more of what other habit blocks block ([BlockEdits.opens], I6): then it
      * waits out the guard of each (contract §2.3), and a hardcore one only loosens on the phone.
      */
-    private fun loosening(old: Block, new: Block?, change: (World) -> World): String {
-        val loosens = new == null || BlockEdits.loosens(old, new)
+    private fun loosening(old: Block, new: Block?, itemsLoosened: Boolean = false, change: (World) -> World): String {
+        val loosens = new == null || itemsLoosened || BlockEdits.loosens(old, new)
         val opened = new?.let { BlockEdits.opens(store.world.value, old, it, loosens) }.orEmpty()
         return guardedBy(listOfNotNull(old.takeIf { loosens }), opened, change = change)
     }
@@ -424,13 +426,20 @@ class LocalServer(
             }
         }
         val old = world.block(form.id) ?: return error("That block is gone.")
-        val new = when (val r = BlockForms.edit(world, form, store.clock)) {
+        val made = when (val r = BlockForms.edit(world, form, store.clock)) {
             is BlockForms.Result.Invalid -> return error(r.reason)
-            is BlockForms.Result.Ok -> r.block
+            is BlockForms.Result.Ok -> r
         }
+        val new = made.block
+        val (wasItems, newItems) = world.items(old.id) to made.world.items(old.id)
         // Applied as what the form changed, onto the block as it is by then (§2.3): what the phone
         // added or tightened meanwhile, during the wait above all, stays.
-        return loosening(old, new) { w -> w.copy(blocks = w.blocks.map { if (it.id == old.id) BlockForms.onto(old, new, it) else it }) }
+        return loosening(old, new, itemsLoosen(wasItems, newItems)) { w ->
+            if (w.block(old.id) == null) return@loosening w // deleted meanwhile
+            val next = w.copy(blocks = w.blocks.map { if (it.id == old.id) BlockForms.onto(old, new, it) else it })
+            if (newItems == wasItems) next
+            else with(BlockForms) { next.withItems(old.id, BlockEdits.rebasedItems(wasItems, newItems, w.items(old.id))) }
+        }
     }
 
     /**
@@ -478,6 +487,25 @@ class LocalServer(
             store.edit { w -> BlockEdits.lockFor(w, id, store.clock.nowWallMs(), days * 86_400_000L)?.also { locked = true } ?: w }
         }
         return if (locked) "{}" else error("It's locked for longer already.")
+    }
+
+    /**
+     * I58: the switch on a block's card, as on the phone's. On applies at once; off is for one of
+     * [BlockEdits.OFF_DAYS] and loosens, so it goes through the block's guard: its wait or the
+     * morning, a lock refuses it, a hardcore block sends it to the phone.
+     */
+    private fun enabled(body: JsonObject): String {
+        val id = body["blockId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val old = store.world.value.block(id) ?: return error("That block is gone.")
+        val on = body["on"]?.jsonPrimitive?.booleanOrNull ?: return error("On or off?")
+        if (on) return done { w -> w.copy(blocks = w.blocks.map { if (it.id == id) it.copy(enabled = true) else it }) }
+        val days = body["days"]?.jsonPrimitive?.intOrNull?.takeIf { it in BlockEdits.OFF_DAYS } ?: return error("Pick how long to turn it off for.")
+        if (!old.enabled) return "{}"
+        return guardedBy(listOf(old), emptyList()) { w ->
+            // Off from the morning (I61), the days count from there.
+            val from = if (w.settings.loosenNextDay) BlockEdits.nextMorning(store.clock) else store.clock.nowWallMs()
+            if (w.block(id)?.enabled != true) w else BlockEdits.turnedOff(w, id, days, from, store.clock)
+        }
     }
 
     /** I63: a block that only watched blocks from now on: that only tightens. */
@@ -652,6 +680,8 @@ class LocalServer(
         val timerRunning: Boolean,
         /** I16: the phone's apps whose time counts, by the last part of their package; empty for a wait on the block page. */
         val habitApps: List<String> = emptyList(),
+        /** The same by their packages, for the form. */
+        val habitPackages: List<String> = emptyList(),
         val items: List<UiItem>,
         val redeemRejection: String?,
         val scheduleText: String?,
@@ -987,6 +1017,7 @@ class LocalServer(
             perDevice = b.perDevice,
             timerMs = progress?.accumulatedMs ?: 0,
             timerRunning = progress?.timerRunning == true,
+            habitPackages = b.trigger.habitPackages.sorted(),
             habitApps = b.trigger.habitPackages.map { it.substringAfterLast('.') }.sorted(),
             items = world.items(b.id).map { item ->
                 val habit = item.habitId?.let(world::habit)

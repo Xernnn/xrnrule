@@ -583,6 +583,12 @@ object BlockEdits {
         Instant.ofEpochMilli(fromWall).atZone(clock.zone()).toLocalDate().plusDays(days.toLong())
             .atStartOfDay(clock.zone()).toInstant().toEpochMilli()
 
+    /** I58: [blockId] off from [fromWall] for [days] days, the first one part of a day; 0 = until it's turned on again. */
+    fun turnedOff(world: World, blockId: String, days: Int, fromWall: Long, clock: Clock): World {
+        val until = if (days > 0) offUntil(fromWall, days, clock) else 0
+        return world.copy(blocks = world.blocks.map { if (it.id == blockId) it.copy(enabled = false, offUntilWall = until) else it })
+    }
+
     /** I58: what turning a block off offers, in days; 0 = until it's turned on again. */
     val OFF_DAYS: List<Int> = listOf(1, 3, 7, 0)
 

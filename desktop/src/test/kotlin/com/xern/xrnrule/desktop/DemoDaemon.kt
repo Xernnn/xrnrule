@@ -291,12 +291,19 @@ object Demo {
         override fun limits() = limits
 
         /** The phone's apps by name, as its uploads have them. */
-        override fun usage(sinceDay: String) = buildJsonObject {
-            put("usage", buildJsonObject {})
-            put("names", buildJsonObject {
-                put("com.netflix.mediaclient", "Netflix")
-                put("com.google.android.youtube", "YouTube")
-            })
+        override fun usage(sinceDay: String): JsonObject {
+            val names = mapOf(
+                "com.netflix.mediaclient" to "Netflix", "com.google.android.youtube" to "YouTube", "com.instagram.android" to "Instagram",
+                "com.zhiliaoapp.musically" to "TikTok", "com.example.reader" to "Reader", "com.example.chess" to "Chess",
+            )
+            return buildJsonObject {
+                put("usage", buildJsonObject {
+                    put("phone", buildJsonObject {
+                        put(sinceDay, buildJsonObject { put("apps", buildJsonObject { for (app in names.keys) put(app, 20 * MIN) }) })
+                    })
+                })
+                put("names", buildJsonObject { for ((app, name) in names) put(app, name) })
+            }
         }
     }
 
