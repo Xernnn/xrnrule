@@ -876,7 +876,8 @@ class BlockEngine {
      * Advances every live progress marker to now, crediting the time since the last marker to
      * whatever was foreground over that span.
      *
-     * HABIT timers (I4): only while running and the counted app/site is foreground. "Counted" is
+     * HABIT timers (I4): only while the counted app/site is foreground, and running, unless they
+     * count time in other apps (I16): being in one is the start. "Counted" is
      * [Trigger.habitPackages] when set, else the block's own targets (I16, I18) — a set test,
      * so any of several targets counts (I17).
      *
@@ -940,7 +941,7 @@ class BlockEngine {
                     // I44: using the free minutes of a limit isn't waiting on the block screen (I4).
                     world.appliesHere(block) && covers(world, block, fgPkg, fgSite) && (!block.hasLimit || fgShielded)
                 }
-                if (hasTimer && p.timerRunning && block.state == BlockState.ARMED && counted) {
+                if (hasTimer && (p.timerRunning || block.trigger.habitPackages.isNotEmpty()) && block.state == BlockState.ARMED && counted) {
                     next = next.copy(accumulatedMs = next.accumulatedMs + delta)
                 }
             }

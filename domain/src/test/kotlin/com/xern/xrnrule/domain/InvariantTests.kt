@@ -365,6 +365,22 @@ class InvariantTests {
         assertEquals(10_000L, world.progress["t1"]!!.accumulatedMs)
     }
 
+    // It needed Start pressed on the block first, so 15 minutes of study without it counted for nothing.
+    @Test
+    fun i16_timeInAHabitAppCountsWithoutStartingATimer() {
+        val clock = FakeClock()
+        val block = timerBlock("t1", requiredMs = 15L * 60_000, habitPackages = setOf("com.habit"))
+        var world = buildWorld(listOf(block), clock = clock, foregroundPkg = "com.habit")
+        assertTrue(world.countsHabitTime())
+        clock.advance(14L * 60_000)
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals(BlockState.ARMED, world.block("t1")!!.state)
+        clock.advance(60_000)
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals(BlockState.EARNED, world.block("t1")!!.state)
+        assertFalse("earned: nothing more to count", world.countsHabitTime())
+    }
+
     @Test
     fun i16_emptyHabitPackagesFallsBackToTarget() {
         val clock = FakeClock()

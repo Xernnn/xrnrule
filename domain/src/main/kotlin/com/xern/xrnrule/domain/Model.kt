@@ -64,6 +64,12 @@ object Tags {
     }
 }
 
+/** I16: whether the app in front is one whose time counts toward a block's habit now, which only the clock moves on. */
+fun World.countsHabitTime(): Boolean = blocks.any {
+    it.enabled && it.mode == BlockMode.HABIT && it.state == BlockState.ARMED && it.trigger.type != TriggerType.CHECKLIST &&
+        foregroundPkg != null && foregroundPkg in it.trigger.habitPackages
+}
+
 /** I42: whether [block] holds on this device. */
 fun World.appliesHere(block: Block): Boolean = block.devices.include(deviceKind)
 

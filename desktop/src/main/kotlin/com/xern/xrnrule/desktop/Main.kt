@@ -11,6 +11,7 @@ import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.LapseNotices
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
+import com.xern.xrnrule.domain.countsHabitTime
 import com.xern.xrnrule.domain.sharedZone
 import java.io.File
 import java.nio.file.Files
@@ -224,5 +225,5 @@ internal fun needsTicking(world: World): Boolean =
         world.pause != null ||
         world.backgroundSites.isNotEmpty() ||
         world.blocks.any { it.state == BlockState.EARNED || it.mode != BlockMode.HABIT || it.hasLimit || it.blockedHours != null } ||
-        world.progress.values.any { it.timerRunning } ||
+        world.progress.values.any { it.timerRunning } || world.countsHabitTime() || // I16
         world.focus?.let { it.running || it.resumeAtWall != null } == true // I37

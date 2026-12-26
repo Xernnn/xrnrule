@@ -496,3 +496,19 @@ test("I56: 'not paired' is no answer: the badge says so, and a minute on everyth
   await settle();
   assert.ok(written.at(-1)?.some((r) => r.condition.requestDomains.includes("reddit.com")), "a minute on, everything with a rule");
 });
+
+test("the block page loading fetches the rule list, so a site that just opened isn't sent back until the next poll", async () => {
+  const messages = [];
+  const bg = answering({ "chrome.runtime.onMessage.addListener": (fn) => { messages.push(fn); } });
+  const [onMessage] = messages;
+  const fetches = async (url, frameId = 0) => {
+    await settle();
+    bg.urls.length = 0;
+    await new Promise((resolve) => onMessage({ type: "beat", host: "x", focused: true }, { tab: { id: 9 }, frameId, url }, resolve));
+    for (let i = 0; i < 10; i++) await settle();
+    return bg.urls.filter((u) => u.includes("/ext/rules")).length;
+  };
+  assert.equal(await fetches("http://127.0.0.1:47321/block?site=youtube.com"), 1);
+  assert.equal(await fetches("http://127.0.0.1:47321/"), 0, "its other pages stand in for nothing");
+  assert.equal(await fetches("http://127.0.0.1:47321/block?site=youtube.com", 3), 0, "nor does one framed by another page");
+});

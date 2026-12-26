@@ -182,6 +182,19 @@ const backHere = (back, site) => {
   }
   return siteMatches(host, site.split("/")[0].toLowerCase());
 };
+/**
+ * Whether the page may go back to [url] now. The browser may not have heard yet that the site is
+ * open, and sends it right back here: then a try every two seconds, not one with every load.
+ */
+function mayReturn(url) {
+  try {
+    const last = JSON.parse(sessionStorage.getItem("returned") ?? "null");
+    const since = Date.now() - (last?.at ?? 0);
+    if (last?.url === url && since >= 0 && since < 2000) return false;
+    sessionStorage.setItem("returned", JSON.stringify({ url, at: Date.now() }));
+  } catch {} // no storage here: go
+  return true;
+}
 const siteBlocked = (host) => state.blockedSites.some((d) => siteMatches(host, d) && !(state.siteExceptions[d] ?? []).some((e) => siteMatches(host, e)));
 const appName = (id) => state?.appNames?.[id] ?? apps?.find((a) => a.id === id)?.name ?? id;
 
@@ -220,10 +233,11 @@ function limitHow(b) {
 function habitHow(b) {
   const unlock = b.selfPaced ? `opens for ${min(b.unlockMs)} min of use over the day` : `opens for ${min(b.unlockMs)} min`;
   const items = b.items.length;
-  if (b.trigger === "TIMER") return `Wait ${min(b.requiredMs)} min on the block page, then it ${unlock}.`;
+  const time = b.habitApps?.length ? `Spend ${min(b.requiredMs)} min in ${listed(b.habitApps, "or")} on the phone` : `Wait ${min(b.requiredMs)} min on the block page`;
+  if (b.trigger === "TIMER") return `${time}, then it ${unlock}.`;
   const need = b.requiredItems === -1 ? (items === 1 ? "the item" : `all ${items} items`) : `${b.requiredItems} of ${items} items`;
   if (b.trigger === "CHECKLIST") return `Do ${need}, then it ${unlock}.`;
-  return `Wait ${min(b.requiredMs)} min ${b.combineOr ? "or" : "and"} do every item, then it ${unlock}.`;
+  return `${time} ${b.combineOr ? "or" : "and"} do every item, then it ${unlock}.`;
 }
 
 /** A block's rules in words; it can have several (I44). */
@@ -510,7 +524,7 @@ function habitBody(b) {
   if (b.state === "UNLOCKED") return []; // the headline says how long
   const out = [];
   if (b.state === "EARNED") {
-    if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.dailyCapMs)} min used today`));
+    if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.unlockUsedMs)} of today's ${min(state.dailyCapMs)} min of unlocks used · this one is ${min(b.unlockMs)}`));
     else if (b.redeemRejection === "HELD") out.push(h("div", { class: "pill" }, "Done · opens once it's no longer blocked")); // I44: opening now would open nothing
   }
   const armed = b.state === "ARMED";
@@ -527,9 +541,10 @@ function habitBody(b) {
   });
   if (b.trigger === "TIMER" || b.trigger === "COMBINED") {
     rows.push(row({
-      ic: "timer", label: "Timer", value: `${clock(Math.min(b.timerMs, b.requiredMs))} / ${clock(b.requiredMs)}`,
+      ic: "timer", label: b.habitApps?.length ? `Time in ${listed(b.habitApps, "or")}, on the phone` : "Timer", value: `${clock(Math.min(b.timerMs, b.requiredMs))} / ${clock(b.requiredMs)}`,
       fraction: b.timerMs / Math.max(1, b.requiredMs),
-      action: armed && b.timerMs < b.requiredMs && ract(`timer:${b.id}`, b.timerRunning ? "pause" : "play", b.timerRunning ? "Pause" : "Start", () => act({ type: "timer", blockId: b.id, running: !b.timerRunning }), "fill"),
+      // Time in another app counts by itself (I16): nothing to start.
+      action: armed && !b.habitApps?.length && b.timerMs < b.requiredMs && ract(`timer:${b.id}`, b.timerRunning ? "pause" : "play", b.timerRunning ? "Pause" : "Start", () => act({ type: "timer", blockId: b.id, running: !b.timerRunning }), "fill"),
     }));
   }
   out.push(tag(joinTag(b, rows.length)));
@@ -1612,7 +1627,7 @@ function blockPageView() {
   if (!historyLoading && Date.now() - historyAt > 60_000) loadHistory();
   const tries = Math.max(0, ...blocks.map((b) => blockDays()?.get(b.id)?.tries ?? 0));
   const what = blockedApp ? appName(blockedApp) : blockedSite;
-  if (!still && backHere(backUrl, blockedSite)) {
+  if (!still && backHere(backUrl, blockedSite) && mayReturn(backUrl)) {
     location.replace(backUrl);
     return null;
   }

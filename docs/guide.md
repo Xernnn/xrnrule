@@ -1,6 +1,6 @@
 # How xrnrule works
 
-A tour of the whole app as it is in phone and laptop 0.15.0 and browser extension 2.5.0. Names in
+A tour of the whole app as it is in phone and laptop 0.15.1 and browser extension 2.5.1. Names in
 **bold** are what the screens say. The blocks in the examples are made up.
 
 1. [The idea](#1-the-idea)
@@ -92,7 +92,7 @@ one may run past midnight. A habit doesn't open blocked hours.
 |---|---|
 | **Linked habit** | Tick or log it here, in xrnloop or on the habits page. Any of them counts |
 | **Focus session** | Run a timer habit on the full-screen timer |
-| **Time in another app** | Minutes in, say, a reading app |
+| **Time in another app** | Minutes in, say, a reading app on the phone. They count by themselves |
 | **Wait timer** | Sit on the block screen until it runs out |
 | **Task** | A one-off line you hold to tick |
 | **NFC tag** | Hold the phone to a tag stuck in another room |

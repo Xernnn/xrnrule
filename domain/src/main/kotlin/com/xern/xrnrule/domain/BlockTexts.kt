@@ -220,7 +220,31 @@ object BlockTexts {
             )
         }
         val freeAt = freeAtWall(engine, world, block, clock, target) ?: return Back("Blocked for now", why)
-        return Back(backAt(freeAt, clock), "$why · ${duration(freeAt - clock.nowWallMs())} to go")
+        val then = if (asksAfter(engine, world, block, freeAt, clock)) ", then do the habit" else ""
+        return Back(backAt(freeAt, clock), "$why · ${duration(freeAt - clock.nowWallMs())} to go$then")
+    }
+
+    /** Whether a block held by time until [freeAt] still wants its habit done then. */
+    private fun asksAfter(engine: BlockEngine, world: World, block: Block, freeAt: Long, clock: Clock): Boolean =
+        block.state == BlockState.ARMED && engine.asksForHabit(world, block, FixedClock(freeAt, clock.zone()))
+
+    /**
+     * What keeps an open [block] shut all the same: every target it has here is blocked by others.
+     * Null when any of them is open. From the shield as last worked out, so a card's redraw asks no more.
+     */
+    private fun shutByOthers(engine: BlockEngine, world: World, block: Block, clock: Clock): String? {
+        if (block.everything || !world.appliesHere(block)) return null
+        val apps = world.appTargets(block)
+        val shield = world.appliedShield
+        if (apps.isEmpty() && block.targetSites.isEmpty()) return null
+        if (!shield.blockedPackages.containsAll(apps) || !shield.blockedSites.containsAll(block.targetSites)) return null
+        val others = (apps.flatMap { engine.blockersOf(world, it, null, clock) } + block.targetSites.flatMap { engine.blockersOf(world, null, it, clock) })
+            .distinctBy { it.id }.filter { it.id != block.id }
+        return when (others.size) {
+            0 -> null
+            1 -> "Blocked by ${others.single().name}"
+            else -> "Blocked by ${others.size} other blocks"
+        }
     }
 
     private fun waitSeconds(engine: BlockEngine, world: World, block: Block, clock: Clock) =
@@ -278,8 +302,11 @@ object BlockTexts {
             ?: blockers.firstOrNull { it.mode == BlockMode.HABIT && it.state != BlockState.UNLOCKED }
 
     /** When a block's hours next begin, from the windows themselves: this runs on every redraw of a card. */
-    fun nextHoursAtWall(block: Block, clock: Clock): Long? {
-        val hours = block.blockedHours ?: block.schedule.takeIf { block.mode == BlockMode.SCHEDULE } ?: return null
+    fun nextHoursAtWall(block: Block, clock: Clock): Long? =
+        nextStartAtWall(block.blockedHours ?: block.schedule.takeIf { block.mode == BlockMode.SCHEDULE } ?: return null, clock)
+
+    /** When a window of [hours] next begins. */
+    private fun nextStartAtWall(hours: Schedule, clock: Clock): Long? {
         val zone = clock.zone()
         val nowMs = clock.nowWallMs()
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
@@ -340,14 +367,19 @@ object BlockTexts {
         if (block.watchSinceWall > 0) return Headline("Watching", Tone.OFF) // I63
         val blocked = { text: String -> Headline(text, Tone.BLOCKED) }
         val open = { text: String -> Headline(text, Tone.OPEN) }
-        val until = { freeAtWall(engine, world, block, clock)?.let { clockTime(it, clock) } }
         return when (engine.blockReason(world, block, clock)) {
             BlockReason.LOCKDOWN -> blocked("Locked for ${duration(engine.lockdownRemainingMs(world, block.id, clock))}")
-            BlockReason.HOURS -> blocked(until()?.let { "Blocked until $it" } ?: "Blocked")
+            BlockReason.HOURS -> {
+                val freeAt = freeAtWall(engine, world, block, clock)
+                val then = if (freeAt != null && asksAfter(engine, world, block, freeAt, clock)) ", then do the habit" else ""
+                blocked(freeAt?.let { "Blocked until ${clockTime(it, clock)}$then" } ?: "Blocked")
+            }
             BlockReason.BREAK -> blocked("Resting · open in ${duration(engine.rowBreakRemainingMs(world, block, clock))}")
             BlockReason.LIMIT -> blocked("Limit reached · back tomorrow")
             BlockReason.WAIT -> open("Opening in ${waitSeconds(engine, world, block, clock)} s")
             BlockReason.HABIT -> when {
+                block.state == BlockState.EARNED && engine.redeemRejection(world, block.id, clock) == RejectReason.CAP_REACHED ->
+                    blocked("Done · not enough unlock time left today")
                 block.state == BlockState.EARNED -> Headline("Ready to open", Tone.READY)
                 engine.usedToday(world, block, clock) -> blocked("Done for today")
                 block.hasLimit && block.limitComesFirst && engine.dailyLimitReached(world, block, clock) ->
@@ -355,7 +387,7 @@ object BlockTexts {
                 block.hasLimit && block.limitComesFirst -> blocked("Opens used up · do the habit to open it")
                 else -> blocked("Blocked until you do the habit")
             }
-            null -> openHeadline(engine, world, block, clock, open)
+            null -> shutByOthers(engine, world, block, clock)?.let(blocked) ?: openHeadline(engine, world, block, clock, open)
         }
     }
 
@@ -367,10 +399,12 @@ object BlockTexts {
         // Blocked hours coming before the unlock, the limit or the row runs out are what closes it.
         val hoursIn = listOfNotNull(engine.hoursBeginInMs(world, block, clock), engine.outsideBeginInMs(world, block, clock)).minOrNull()
         val finish = engine.finishLeftMs(world, block, clock) // I72
+        // On a day its schedule leaves out, its limit and its habit hold nothing (I20).
+        val counts = engine.scheduleActive(block, clock)
         val runsOutIn = listOfNotNull(
             session?.leftMs(clock),
-            engine.limitTodayMs(world, block, clock).takeIf { block.hasLimit && it > 0 }?.let { (it - engine.allowanceUsedMs(world, block, clock)).coerceAtLeast(0) },
-            block.sessionMs.takeIf { block.hasRowRule }?.let { (it - engine.rowUsedMs(world, block, clock)).coerceAtLeast(0) },
+            engine.limitTodayMs(world, block, clock).takeIf { counts && block.hasLimit && it > 0 }?.let { (it - engine.allowanceUsedMs(world, block, clock)).coerceAtLeast(0) },
+            block.sessionMs.takeIf { counts && block.hasRowRule }?.let { (it - engine.rowUsedMs(world, block, clock)).coerceAtLeast(0) },
         ).minOrNull()
         return when {
             block.mode == BlockMode.LOCKDOWN -> Headline("Lockdown over", Tone.OFF)
@@ -381,6 +415,8 @@ object BlockTexts {
             hoursIn != null && (runsOutIn == null || hoursIn <= runsOutIn) -> open("Open · blocks at ${clockTime(clock.nowWallMs() + hoursIn, clock)}")
             session != null && session.selfPaced -> open("Open · ${duration(session.leftMs(clock))} of use left")
             session != null -> open("Open · ${duration(session.leftMs(clock))} left")
+            !counts && block.mode != BlockMode.SCHEDULE ->
+                open(nextStartAtWall(block.schedule, clock)?.let { "Open · its rules start ${dayTime(it, clock)}" } ?: "Open")
             block.hasLimit && limitLeft(engine, world, block, clock) != null -> open("Open · ${limitLeft(engine, world, block, clock)}")
             block.hasRowRule -> open("Open · ${duration((block.sessionMs - engine.rowUsedMs(world, block, clock)).coerceAtLeast(0))} left in a row")
             else -> nextHoursAtWall(block, clock)?.let { open("Open · blocks at ${clockTime(it, clock)}") } ?: open("Open")

@@ -650,6 +650,8 @@ class LocalServer(
         val perDevice: Boolean,
         val timerMs: Long,
         val timerRunning: Boolean,
+        /** I16: the phone's apps whose time counts, by the last part of their package; empty for a wait on the block page. */
+        val habitApps: List<String> = emptyList(),
         val items: List<UiItem>,
         val redeemRejection: String?,
         val scheduleText: String?,
@@ -985,6 +987,7 @@ class LocalServer(
             perDevice = b.perDevice,
             timerMs = progress?.accumulatedMs ?: 0,
             timerRunning = progress?.timerRunning == true,
+            habitApps = b.trigger.habitPackages.map { it.substringAfterLast('.') }.sorted(),
             items = world.items(b.id).map { item ->
                 val habit = item.habitId?.let(world::habit)
                 UiItem(

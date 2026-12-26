@@ -809,7 +809,8 @@ private fun HabitBody(
                     value = "${part.doneMs.coerceAtMost(part.requiredMs) / 60_000} / ${part.requiredMs / 60_000} min",
                     fraction = part.fraction,
                     note = if (part.running && part.appLabel == null && armed) "Counts while the block screen is up" else null,
-                    action = if (armed && !part.done) ({
+                    // Time in another app counts by itself (I16): nothing to start.
+                    action = if (armed && !part.done && part.appLabel == null) ({
                         RowAction(
                             if (part.running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             if (part.running) "Pause timer" else "Start timer",

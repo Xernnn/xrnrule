@@ -134,6 +134,20 @@
    */
   const page = (v) => (served ? X.enginePage(v.page, location.origin) : v.page);
 
+  /**
+   * Whether this page may go back to the site now. The browser may not have heard yet that it's
+   * open, and sends it right back here: then a try every two seconds, not one with every load.
+   */
+  function mayReturn() {
+    try {
+      const last = JSON.parse(sessionStorage.getItem("returned") ?? "null");
+      const since = Date.now() - (last?.at ?? 0);
+      if (last?.url === back && since >= 0 && since < 2000) return false;
+      sessionStorage.setItem("returned", JSON.stringify({ url: back, at: Date.now() }));
+    } catch {} // no storage here: go
+    return true;
+  }
+
   function beat() {
     // A tab in the background says nothing: the site isn't in front, so neither is the overlay.
     if (framed || gone || !site || document.visibilityState !== "visible") return;
@@ -143,6 +157,7 @@
       if (v.leave) {
         leave();
       } else if (!v.blocked && !v.offline) {
+        if (backHere && !mayReturn()) return;
         gone = true;
         if (backHere) location.replace(back);
         else document.getElementById("title").textContent = `${site} is open again`;

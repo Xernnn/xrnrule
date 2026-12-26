@@ -44,6 +44,7 @@ import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.Sites
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
+import com.xern.xrnrule.domain.countsHabitTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
@@ -743,7 +744,7 @@ internal fun needsTicking(world: World): Boolean =
                 it.offUntilWall > 0 || it.lockHours != null || // I58: it comes back; I60: its lock begins
                 it.followFocus || it.followBed // I76: a focus event or a night begins
         } ||
-        world.progress.values.any { it.timerRunning } ||
+        world.progress.values.any { it.timerRunning } || world.countsHabitTime() || // I16
         world.focus?.let { it.running || it.resumeAtWall != null } == true // I37: goals reached mid-run, breaks ending
 
 /**
