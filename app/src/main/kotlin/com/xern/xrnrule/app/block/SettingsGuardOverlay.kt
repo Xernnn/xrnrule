@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -13,6 +15,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.xern.xrnrule.app.data.OemAutostart
 import com.xern.xrnrule.app.hardcore.HardcoreGuard
 import com.xern.xrnrule.app.hardcore.PasswordTries
 import com.xern.xrnrule.app.ui.PasswordGateContent
@@ -62,6 +65,16 @@ class SettingsGuardOverlay(
     @Volatile
     private var unlockedUntilMono = 0L
 
+    /** What [render] last heard. With nothing counting down no redraw comes, so the grace asks again when it ends. */
+    private var last: Triple<String?, World, Long>? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val graceOver = Runnable { last?.let { (pkg, world, wall) -> render(pkg, world, wall + unlockGraceMs) } }
+
+    private fun graceBegan() {
+        main.removeCallbacks(graceOver)
+        main.postDelayed(graceOver, unlockGraceMs + 100)
+    }
+
     /**
      * Without "Display over other apps" (an update can take it away) the prompt can't be drawn,
      * and Settings stays reachable: it's the only way to give the permission back, and the shield
@@ -69,6 +82,7 @@ class SettingsGuardOverlay(
      * home instead would leave it out of reach for as long as a hardcore block is armed.
      */
     fun render(foregroundPkg: String?, world: World, nowWall: Long) {
+        last = Triple(foregroundPkg, world, nowWall)
         val now = SystemClock.elapsedRealtime()
         val password = guard.shouldIntercept(foregroundPkg, world) && now >= unlockedUntilMono
         val locked = SettingsGate.lockedBy(foregroundPkg, world, nowWall)
@@ -85,7 +99,7 @@ class SettingsGuardOverlay(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
         overlayType(),
-        0, // no keep-screen-on: this prompt mustn't hold the phone awake if left up
+        0, // no keep-screen-on but while the wait counts (SettingsWaitContent): it mustn't hold the phone awake if left up
         PixelFormat.OPAQUE,
     ).apply {
         gravity = Gravity.CENTER
@@ -104,7 +118,7 @@ class SettingsGuardOverlay(
                     SettingsWaitContent(
                         blocks = blocks,
                         leftMs = { wait.leftMs(SystemClock.elapsedRealtime()) },
-                        onGoAhead = { if (wait.goAhead(SystemClock.elapsedRealtime())) hide() },
+                        onGoAhead = { if (wait.goAhead(SystemClock.elapsedRealtime())) { graceBegan(); hide() } },
                         onCancel = { goHome() },
                     )
                 } else {
@@ -117,7 +131,7 @@ class SettingsGuardOverlay(
                             } else if (guard.verifyPassword(input)) {
                                 unlockedUntilMono = SystemClock.elapsedRealtime() + unlockGraceMs
                                 wait.open(SystemClock.elapsedRealtime()) // the password is more than the wait
-                                showError.value = null
+                                graceBegan()
                                 hide()
                             } else {
                                 showError.value = "Wrong password." + guard.waitMs().takeIf { it > 0 }?.let { " " + PasswordTries.waitText(it) }.orEmpty()
@@ -131,14 +145,18 @@ class SettingsGuardOverlay(
         return Gate(composeView, owner)
     }
 
-    private fun hide() = gate.hide()
+    private fun hide() {
+        showError.value = null // the next time asks afresh
+        gate.hide()
+    }
 
     private fun goHome() {
         val homeIntent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_HOME)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(homeIntent)
-        hide()
+        // Refused by HyperOS's switch, Settings is still behind: the prompt goes once it isn't in front.
+        if (OemAutostart.backgroundPopups(context) != false) hide()
     }
 
     private fun overlayType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
