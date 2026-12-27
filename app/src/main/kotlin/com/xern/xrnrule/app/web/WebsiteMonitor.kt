@@ -173,7 +173,7 @@ object SiteSightings {
         everHeard = true
     }
 
-    /** The site you chose to leave on the block screen, and when (`elapsedRealtime`). */
+    /** The site you chose to leave on the block screen, and until when it stays out of front (`elapsedRealtime`). */
     @Volatile
     private var leaving: Pair<String, Long>? = null
 
@@ -183,7 +183,7 @@ object SiteSightings {
      * You stay in the browser, instead of being sent home with the blocked tab still in front.
      */
     fun leave(site: String) {
-        leaving = site to SystemClock.elapsedRealtime()
+        leaving = site to SystemClock.elapsedRealtime() + LEAVE_FIRST_MS
         _current.value = null
         _video.value = null
     }
@@ -210,8 +210,8 @@ object SiteSightings {
         reportedAtElapsed = now
         lastReportWasSite = host != null
         if (fromExtension) voice.report(site = host != null, standIn = standIn, atElapsed = now)
-        val left = leaving?.takeIf { (site, at) ->
-            host != null && Sites.hostOf(site) == Sites.hostOf(host) && now - at < LEAVE_MS
+        val left = leaving?.takeIf { (site, until) ->
+            host != null && Sites.hostOf(site) == Sites.hostOf(host) && now < until
         }
         if (left == null) {
             _current.value = host?.let { Sighting(it, timed = !standIn && !inPrivate, channels = channels) }
@@ -226,7 +226,7 @@ object SiteSightings {
         // leave starts the wait again, so a step back onto another one for the site leaves too.
         _current.value = null
         _video.value = null
-        if (standIn) leaving = left.first to now
+        if (standIn) leaving = left.first to now + LEAVE_MS
         return standIn
     }
 
@@ -242,6 +242,8 @@ object SiteSightings {
     private const val SITE_SILENCE_MS = 15_000L
     /** How long a site you left stays out of front while its tab steps off it. */
     private const val LEAVE_MS = 4_000L
+    /** The same from the press: the page may still be greyed out, its block page yet to report. */
+    private const val LEAVE_FIRST_MS = 9_000L
     private const val EXTENSION_SILENCE_MS = 90_000L
 
     /** Called every second by [ExtensionServer]. */
