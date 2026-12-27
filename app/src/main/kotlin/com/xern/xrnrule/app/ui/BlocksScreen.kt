@@ -743,7 +743,7 @@ private fun HabitBody(
             }
             RejectReason.CAP_REACHED -> {
                 StatusPill(
-                    capReachedText(store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, block.reward.unlockDurationMs),
+                    capReachedText(store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs),
                 )
                 Gap(6)
             }

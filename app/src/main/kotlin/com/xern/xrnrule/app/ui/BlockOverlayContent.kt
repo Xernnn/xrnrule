@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +67,7 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.HabitEntry
+import com.xern.xrnrule.domain.HabitKind
 import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.SiteIcons
@@ -136,6 +138,8 @@ fun BlockOverlayContent(
                     .padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = 20.dp),
             ) {
                 // Held by time, the screen is a few lines: they sit in the middle. Habits fill it from the top.
+                // Typing the sentence, the keyboard leaves room for the sentence and its button only.
+                val typing = overrideLeft != null && WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = if (strict) Alignment.Center else Alignment.TopCenter) {
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -143,6 +147,7 @@ fun BlockOverlayContent(
                     ) {
                         Gap(24)
                         when {
+                            typing -> Unit
                             overrideLeft != null -> CountdownRing(overrideLeft, ui.overrideWaitMs, LocalKinds.current.limit.color, size = 150.dp)
                             openWaitLeft != null && block != null -> CountdownRing(openWaitLeft, block.openWaitS * 1000L, LocalKinds.current.limit.color, size = 150.dp, breathing = true)
                             else -> SubjectIcon(ui, block, strict)
@@ -155,8 +160,10 @@ fun BlockOverlayContent(
                                 earned && ui.redeemRejection == RejectReason.CAP_REACHED -> "Nice work, but no unlock time\nis left for $subject today"
                                 earned -> "Nice work!\n$subject is ready to open"
                                 ui?.usedToday == true -> "$subject is done\nfor today"
+                                ui?.noUnlockTimeLeft == true && !strict && ui.reason != BlockReason.WAIT -> "No unlock time is left\nfor $subject today"
                                 ui?.reason == BlockReason.WAIT -> "$subject is opening"
                                 block == null || strict -> "$subject is blocked"
+                                parts.none { it is HabitPart.Goal } -> "To unlock $subject,\nfinish this first!"
                                 else -> "To unlock $subject,\nfinish your habits first!"
                             },
                             style = MaterialTheme.typography.headlineMedium,
@@ -174,7 +181,7 @@ fun BlockOverlayContent(
                             ui?.useBrowser != null -> "Your site blocks only work in ${ui.useBrowser.label}, so $subject stays closed while you have any."
                             block == null -> null
                             strict -> back?.why
-                            earned || ui?.usedToday == true -> null
+                            earned || ui?.usedToday == true || ui?.noUnlockTimeLeft == true -> null
                             else -> whatsLeft(block, parts)
                         }
                         if (!sentence.isNullOrEmpty()) {
@@ -217,15 +224,18 @@ fun BlockOverlayContent(
                                 }
                             }
                         }
-                        Gap(16)
-                        BetterThing(ui, parts, onFocus, onOpenReview)
+                        // Above Close on the other screens.
+                        if (!strict && parts.isNotEmpty()) {
+                            Gap(16)
+                            BetterThing(ui, parts, onFocus, onOpenReview)
+                        }
                     }
                 }
-                if (ui != null && (strict || parts.isEmpty())) {
+                if (ui != null && !typing && (strict || parts.isEmpty())) {
                     BetterThing(ui, parts, onFocus, onOpenReview)
                 }
                 if (earned) {
-                    EarnedActions(block!!.id, block.reward.unlockDurationMs, ui, onRedeem, onSaveCredit)
+                    EarnedActions(block!!.id, ui.earnedMs ?: block.reward.unlockDurationMs, ui, onRedeem, onSaveCredit)
                     Gap(10)
                 }
                 if (ui != null && (ui.bankOpenMs > 0) && block != null && !earned) {
@@ -240,7 +250,7 @@ fun BlockOverlayContent(
                     PillButton("Open ${use.label}", onClick = { onOpenApp(use.pkg) })
                     Gap(10)
                 }
-                PillButton(
+                if (!typing) PillButton(
                     if (ui?.isSite == true) "Leave this site" else "Close",
                     onClick = onLeave,
                     container = MaterialTheme.colorScheme.onSurface,
@@ -499,7 +509,8 @@ private fun BetterThing(
     if (parts.any { it is HabitPart.Goal && !it.done }) return
     val next = ui.goals.entries
         .mapNotNull { (id, g) ->
-            val habit = g.habit ?: return@mapNotNull null
+            // The button opens the timer: a tick or a count is done on its own row, or in xrnloop.
+            val habit = g.habit?.takeIf { it.kind == HabitKind.TIMER } ?: return@mapNotNull null
             val unit = habit.unlockUnit
             val done = when {
                 unit == null -> true

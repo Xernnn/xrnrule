@@ -36,11 +36,11 @@ import com.xern.xrnrule.app.web.VideoFollow
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
+import com.xern.xrnrule.domain.BlockTexts
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.LapseNotices
 import com.xern.xrnrule.domain.OverrideRejection
-import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.Sites
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
@@ -446,9 +446,7 @@ class BlockerForegroundService : LifecycleService() {
                 "Unlock ended early",
                 "The phone's clock was turned back, so the unlock was closed.",
             )
-            is Effect.RedeemRejected -> if (effect.reason == RejectReason.CAP_REACHED) {
-                Toast.makeText(this, "Today's unlock time is used up", Toast.LENGTH_LONG).show()
-            }
+            is Effect.RedeemRejected -> Toast.makeText(this, BlockTexts.refusal(effect.reason), Toast.LENGTH_LONG).show()
             is Effect.OverrideRejected -> Toast.makeText(this, overrideText(effect.reason), Toast.LENGTH_LONG).show()
             else -> Unit
         }
