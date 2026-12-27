@@ -358,4 +358,57 @@ class BlockTextsTest {
         // Nor can one open with the day's unlock time spent.
         assertEquals("asking", leads(world(asking, ready).copy(unlockLog = mapOf("x@1" to 60 * 60_000L), dailyUsageEpochDay = clock.epochDay())))
     }
+
+    /** A spent limit, resting too when [row]; FakeClock starts at the given hour. */
+    private fun spent(block: Block, clock: FakeClock, row: Boolean = false) = buildWorld(listOf(block), clock = clock).let { w ->
+        w.copy(
+            progress = w.progress + (block.id to w.progress.getValue(block.id).copy(accumulatedMs = block.dailyAllowanceMs, limitUsedMs = block.dailyAllowanceMs)),
+            runs = if (row) mapOf(block.id to RunUse(breakUntilWall = clock.nowWallMs() + 14 * 60_000L)) else emptyMap(),
+        )
+    }
+
+    private fun noon() = FakeClock(wall = java.time.Instant.parse("2026-01-15T12:00:00Z").toEpochMilli())
+
+    @Test
+    fun aLimitLetsGoWhenItsScheduleEnds() {
+        val clock = noon()
+        val block = modeBlock("a", BlockMode.ALLOWANCE, dailyAllowanceMs = 10 * 60_000L, schedule = Schedule(all, window(9, 17)))
+        val w = spent(block, clock)
+        assertEquals("Back at 17:00", BlockTexts.back(engine, w, block, clock)?.at)
+        assertEquals("Limit reached · back 17:00", BlockTexts.headline(engine, w, block, clock).text)
+    }
+
+    @Test
+    fun theHeadlineAndTheScreenGiveTheSameTime() {
+        val clock = noon()
+        val limit = modeBlock("a", BlockMode.ALLOWANCE, dailyAllowanceMs = 30 * 60_000L).copy(sessionMs = 15 * 60_000L, sessionBreakMs = 14 * 60_000L)
+        val both = spent(limit, clock, row = true)
+        assertEquals(BlockTexts.Back("Back at midnight", "Today's 30 min is used up · 12 h to go"), BlockTexts.back(engine, both, limit, clock))
+        assertEquals("Limit reached · back tomorrow", BlockTexts.headline(engine, both, limit, clock).text)
+
+        // Hours over at 13:00 free nothing with the limit gone.
+        val hours = limit.copy(sessionMs = 0, sessionBreakMs = 0, blockedHours = Schedule(all, window(11, 13)))
+        assertEquals("Back at midnight", BlockTexts.back(engine, spent(hours, clock), hours, clock)?.at)
+
+        val habit = checklistBlock("h").copy(dailyAllowanceMs = 30 * 60_000L, habitFirst = true)
+        assertEquals("Limit reached · back tomorrow, then do the habit", BlockTexts.headline(engine, spent(habit, clock), habit, clock).text)
+    }
+
+    @Test
+    fun aHabitThatCanOpenNothingTodayIsNotAskedFor() {
+        val clock = noon()
+        val block = checklistBlock("c")
+        val w = buildWorld(listOf(block), clock = clock)
+        fun why(w: World) = BlockTexts.why(engine, w, null, w.block("c"), clock)
+        assertEquals("Do its habits to open it.", why(w))
+        val full = w.copy(unlockLog = mapOf("x@1" to w.settings.dailyCapMs), dailyUsageEpochDay = clock.epochDay())
+        assertEquals("Not enough unlock time left today.", why(full))
+        assertEquals("Not enough unlock time left today", BlockTexts.headline(engine, full, block, clock).text)
+        val done = w.copy(
+            habits = listOf(Habit("m", "Meditate", HabitKind.CHECK)),
+            checklist = mapOf("c" to listOf(ChecklistItem("i", "c", "Meditate", 0, habitId = "m", spentEpochDay = w.habitDay(clock), spentAmount = 1))),
+        )
+        assertEquals("Done for today", BlockTexts.headline(engine, done, block, clock).text)
+        assertEquals("Its habits are done, and used up for today.", why(done))
+    }
 }

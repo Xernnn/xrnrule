@@ -3667,4 +3667,62 @@ class InvariantTests {
         laptop.sync(server)
         assertEquals(brisbane, laptop.world.sharedZone())
     }
+
+    /** "meditate" and "pushups" both done once and paid for an unlock that is over, then 50 more pushups. */
+    private fun spentOnce(clock: FakeClock, required: Long): World {
+        var world = habitWorld(clock, listOf(habit("meditate", HabitKind.CHECK), habit("pushups", HabitKind.COUNT, goal = 10)), "c1" to listOf("meditate", "pushups"))
+        world = world.copy(blocks = world.blocks.map { it.copy(trigger = it.trigger.copy(requiredAmount = required)) })
+        world = log(world, clock, "meditate", 1)
+        world = log(world, clock, "pushups", units(10))
+        world = on(world, clock, BlockEvent.Redeem("c1"))
+        clock.advance(world.block("c1")!!.reward.unlockDurationMs + 1)
+        return on(world, clock, BlockEvent.Tick)
+    }
+
+    @Test
+    fun i24_oneSpentCheckAmongAllNeededIsDoneForToday() {
+        val clock = FakeClock()
+        val all = spentOnce(clock, Defaults.ALL_ITEMS)
+        assertEquals(BlockState.ARMED, all.state("c1"))
+        assertTrue("the check can't be done again, and it's needed", engine.usedToday(all, all.block("c1")!!, clock))
+        val any = spentOnce(clock, 1)
+        assertFalse("ten more pushups open it", engine.usedToday(any, any.block("c1")!!, clock))
+    }
+
+    @Test
+    fun i24_minutesInItsAppsCanStillOpenIt_soItIsNotDoneForToday() {
+        val clock = FakeClock()
+        val world = spentOnce(clock, Defaults.ALL_ITEMS)
+        val block = world.block("c1")!!
+        fun combined(mode: CombineMode) = block.copy(trigger = block.trigger.copy(type = TriggerType.COMBINED, combineMode = mode))
+        assertFalse(engine.usedToday(world, combined(CombineMode.OR), clock))
+        assertTrue(engine.usedToday(world, combined(CombineMode.AND), clock))
+    }
+
+    // The laptop took a start "8 s from now" as now; its next tick then read as a clock wound back
+    // and ended the unlock on both, with the habit spent.
+    @Test
+    fun i27_anUnlockFromAClockALittleAheadIsNotTamper() {
+        for (ahead in listOf(0L, 8_000L, 30_000L)) for (opened in listOf(true, false)) {
+            val (phone, laptop, server) = twoDevices(listOf(checklistBlock("c1", unlockMs = 5L * 60_000)), mapOf("c1" to items("c1", 1)))
+            phone.clock.advanceWallOnly(ahead)
+            phone.on(BlockEvent.ToggleChecklistItem("c1-i0", true))
+            if (opened) phone.on(BlockEvent.Redeem("c1"))
+            val state = phone.block("c1").state
+            phone.sync(server)
+            advanceAll(1_000, phone, laptop)
+            laptop.sync(server)
+            val tick = laptop.on(BlockEvent.Tick)
+            assertEquals("$ahead ms ahead", state, laptop.block("c1").state)
+            assertFalse(tick.effects.any { it is Effect.TamperDetected })
+            laptop.on(BlockEvent.BootOrColdStart)
+            laptop.on(BlockEvent.Tick)
+            assertEquals("$ahead ms ahead, after a restart", state, laptop.block("c1").state)
+            if (opened) {
+                advanceAll(5L * 60_000 + ahead, phone, laptop)
+                laptop.on(BlockEvent.Tick)
+                assertEquals("still ends", BlockState.ARMED, laptop.block("c1").state)
+            }
+        }
+    }
 }

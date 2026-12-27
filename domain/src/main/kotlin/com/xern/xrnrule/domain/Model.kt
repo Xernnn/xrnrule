@@ -140,6 +140,7 @@ object Defaults {
     const val LAPSE_NOTICE_MS = 10L * 60 * 1000          // I1: how long before an earned unlock is lost it's said
     const val DAILY_CAP_MS = 60L * 60 * 1000             // I9
     const val SKEW_TOLERANCE_MS = 5_000L                 // I3
+    const val CLOCK_LEAD_MS = 60_000L                    // I27: how far ahead another device's clock may be
     const val UNLOCK_WARNING_MS = 30_000L                // G3
     const val DEFAULT_UNLOCK_MS = 5L * 60 * 1000
     const val PAUSE_MS = 15L * 60 * 1000                 // I25
