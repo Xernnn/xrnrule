@@ -111,6 +111,8 @@ class OverlayShieldPort(
     private val onEvent: (BlockEvent) -> Unit,
     /** Cards left today from the sync server, or null when unknown (block screen only). */
     private val cardsLeft: () -> Int? = { null },
+    /** xrnloop's own screen, or null when it isn't on this phone. */
+    private val habitsApp: () -> Intent? = { null },
 ) : ShieldPort {
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -232,8 +234,8 @@ class OverlayShieldPort(
             popupsOff = popupsOff,
             bankSaveMs = block?.let { engine.bankSaveMs(world, it.id, clock) } ?: 0,
             bankOpenMs = block?.let { engine.bankOpenMs(world, it.id, clock) } ?: 0,
-            cardsLeft = cardsLeft(),
-            reviewOpenable = reviewOpenable(),
+            cardsLeft = cardsLeft()?.takeIf { reviewOpenable() },
+            habitsLeft = engine.habitsLeft(world, clock)?.takeIf { habitsApp() != null },
         )
         return Screenful(ui, ofABlock = true)
     }
@@ -354,6 +356,7 @@ class OverlayShieldPort(
                             )
                         }
                     },
+                    onOpenHabits = { habitsApp()?.let { runCatching { context.startActivity(it) } } },
                     onLeave = ::leave,
                     onOpenApp = ::openApp,
                     onBeginOverride = { ids -> onEvent(BlockEvent.BeginOverride(ids)) },
@@ -512,12 +515,12 @@ class OverlayShieldPort(
         /** I74: ms that can be saved for the weekend, or opened from it. */
         val bankSaveMs: Long = 0,
         val bankOpenMs: Long = 0,
-        /** Cards left today, or null when unknown. */
+        /** Cards left today in xrnlrn, and habits in xrnloop; null when unknown or the app isn't here. */
         val cardsLeft: Int? = null,
-        /** Whether `xrnlrn://review` resolves on this phone. */
-        val reviewOpenable: Boolean = false,
+        val habitsLeft: Int? = null,
     )
 
+    /** Whether `xrnlrn://review` resolves on this phone. */
     private fun reviewOpenable(): Boolean =
         Intent(Intent.ACTION_VIEW, android.net.Uri.parse("xrnlrn://review"))
             .addCategory(Intent.CATEGORY_BROWSABLE)

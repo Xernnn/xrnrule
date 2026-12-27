@@ -519,6 +519,16 @@ class LocalServerTest {
     }
 
     @Test
+    fun theBlockPageHasTheHabitsLeftAndBothTiles() {
+        val d = Daemon(habits = listOf(Habit("read", "Read"), Habit("walk", "Walk"), Habit("old", "Old", archived = true)))
+        fun left() = d.getJson("/api/state")["habitsLeft"]!!.jsonPrimitive.int
+        assertEquals(2, left())
+        runBlocking { d.store.dispatchAndGet(BlockEvent.LogHabit("read", 1)) }
+        assertEquals(1, left())
+        for (tile in listOf("/xrnlrn.svg", "/xrnloop.svg")) assertEquals(tile, 200, d.image(tile).first)
+    }
+
+    @Test
     fun thePagesStateLeavesOutWhatThePageNeverReads() {
         // "today" read the whole event log again every 30 s for each open page, and the page
         // showed none of it; nor any of these block fields.

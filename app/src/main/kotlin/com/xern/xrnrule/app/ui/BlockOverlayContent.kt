@@ -3,14 +3,19 @@ package com.xern.xrnrule.app.ui
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -52,11 +57,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.xern.xrnrule.app.R
 import com.xern.xrnrule.app.block.OverlayShieldPort
 import com.xern.xrnrule.app.ui.theme.KindColors
 import com.xern.xrnrule.app.ui.theme.LocalKinds
@@ -67,8 +77,6 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.BlockTexts
-import com.xern.xrnrule.domain.HabitEntry
-import com.xern.xrnrule.domain.HabitKind
 import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.RejectReason
 import com.xern.xrnrule.domain.SiteIcons
@@ -97,6 +105,7 @@ fun BlockOverlayContent(
     onSaveCredit: (String) -> Unit = {},
     onOpenBank: (String) -> Unit = {},
     onOpenReview: () -> Unit = {},
+    onOpenHabits: () -> Unit = {},
     onLeave: () -> Unit,
     onOpenApp: (String) -> Unit = {},
     /** Buying minutes (contract I34): start the wait for these blocks, type the sentence, or drop it. */
@@ -225,15 +234,12 @@ fun BlockOverlayContent(
                                 }
                             }
                         }
-                        // Above Close on the other screens.
-                        if (!strict && parts.isNotEmpty()) {
-                            Gap(16)
-                            BetterThing(ui, parts, onFocus, onOpenReview)
-                        }
                     }
                 }
-                if (ui != null && !typing && (strict || parts.isEmpty())) {
-                    BetterThing(ui, parts, onFocus, onOpenReview)
+                if (ui != null && !typing && (ui.cardsLeft != null || ui.habitsLeft != null)) {
+                    Gap(12)
+                    TodayTiles(ui.cardsLeft, ui.habitsLeft, onOpenReview, onOpenHabits)
+                    Gap(12)
                 }
                 if (earned) {
                     EarnedActions(block!!.id, ui.earnedMs ?: block.reward.unlockDurationMs, ui, onRedeem, onSaveCredit)
@@ -488,41 +494,41 @@ private fun EarnedActions(
 }
 
 /**
- * One better thing under the habits: cards left today, or the next open habit when that isn't
- * already a row above.
+ * What's still to do today, just above the way out: xrnlrn's tile with its cards left, xrnloop's
+ * with its habits left. Each opens its app, and wears a tick once nothing is left there.
  */
 @Composable
-private fun BetterThing(
-    ui: OverlayShieldPort.OverlayUi?,
-    parts: List<HabitPart>,
-    onFocus: (String) -> Unit,
-    onOpenReview: () -> Unit,
-) {
-    if (ui == null) return
-    val cards = ui.cardsLeft
-    if (cards != null && cards > 0 && ui.reviewOpenable) {
-        TextButton(onClick = onOpenReview, modifier = Modifier.fillMaxWidth()) {
-            Text(if (cards == 1) "Review 1 card" else "Review $cards cards", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
+internal fun TodayTiles(cards: Int?, habits: Int?, onOpenReview: () -> Unit, onOpenHabits: () -> Unit) {
+    if (cards == null && habits == null) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+        // One alone keeps its half, in the middle.
+        val half = if (cards == null || habits == null) Modifier.fillMaxWidth(0.5f) else Modifier.weight(1f)
+        cards?.let { TodayTile(R.drawable.tile_xrnlrn, it, "xrnlrn, $it cards left", onOpenReview, half) }
+        habits?.let { TodayTile(R.drawable.tile_xrnloop, it, "xrnloop, $it habits left", onOpenHabits, half) }
     }
-    // Already a habit row above: don't repeat it.
-    if (parts.any { it is HabitPart.Goal && !it.done }) return
-    val next = ui.goals.entries
-        .mapNotNull { (id, g) ->
-            // The button opens the timer: a tick or a count is done on its own row, or in xrnloop.
-            val habit = g.habit?.takeIf { it.kind == HabitKind.TIMER } ?: return@mapNotNull null
-            val unit = habit.unlockUnit
-            val done = when {
-                unit == null -> true
-                habit.numerical -> g.amount >= unit
-                else -> g.dayValue == HabitEntry.YES_MANUAL || g.dayValue == HabitEntry.YES_AUTO
-            }
-            if (done) null else habit.id to (habit.name.ifBlank { id })
+}
+
+@Composable
+private fun TodayTile(tile: Int, left: Int, says: String, onClick: () -> Unit, modifier: Modifier) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        modifier
+            .height(68.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = says },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(painterResource(tile), contentDescription = null, modifier = Modifier.size(38.dp))
+        WGap(14)
+        if (left > 0) {
+            Text("$left", style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = TABULAR), maxLines = 1)
+        } else {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = LocalKinds.current.habit.color, modifier = Modifier.size(28.dp))
         }
-        .firstOrNull() ?: return
-    TextButton(onClick = { onFocus(next.first) }, modifier = Modifier.fillMaxWidth()) {
-        Text(next.second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

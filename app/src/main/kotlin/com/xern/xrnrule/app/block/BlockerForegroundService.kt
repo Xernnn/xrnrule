@@ -187,6 +187,7 @@ class BlockerForegroundService : LifecycleService() {
             websites = container.websites,
             onEvent = container.store::dispatch,
             cardsLeft = { container.outside.cards.left(container.clock.nowMonotonicMs()) },
+            habitsApp = container.loop::launchIntent,
         )
         container.store.shield = overlay
         settingsGuard = SettingsGuardOverlay(this, container.hardcoreGuard)

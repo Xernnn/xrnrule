@@ -1844,6 +1844,17 @@ function asHeldHere(b, sub) {
   return reason === b.reason ? b : { ...b, reason, headline: { text: reason === "HABIT" ? "Time's up · do the habit to open it" : "Time's up here", tone: "BLOCKED" } };
 }
 
+/**
+ * What's still to do today: xrnlrn's tile with its cards left, xrnloop's with its habits left. Each
+ * opens its app, and wears a tick once nothing is left there.
+ */
+function todayTiles() {
+  const tile = (name, left, what, href) => left != null && href && h("a", { href, target: "_blank", "data-key": name, title: `${left} ${what} left`, "aria-label": `${name}, ${left} ${what} left` },
+    h("img", { src: `/${name}.svg`, alt: "" }), left > 0 ? h("b", {}, left) : icon("check"));
+  const tiles = [tile("xrnlrn", state.cardsLeft, "cards", state.reviewUrl), tile("xrnloop", state.habitsLeft, "habits", state.habitsUrl)].filter(Boolean);
+  return tiles.length > 0 && h("div", { class: "today" }, tiles);
+}
+
 function blockPageView() {
   const sub = state.subject;
   const still = sub ? sub.blocked : blockedApp ? state.blockedApps.includes(blockedApp) : siteBlocked(blockedSite ?? "");
@@ -1877,15 +1888,11 @@ function blockPageView() {
     still && !ready && (words ? words.left && h("p", {}, words.left) : sub?.why && h("p", {}, sub.why)),
     still && tries > 1 && h("p", { class: "tries" }, `${tries} tries today`));
   const buyable = still && sub && !sub.overrideRejection && !sub.overrideReadyAtWall;
-  // One better thing: cards due, else the next open habit (plan #25).
-  const better = still && state.better && (state.better.kind === "cards"
-    ? h("a", { class: "btn outline", href: state.better.href || (state.learnUrl ? `${state.learnUrl}#review` : "#"), target: "_blank", "data-key": "better" }, icon("task"), state.better.label)
-    : h("button", { class: "btn outline", type: "button", "data-key": "better", onclick: () => state.better.habitId && act({ type: "focus", habitId: state.better.habitId }) }, icon("task"), state.better.label));
   const way = still && h("section", { class: "way" },
     ready && h("button", { class: "btn big leave", type: "button", "data-key": `redeem:${ready.id}`, onclick: () => act({ type: "redeem", blockId: ready.id }) }, icon("lockOpen"), `Open ${min(ready.earnedMs ?? ready.unlockMs)} min`),
     ready?.unlockCost && h("p", { class: "rule" }, ready.unlockCost),
     h("button", { class: ready ? "btn outline" : "btn big leave", type: "button", "data-key": "leave", onclick: leaveBlockPage }, blockedApp ? "Close" : "Back"),
-    better,
+    todayTiles(),
     buyable && h("button", { class: "quiet", type: "button", "data-key": "buy", onclick: () => buy("begin") }, `Take ${min(state.settings.grantMs)} more minutes`),
     sub?.overrideRejection === "NONE_LEFT" && h("p", { class: "rule" }, "None left to buy today"));
   // Time holds these, so they have nothing to do here: only a habit gets its card.

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- xrnlrn's tile (xrnhub/web/apps/xrnlrn.svg): its violet, the "xrn" stroke and two white cards,
+     the front one ticked. Where xrnrule links to xrnlrn, this stands for its name. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <clip-path android:pathData="M24,0 H76 A24,24 0 0 1 100,24 V76 A24,24 0 0 1 76,100 H24 A24,24 0 0 1 0,76 V24 A24,24 0 0 1 24,0 Z" />
+    <path android:pathData="M0,0 H100 V100 H0 Z" android:fillColor="#6C6096" />
+    <group android:pivotX="110" android:pivotY="118"
+        android:scaleX="0.6" android:scaleY="0.6"
+        android:translateX="-60" android:translateY="-68">
+        <path
+            android:pathData="M-40,174 L55,72 C68,58 85,47 98,50 C110,53 112,72 113,95 C114,125 115,150 118,165 C121,182 135,190 150,186 C158,184 163,178 166,170 M-60,301.3 L260,-64.9"
+            android:strokeColor="#18181B"
+            android:strokeWidth="28.33"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <group android:translateX="-2.5" android:translateY="-2.5"
+        android:scaleX="1.05" android:scaleY="1.05">
+        <group android:pivotX="50" android:pivotY="50" android:rotation="-12">
+            <path
+                android:pathData="M31,28 H57 A6,6 0 0 1 63,34 V72 A6,6 0 0 1 57,78 H31 A6,6 0 0 1 25,72 V34 A6,6 0 0 1 31,28 Z"
+                android:fillColor="#FFFFFF" />
+        </group>
+        <group android:pivotX="50" android:pivotY="50" android:rotation="8">
+            <path
+                android:pathData="M42,24 H70 A6,6 0 0 1 76,30 V70 A6,6 0 0 1 70,76 H42 A6,6 0 0 1 36,70 V30 A6,6 0 0 1 42,24 Z"
+                android:fillColor="#FFFFFF"
+                android:strokeColor="#6C6096"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M48,50 L54,56.5 L65,43.5"
+                android:strokeColor="#6C6096"
+                android:strokeWidth="5"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round" />
+        </group>
+    </group>
+</vector>
