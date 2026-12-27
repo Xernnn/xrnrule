@@ -210,7 +210,8 @@ a week.
   phone; today's blocked hours as a strip with now marked. Insights leads with the blocked tries
   big and the other figures under them, then the most tried apps and sites by their icons; By
   block and the history show icons too. The laptop's block page shows the site's or app's icon,
-  "To unlock reddit.com, finish your habits first!" and what's left, and, as on the phone, the
+  "To unlock reddit.com, finish your habits first!" and what's left, or for a block
+  held by time its day, its time in a row and its limit drawn, and, as on the phone, the
   tiles of xrnlrn and xrnloop with the cards and habits left today. Icons come from the phone,
   the laptop and the sites themselves through the server (`/icons`); what has none shows a grey
   globe, phone or laptop. The status page says when each device last checked in, the laptop's

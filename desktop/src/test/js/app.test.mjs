@@ -30,7 +30,7 @@ function load(href, window = {}) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v), post, formChanged, formSnapshot, blockedAt: () => blockedSite, asHeldHere, todayTiles, withState: (v) => (state = v) });", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v), post, formChanged, formSnapshot, blockedAt: () => blockedSite, asHeldHere, todayTiles, heldCard, withState: (v) => (state = v) });", page);
   return page;
 }
 
@@ -245,16 +245,24 @@ test("a block open as a whole says on a site's block page that the site's own mi
   assert.equal(asHeldHere(b, null), b);
 });
 
-test("the block page's tiles carry what's left in each app, a tick at none, and nothing for an app that isn't there", () => {
+/** Enough of a page for [load]'s elements: what they're made of, and nothing drawn. */
+function drawable(page) {
   class Node {
-    constructor(tag) { Object.assign(this, { tag, attrs: {}, children: [], style: {} }); }
+    constructor(tag) {
+      const style = {};
+      Object.assign(this, { tag, attrs: {}, children: [], style: Object.assign(style, { setProperty: (k, v) => (style[k] = v) }), className: "", title: "" });
+    }
     append(c) { this.children.push(c); }
     setAttribute(k, v) { this.attrs[k] = v; }
     addEventListener() {}
   }
-  const page = load("http://127.0.0.1:47321/block?site=x.com");
   page.Node = Node;
   Object.assign(page.document, { createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag), createTextNode: (t) => t });
+}
+
+test("the block page's tiles carry what's left in each app, a tick at none, and nothing for an app that isn't there", () => {
+  const page = load("http://127.0.0.1:47321/block?site=x.com");
+  drawable(page);
   const tiles = (state) => {
     page.withState(state);
     return (page.todayTiles() || { children: [] }).children.map((a) => [a.attrs.href, a.children[0].attrs.src, a.children[1].tag === "b" ? a.children[1].children[0] : a.children[1].tag]);
@@ -263,4 +271,31 @@ test("the block page's tiles carry what's left in each app, a tick at none, and 
   assert.deepEqual(tiles({ ...urls, cardsLeft: 24, habitsLeft: 0 }), [[urls.reviewUrl, "/xrnlrn.svg", "24"], [urls.habitsUrl, "/xrnloop.svg", "svg"]]);
   assert.deepEqual(tiles({ ...urls, cardsLeft: null, habitsLeft: 3 }), [[urls.habitsUrl, "/xrnloop.svg", "3"]]);
   assert.deepEqual(tiles({ cardsLeft: 24, habitsLeft: 3 }), [], "no server set: nowhere to go");
+});
+
+test("a block held by time is drawn: its day, its week, so long in a row and so long off, and who shares it", () => {
+  const page = load("http://127.0.0.1:47321/block?site=video.example.com");
+  drawable(page);
+  const all = (node, cls) => (node?.children ?? []).flatMap((c) => [...(typeof c === "object" && `${c.className} ${c.attrs.class ?? ""}`.split(" ").includes(cls) ? [c] : []), ...all(c, cls)]);
+  const text = (node) => (typeof node === "string" ? node : node.children.map(text).join(""));
+  const M = 60_000;
+  const b = {
+    name: "Video", mode: "ALLOWANCE", hasLimit: true, allowanceMs: 0, caps: [], rowMs: 20 * M, rowBreakMs: 10 * M, rowUsedMs: 0, rowBreakRemainingMs: 0, opensPerDay: 0, openWaitS: 0,
+    perDevice: true, lockdownRemainingMs: 0, headline: { text: "Blocked", tone: "BLOCKED" }, hoursText: "Mon–Fri 00:00–14:00, 18:00–22:00",
+    hoursDays: [1, 2, 3, 4, 5], hoursStart: 0, hoursEnd: 840, hoursMore: [{ days: [1, 2, 3, 4, 5], startMin: 1080, endMin: 1320 }],
+  };
+  const card = page.heldCard(b, "site:video.example.com");
+  assert.equal(all(card, "on").length, 5);
+  assert.equal(all(card, "this-day").length, 1);
+  assert.deepEqual(all(card, "piece").map(text), ["20 min", "10 min off"]);
+  assert.equal(all(card, "own").length, 1);
+  assert.match(card.title, /at most 20 min in a row, then 10 min off; each device has its own. Blocked outright: Mon–Fri/, "the words stay, for a screen reader");
+  const resting = page.heldCard({ ...b, hoursText: null, hoursDays: null, perDevice: false, rowBreakRemainingMs: 4 * M }, "site:video.example.com");
+  assert.equal(all(resting, "dayhours").length, 0);
+  assert.equal(all(resting, "week").length, 0);
+  assert.equal(all(resting, "own").length, 0);
+  assert.match(all(resting, "piece").map(text)[1], /^4:00 left$/);
+  assert.equal(all(resting, "rest")[0].children[0].style.width, "60%");
+  // Held by a focus event: no hours or minutes of its own to draw.
+  assert.equal(page.heldCard({ ...b, hoursText: null, hoursDays: null, hasLimit: false }, "").className, "rule");
 });

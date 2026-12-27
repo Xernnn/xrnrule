@@ -390,11 +390,33 @@ fun OpenWaitPreview() = BlockOverlayContent(
 fun TodayLeftPreview() = BlockOverlayContent(
     ui = OverlayShieldPort.OverlayUi(
         subject = "YouTube", triesToday = 3, pkg = "com.google.android.youtube", isSite = false, block = limitBlock, reason = BlockReason.LIMIT, items = emptyList(),
-        back = { BlockTexts.Back("Back at 18:00", "Blocked 9:00–18:00") },
+        back = { BlockTexts.Back("Back at 18:00", "Blocked hours · 2 h 40 min to go") },
         overrideGrantMs = 10 * MIN, cardsLeft = 24, habitsLeft = 5,
+        picture = { HeldPicture("Video", hours = listOf(9 * 60 to 12 * 60, 13 * 60 to 18 * 60), nowMinute = 15 * 60 + 20, days = (1..5).toSet(), today = 3, row = HeldPicture.Meter(0, 20 * MIN), breakMs = 10 * MIN, perDevice = true) },
     ),
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
+
+/** Each way [HeldCard] can look, one under another. */
+@Composable
+private fun HeldCards() = Frame {
+    val meter = { used: Long, of: Long -> HeldPicture.Meter(used * MIN, of * MIN) }
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HeldCard(HeldPicture("Video", listOf(0 to 9 * 60, 17 * 60 to 20 * 60), 18 * 60 + 40, (1..5).toSet(), 2, row = meter(5, 20), breakMs = 10 * MIN, perDevice = false))
+        HeldCard(HeldPicture("On a break", row = meter(20, 20), breakMs = 10 * MIN, breakLeftMs = 4 * MIN, perDevice = true))
+        HeldCard(HeldPicture("Used up", limits = listOf(meter(45, 45), meter(12, 15)), opens = HeldPicture.Meter(3, 5), perDevice = false))
+        HeldCard(HeldPicture("Night", listOf(0 to 7 * 60, 22 * 60 to 1440), 23 * 60 + 30, (1..7).toSet(), 2))
+        HeldCard(HeldPicture("Locked", lockdown = HeldPicture.Meter(30 * MIN, 90 * MIN)))
+    }
+}
+
+@Preview(name = "Held cards", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun HeldCardsPreview() = HeldCards()
+
+@Preview(name = "Held cards, light", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun HeldCardsLightPreview() = HeldCards()
 
 @Preview(name = "Block screen, habits first, light", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_NO)
 @Composable

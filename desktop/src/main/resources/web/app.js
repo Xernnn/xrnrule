@@ -455,9 +455,6 @@ function leaveBlockPage() {
 }
 window.addEventListener("pagehide", () => clearTimeout(leaving));
 
-/** A block held by time, on the block page: nothing to do here, so only its rules, in a line. */
-const ruleLine = (b) => h("p", { class: "rule" }, h("b", {}, b.name), `: ${how(b) ?? b.hoursText ?? b.headline.text}`);
-
 /** The daemon's windows ({days, startMin, endMin}) as the shared state writes a schedule, for daySpans. */
 const windowOf = (start, end) => (start == null ? null : { startMinuteOfDay: start, endMinuteOfDay: end });
 const moreOf = (list) => (list ?? []).map((w) => ({ days: w.days, window: windowOf(w.startMin, w.endMin) }));
@@ -468,6 +465,68 @@ const hoursOf = (b) => (b.hoursDays == null ? null : { activeDays: b.hoursDays, 
 function hoursStrip(schedule, blockedNow) {
   const at = clockAt(historyData?.zone, Date.now() + clockOffset);
   return dayStrip(daySpans(schedule, at.iso), at.minute, blockedNow);
+}
+
+/** A piece of a bar: filled as far as it has gone, its glyph and its figure on it. */
+const piece = (ic, label, fraction, cls = "", share = 1) =>
+  h("div", { class: `piece ${cls}`.trim(), style: { "flex-grow": String(share) } },
+    fraction > 0 && h("i", { style: { width: `${Math.min(100, fraction * 100)}%` } }), icon(ic), h("span", {}, label));
+
+/** Today's 24 hours: open green, blocked grey, the stretch that holds it now red, now marked, and the times it changes under it. */
+function dayBar(spans, now) {
+  const pct = (m) => `${(m / 1440) * 100}%`;
+  const edges = [...new Set([0, 1440, ...spans.flat()])].sort((a, b) => a - b);
+  const at = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  // The next change first, and none so near another that the two would touch (the phone's HeldPicture.marks).
+  const marks = [];
+  for (const m of edges.slice(1, -1).sort((a, b) => ((a - now + 1439) % 1440) - ((b - now + 1439) % 1440))) if (marks.every((x) => Math.abs(x - m) >= 150)) marks.push(m);
+  return h("div", { class: "dayhours" },
+    h("div", { class: "bar" },
+      edges.slice(1).map((to, i) => {
+        const from = edges[i];
+        const held = spans.some(([a, b]) => from >= a && to <= b);
+        return h("i", { class: !held ? "" : now >= from && now < to ? "now" : "shut", style: { left: pct(from), width: pct(to - from) } });
+      }),
+      h("b", { style: { left: pct(now) } })),
+    marks.length > 0 && h("div", { class: "at" }, marks.map((m, i) => h("span", { class: i ? "" : "next", style: { left: pct(m) } }, at(m)))));
+}
+
+/**
+ * A block held by time, on the block page: nothing to do here, so its rules, drawn (the phone's
+ * HeldCard): the day with its blocked hours, the week's days when some are free, so much in a row
+ * and then the break, the day's limit, and whether the phone counts with it. In words in its title.
+ */
+function heldCard(b, key) {
+  const schedule = b.mode === "SCHEDULE" ? scheduleOf(b) : hoursOf(b);
+  const at = clockAt(historyData?.zone, Date.now() + clockOffset);
+  const days = schedule ? new Set([...schedule.activeDays, ...schedule.moreWindows.flatMap((w) => w.days)]) : new Set();
+  const amount = (used, of) => `${min(Math.min(used, of))} / ${min(of)} min`;
+  const bars = [];
+  if (b.lockdownRemainingMs > 0) bars.push(piece("lock", `${duration(b.lockdownRemainingMs)} left`, 1 - b.lockdownRemainingMs / Math.max(1, b.lockdownMs), "over"));
+  if (b.hasLimit) {
+    if (b.allowanceMs > 0) bars.push(piece("hourglass", amount(b.allowanceUsedMs, b.allowanceMs), b.allowanceUsedMs / b.allowanceMs, limitTone(b.allowanceUsedMs / b.allowanceMs)));
+    const cap = b.caps?.find((c) => c.targets.some((t) => t === key));
+    if (cap) bars.push(piece("hourglass", amount(cap.usedMs, cap.limitMs), cap.usedMs / cap.limitMs, limitTone(cap.usedMs / cap.limitMs)));
+    if (b.rowMs > 0) {
+      const resting = b.rowBreakRemainingMs > 0;
+      const used = resting ? 1 : b.rowUsedMs / b.rowMs;
+      const share = Math.min(0.58, Math.max(0.42, b.rowMs / (b.rowMs + b.rowBreakMs)));
+      bars.push(h("div", { class: "pair" },
+        piece("timer", resting || b.rowUsedMs < 60_000 ? `${min(b.rowMs)} min` : amount(b.rowUsedMs, b.rowMs), used, limitTone(used), share),
+        piece("coffee", resting ? `${clock(b.rowBreakRemainingMs)} left` : `${min(b.rowBreakMs)} min off`, resting ? 1 - b.rowBreakRemainingMs / b.rowBreakMs : 0, "rest", 1 - share)));
+    }
+    if (b.opensPerDay > 10) bars.push(piece("lockOpen", `${b.opensUsed} / ${b.opensPerDay}`, b.opensUsed / b.opensPerDay, limitTone(b.opensUsed / b.opensPerDay)));
+    else if (b.opensPerDay > 0) bars.push(h("div", { class: `opens ${limitTone(b.opensUsed / b.opensPerDay)}` }, Array.from({ length: b.opensPerDay }, (_, i) => h("i", { class: i < b.opensUsed ? "used" : "" }))));
+  }
+  const words = `${b.name}: ${how(b) ?? b.hoursText ?? b.scheduleText ?? b.headline.text}`;
+  if (!schedule && !bars.length) return h("p", { class: "rule" }, h("b", {}, b.name), ` · ${b.headline.text}`); // a focus event or a night: no hours of its own
+  const shares = b.hasLimit && bars.length > 0;
+  return h("section", { class: "held", role: "img", title: words, "aria-label": words },
+    h("div", { class: "top" }, h("b", {}, b.name),
+      days.size > 0 && days.size < 7 && h("span", { class: "week" }, [..."MTWTFSS"].map((d, i) => h("i", { class: `${days.has(i + 1) ? "on" : ""}${i + 1 === at.iso ? " this-day" : ""}`.trim() }, d)))),
+    schedule && dayBar(daySpans(schedule, at.iso), at.minute),
+    bars,
+    shares && h("div", { class: `shares${b.perDevice ? " own" : ""}` }, icon("phone"), h("i"), icon("laptop")));
 }
 
 /** A round tick, the phone's row action. */
@@ -1895,17 +1954,17 @@ function blockPageView() {
     todayTiles(),
     buyable && h("button", { class: "quiet", type: "button", "data-key": "buy", onclick: () => buy("begin") }, `Take ${min(state.settings.grantMs)} more minutes`),
     sub?.overrideRejection === "NONE_LEFT" && h("p", { class: "rule" }, "None left to buy today"));
-  // Time holds these, so they have nothing to do here: only a habit gets its card.
-  const rules = blocks.filter((b) => b.reason !== "HABIT").map(ruleLine);
+  // Time holds these, so they have nothing to do here: they are drawn, and only a habit gets its card.
+  const held = blocks.filter((b) => b.reason !== "HABIT").map((b) => heldCard(b, key));
   blocks = blocks.filter((b) => b.reason === "HABIT");
   document.title = sub?.opening ? `${what} is opening · xrnrule` : still ? `${what} is blocked · xrnrule` : "xrnrule";
   return h("div", { class: "focus" },
     alertsView(),
     hero,
     !waitView && noticeView(),
+    held,
     way,
-    blocks.length > 0 && h("div", { class: "blocks" }, blocks.map(blockCard)),
-    rules);
+    blocks.length > 0 && h("div", { class: "blocks" }, blocks.map(blockCard)));
 }
 
 const TABS = [["blocks", "Blocks", "shield"], ["insights", "Insights", "chart"], ["settings", "Settings", "settings"]];

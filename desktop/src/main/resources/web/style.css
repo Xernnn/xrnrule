@@ -158,6 +158,42 @@
 @media (hover: hover) { .today a:hover { background: var(--surface-2); } }
 .quiet { border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; padding: 6px; }
 .quiet:hover { color: var(--text); }
+/* What holds it, drawn: the day with its blocked hours, so long in a row and so long off, the limit. */
+.held { width: min(420px, 100%); margin: 0 auto; display: grid; gap: 12px; padding: 16px 18px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
+.held .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }
+.held .top b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held .week { display: flex; gap: 2px; flex: none; }
+.held .week i { width: 17px; padding-bottom: 3px; text-align: center; font-size: 12px; font-style: normal; color: var(--faint); position: relative; }
+.held .week .on { color: var(--text); font-weight: 650; }
+.held .week .this-day::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 8px; height: 2px; margin-left: -4px; border-radius: 1px; background: var(--text); }
+.dayhours .bar { position: relative; height: 24px; margin: 4px 0; }
+.dayhours .bar i { position: absolute; top: 0; bottom: 0; border-radius: 6px; background: color-mix(in srgb, var(--open) 50%, var(--surface)); background-clip: padding-box; border: solid transparent; border-width: 0 1.5px; }
+.dayhours .bar .shut { background-color: var(--outline); }
+.dayhours .bar .now { background-color: var(--blocked); }
+.dayhours .bar b { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--surface); }
+.dayhours .at { position: relative; height: 16px; margin-top: 7px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dayhours .at span { position: absolute; transform: translateX(-50%); line-height: 16px; }
+.dayhours .at .next { color: var(--text); font-weight: 650; }
+.held .pair { display: flex; gap: 4px; }
+.piece { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border-radius: 11px; overflow: hidden; background-color: var(--surface-2); font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.piece i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--data) 50%, transparent); transition: width 0.4s; }
+.piece.warn i { background: color-mix(in srgb, var(--warn) 50%, transparent); }
+.piece.over i { background: color-mix(in srgb, var(--blocked) 50%, transparent); }
+.piece.rest { background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--outline) 60%, transparent) 6px 7.5px); }
+.piece.rest i { background: color-mix(in srgb, var(--open) 55%, transparent); }
+.piece .icon, .piece span { position: relative; }
+.piece .icon { width: 17px; height: 17px; flex: none; }
+.held .opens { display: flex; justify-content: center; gap: 8px; }
+.held .opens i { width: 12px; height: 12px; border-radius: 50%; background: var(--surface-2); }
+.held .opens .used { background: var(--data); }
+.held .opens.warn .used { background: var(--warn); }
+.held .opens.over .used { background: var(--blocked); }
+/* Phone and laptop: joined when they count together, apart (the phone faint) when each has its own. */
+.held .shares { display: flex; justify-content: center; align-items: center; gap: 3px; color: var(--muted); }
+.held .shares .icon { width: 17px; height: 17px; }
+.held .shares i { width: 12px; height: 2px; border-radius: 1px; background: currentColor; }
+.held .shares.own i { background: none; }
+.held .shares.own .icon:first-child { color: var(--faint); }
 .rule { font-size: 13px; color: var(--muted); text-align: center; margin: 0; }
 .rule b { color: var(--text); font-weight: 600; }
 .focus .blocks { grid-template-columns: 1fr; }
