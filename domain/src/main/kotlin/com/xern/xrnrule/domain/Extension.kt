@@ -143,7 +143,7 @@ object ExtensionApi {
             rules = rules.v,
             block = lead?.name,
             back = back?.at,
-            why = BlockTexts.why(back, lead),
+            why = BlockTexts.why(engine, world, back, lead, clock),
         )
     }
 }

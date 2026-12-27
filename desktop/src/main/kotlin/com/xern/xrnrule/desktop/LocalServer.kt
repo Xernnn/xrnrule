@@ -956,7 +956,7 @@ class LocalServer(
             overrideRejection = if (blockers.isEmpty()) null else store.engine.overrideRejection(world, blockers, store.clock)?.name,
             overrideReadyAtWall = pending?.let { it.sinceWall + world.settings.overrideWaitMs },
             back = back?.at,
-            why = BlockTexts.why(back, lead),
+            why = BlockTexts.why(store.engine, world, back, lead, store.clock),
             opening = lead != null && store.engine.blockReason(world, lead, store.clock, target) == BlockReason.WAIT,
         )
     }

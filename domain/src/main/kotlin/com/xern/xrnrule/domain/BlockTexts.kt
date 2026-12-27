@@ -280,8 +280,13 @@ object BlockTexts {
     ).joinToString(" · ").ifEmpty { null }
 
     /** The line under a block screen's headline: why it's held, or what a habit block asks for. */
-    fun why(back: Back?, lead: Block?): String? = back?.why ?: lead?.let {
-        if (it.state == BlockState.EARNED) "Its habits are done: it's ready to open." else "Do its habits to open it."
+    fun why(engine: BlockEngine, world: World, back: Back?, lead: Block?, clock: Clock): String? = back?.why ?: lead?.let {
+        when {
+            it.state != BlockState.EARNED -> "Do its habits to open it."
+            engine.redeemRejection(world, it.id, clock) == RejectReason.CAP_REACHED ->
+                "Its habits are done, but there isn't enough unlock time left today."
+            else -> "Its habits are done: it's ready to open."
+        }
     }
 
     /** "Back at 14:00", "Back at midnight", "Back Fri 14:00". */

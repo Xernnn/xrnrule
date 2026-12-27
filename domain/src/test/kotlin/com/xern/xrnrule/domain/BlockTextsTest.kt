@@ -209,10 +209,26 @@ class BlockTextsTest {
 
     @Test
     fun aHabitBlockSaysWhatItWants() {
-        val block = timerBlock("h")
-        assertEquals("Do its habits to open it.", BlockTexts.why(null, block))
-        assertEquals("Its habits are done: it's ready to open.", BlockTexts.why(null, block.copy(state = BlockState.EARNED)))
-        assertNull(BlockTexts.why(null, null))
+        val clock = FakeClock()
+        val block = checklistBlock("c", unlockMs = 60 * 60_000L)
+        val armed = buildWorld(listOf(block), mapOf("c" to items("c", 1)), clock)
+        fun why(world: World) = BlockTexts.why(engine, world, null, world.block("c"), clock)
+        assertEquals("Do its habits to open it.", why(armed))
+        val earned = engine.reduce(armed, BlockEvent.ToggleChecklistItem("c-i0", true), clock).world
+        assertEquals("Its habits are done: it's ready to open.", why(earned))
+        assertNull(BlockTexts.why(engine, armed, null, null, clock))
+    }
+
+    // The block page said "ready to open" with no way to open it: the day's unlock time was used up.
+    @Test
+    fun anEarnedUnlockTheDayHasNoTimeForIsNotReadyToOpen() {
+        val clock = FakeClock()
+        val block = checklistBlock("c", unlockMs = 60 * 60_000L).copy(targetPackages = emptySet(), targetSites = setOf("a.example"))
+        val earned = engine.reduce(buildWorld(listOf(block), mapOf("c" to items("c", 1)), clock), BlockEvent.ToggleChecklistItem("c-i0", true), clock).world
+        val used = earned.copy(unlockLog = mapOf("x@1" to 15 * 60_000L), dailyUsageEpochDay = clock.epochDay())
+        val spent = "Its habits are done, but there isn't enough unlock time left today."
+        assertEquals(spent, BlockTexts.why(engine, used, null, used.block("c"), clock))
+        assertEquals(spent, ExtensionApi.verdict(engine, used, "a.example", clock, null).why)
     }
 
     @Test

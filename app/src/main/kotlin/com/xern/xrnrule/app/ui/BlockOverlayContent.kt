@@ -152,6 +152,7 @@ fun BlockOverlayContent(
                             when {
                                 ui?.useBrowser != null -> "$subject can't block sites"
                                 ui?.extensionOff == true -> "Sites aren't blocked in $subject"
+                                earned && ui.redeemRejection == RejectReason.CAP_REACHED -> "Nice work, but no unlock time\nis left for $subject today"
                                 earned -> "Nice work!\n$subject is ready to open"
                                 ui?.usedToday == true -> "$subject is done\nfor today"
                                 ui?.reason == BlockReason.WAIT -> "$subject is opening"
