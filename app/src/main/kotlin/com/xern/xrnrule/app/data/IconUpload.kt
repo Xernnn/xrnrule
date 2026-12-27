@@ -22,7 +22,8 @@ import java.net.URL
  * Sends the sync server the logos of what this phone's blocks name, for the laptop's page and the
  * status page ([Icons]): each named app's own icon (`app:<package>`), and each named site's from
  * [SiteIconCache] where the server has none yet (`site:<host>`: the laptop's copy, when it has
- * sent one, stays). As PNGs of at most 96 px under [Icons.MAX_BYTES], drawn by [render].
+ * sent one, stays). As PNGs of at most 96 px under [Icons.MAX_BYTES], drawn by [render]. A site
+ * that gave this phone none gets the server's, if it has one.
  *
  * A pass runs after a sync round that worked, at most every [PASS_MS], and after one where the
  * blocks name something new; [Icons.due] and what was sent ([sentFile]) keep a logo from going
@@ -43,6 +44,10 @@ class IconUpload(
     interface Render {
         fun app(packageName: String): ByteArray?
         fun site(host: String): ByteArray?
+
+        /** Whether [host] was asked for its logo and gave none; then [keep] takes another device's. */
+        fun lacks(host: String): Boolean = false
+        fun keep(host: String, bytes: ByteArray) {}
     }
 
     private val passes = Channel<Unit>(Channel.CONFLATED)
@@ -97,7 +102,10 @@ class IconUpload(
         for (host in Icons.sitesNamed(blocks)) {
             if (sending >= Icons.MAX_PER_PASS) break
             val key = Icons.site(host)?.takeIf { SiteIcons.fetchable(host) } ?: continue
-            if (listed[key] != null) continue // the laptop's, or one sent before: only gaps are filled
+            if (listed[key] != null) { // the laptop's, or one sent before: only gaps are filled
+                if (render.lacks(host)) fetch(to, key)?.let { render.keep(host, it) }
+                continue
+            }
             val png = render.site(host) ?: continue
             if (send(to, key, png, null, replace = false)) sending++
         }
@@ -131,6 +139,18 @@ class IconUpload(
             if (code != 200) throw IOException("server answered $code")
             val text = conn.inputStream.use { it.readBytes() }.decodeToString()
             return Icons.index(text) ?: throw IOException("not a list of icons")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** `GET /icons/<key>`: the server's copy, or null when it isn't an icon. */
+    private fun fetch(to: Server, key: String): ByteArray? {
+        val conn = open(to, "${to.url}/icons/${Icons.urlPart(key)}", "GET")
+        try {
+            if (conn.responseCode != 200) return null
+            return conn.inputStream.use { it.readBytes() }
+                .takeIf { it.size <= Icons.MAX_BYTES && SiteIcons.imageType(it) != null }
         } finally {
             conn.disconnect()
         }

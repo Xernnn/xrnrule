@@ -62,6 +62,25 @@ class SiteIconCache(context: Context, private val scope: CoroutineScope) {
         File(dir, host).takeIf { SiteIcons.fetchable(host) && it.isFile && it.length() <= SiteIcons.ICON_BYTES }?.readBytes()
     }.getOrNull()
 
+    /** Whether [host] was asked and gave no icon: a copy from elsewhere would do ([give]). */
+    fun lacks(host: String): Boolean =
+        SiteIcons.fetchable(host) && memory[host] == null && !File(dir, host).isFile && File(dir, "$host.miss").isFile
+
+    /** Keeps [bytes] for [host], where [host] itself gave none: what a browser tab on it shows, or the sync server's copy. */
+    fun give(host: String, bytes: ByteArray) {
+        try {
+            val drawn = decode(bytes) ?: return
+            synchronized(this) {
+                if (!lacks(host)) return
+                File(dir, "$host.part").apply { writeBytes(bytes) }.renameTo(File(dir, host))
+                File(dir, "$host.miss").delete()
+            }
+            arrived(host, drawn)
+        } catch (_: Throwable) {
+            // As in [load]: the globe stays.
+        }
+    }
+
     private fun load(host: String) {
         try {
             val file = File(dir, host)

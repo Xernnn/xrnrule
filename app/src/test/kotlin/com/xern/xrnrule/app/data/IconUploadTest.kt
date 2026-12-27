@@ -44,6 +44,11 @@ class IconUploadTest {
                     lists.incrementAndGet()
                     200 to stored.entries.joinToString(",", "{", "}") { (k, v) -> "\"$k\":\"${Icons.hash(v)}\"" }
                 }
+                ex.requestMethod == "GET" -> stored[key]?.let { png ->
+                    ex.sendResponseHeaders(200, png.size.toLong())
+                    ex.responseBody.use { it.write(png) }
+                    return@createContext
+                } ?: (404 to "none")
                 ex.requestMethod == "PUT" && Icons.valid(key) -> {
                     puts += key
                     val bytes = ex.requestBody.readBytes()
@@ -79,6 +84,10 @@ class IconUploadTest {
         val drawn = CopyOnWriteArrayList<String>()
         override fun app(packageName: String): ByteArray? = png("$packageName v$version").also { drawn += packageName }
         override fun site(host: String): ByteArray? = if (host in sites) png(host).also { drawn += host } else null
+        val lacking = mutableSetOf<String>()
+        val kept = mutableMapOf<String, ByteArray>()
+        override fun lacks(host: String) = host in lacking && host !in kept
+        override fun keep(host: String, bytes: ByteArray) { kept[host] = bytes }
     }
 
     private fun upload(world: World, render: IconUpload.Render, to: IconUpload.Server? = server) =
@@ -98,6 +107,19 @@ class IconUploadTest {
         assertEquals(setOf("app:com.example.chat", "app:com.example.game", "site:phone.example"), puts.toSet())
         assertTrue("the laptop's copy stays", stored["site:laptop.example"]!!.contentEquals(png("the laptop's")))
         assertTrue(stored["app:com.example.chat"]!!.contentEquals(png("com.example.chat v1")))
+    }
+
+    @Test
+    fun aSiteThatGaveThisPhoneNoLogoGetsTheServers() {
+        // Some sites answer only a browser: the laptop's has sent its tab's.
+        stored["site:manga.example"] = png("the tab's")
+        stored["site:other.example"] = png("the laptop's")
+        val render = FakeRender().apply { lacking += listOf("manga.example", "nowhere.example") }
+        val w = world(Block("a", "A", targetSites = setOf("manga.example", "other.example", "nowhere.example"), trigger = timer))
+        upload(w, render).pass()
+        assertEquals("only what this phone asked for and didn't get", setOf("manga.example"), render.kept.keys)
+        assertTrue(render.kept["manga.example"]!!.contentEquals(png("the tab's")))
+        assertEquals(0, puts.size)
     }
 
     @Test

@@ -297,6 +297,30 @@ class LocalServerTest {
     }
 
     @Test
+    fun aSiteThatGivesNoIconTakesItsTabs() {
+        val d = Daemon(listOf(Block("m", "M", targetSites = setOf("manga.example", "docs.example/a"), mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 60_000, trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS))))
+        val tab = java.util.Base64.getEncoder().encodeToString(testPng(96, tint = 1))
+        fun wanted(host: String) = d.postJson("/ext/heartbeat", """{"host":"$host","focused":false}""")["icon"]?.jsonPrimitive?.contentOrNull == "true"
+        fun send(host: String, png: String = tab) = assertEquals(200, d.post("/ext/icon", """{"host":"$host","png":"$png"}"""))
+
+        assertFalse("not asked yet", wanted("manga.example"))
+        send("manga.example")
+        assertEquals(404, d.get("/api/icon?key=site:manga.example", xrnrule = false)) // asks the site, which gives none
+        assertTrue(File(d.icons, "manga.example.miss").exists())
+        assertTrue(wanted("manga.example/title/1"))
+        assertFalse("a subdomain's logo can be another", wanted("forum.manga.example"))
+        assertFalse(wanted("unnamed.example"))
+
+        send("forum.manga.example")
+        send("manga.example", java.util.Base64.getEncoder().encodeToString("<svg onload=\"x\"/>".toByteArray()))
+        assertEquals("neither is taken", 404, d.get("/api/icon?key=site:manga.example", xrnrule = false))
+        send("manga.example/title/1")
+        assertEquals(200, d.get("/api/icon?key=site:manga.example", xrnrule = false))
+        assertFalse(wanted("manga.example"))
+        assertEquals("no key, no say", 401, d.post("/ext/icon", """{"host":"docs.example","png":"$tab"}""", signWith = null))
+    }
+
+    @Test
     fun anIconIsTheLaptopsOwnElseTheServersCopyOfAnyDevicesAndNoneIsNotFound() {
         val block = Block(
             "yt", "YouTube", targetSites = setOf("youtube.com"), targetDesktopApps = setOf("steam"),

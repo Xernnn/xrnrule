@@ -40,6 +40,10 @@ class AppIconRender(private val context: Context, private val siteIcons: SiteIco
         png(fitted)
     }.getOrNull()
 
+    override fun lacks(host: String): Boolean = siteIcons.lacks(host)
+
+    override fun keep(host: String, bytes: ByteArray) = siteIcons.give(host, bytes)
+
     private fun png(bitmap: Bitmap): ByteArray? =
         ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().takeIf { it.size <= Icons.MAX_BYTES }
 

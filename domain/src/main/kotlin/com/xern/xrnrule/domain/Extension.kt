@@ -4,7 +4,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * What the browser extension is told, the same on the phone and the laptop: each serves it on
- * `127.0.0.1` (`POST /ext/heartbeat`, `GET /ext/rules`, `GET /ext/check`). The extension
+ * `127.0.0.1` (`POST /ext/heartbeat`, `GET /ext/rules`, `GET /ext/check`,
+ * `POST /ext/icon`). The extension
  * decides nothing itself; between answers it only holds on to the last [SiteRules], so a site
  * that was blocked stays blocked while the app is unreachable.
  */
@@ -77,7 +78,16 @@ object ExtensionApi {
         val block: String? = null,
         val back: String? = null,
         val why: String? = null,
+        /**
+         * This device has no logo for the site a block names here: it asked, and the site gave none
+         * (some answer only a browser). The extension may send the one its tab shows, `POST /ext/icon`.
+         */
+        val icon: Boolean = false,
     )
+
+    /** `POST /ext/icon`: the logo the tab at [host] shows, a PNG in base64. */
+    @Serializable
+    data class TabIcon(val host: String, val png: String)
 
     fun rules(world: World, page: String?): SiteRules {
         val plan = world.appliedShield

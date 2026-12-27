@@ -44,7 +44,6 @@ class AppContainer(context: Context) {
 
     /** Websites come from the xrnrule extension in the phone's browser, through [extensionServer]. */
     val websites = ExtensionWebsiteMonitor(context, wall = { clock.nowWallMs() })
-    val extensionServer = ExtensionServer(store, websites, context.assets, appScope)
 
     val siteUsage = SiteUsageLog(File(context.filesDir, "site_usage.json"), clock)
 
@@ -53,6 +52,8 @@ class AppContainer(context: Context) {
 
     /** Websites' own icons, asked of each site and kept on the phone. */
     val siteIcons = SiteIconCache(context, appScope)
+
+    val extensionServer = ExtensionServer(store, websites, context.assets, appScope, siteIcons)
 
     /** Unlocks, breaks and blocks shared with the laptop through the home server (contract §2.4). */
     val shared = SharedSync(context, store, telemetry, appScope)
