@@ -108,6 +108,19 @@ internal fun World.madeOne(engine: BlockEngine, block: Block, items: List<Checkl
     return if (items.isEmpty()) made else made.copy(checklist = made.checklist + (block.id to items))
 }
 
+/** What a block's square shows, by [tileItems]. */
+internal data class TileItems(val packages: List<String>, val sites: List<String>)
+
+/**
+ * Of a block's [packages] and [sites], what its square shows: the apps on this phone ([labels]),
+ * and the sites whose app isn't among those. A block keeps an app that was uninstalled, and left
+ * out for that app, a site had neither logo.
+ */
+internal fun tileItems(packages: Collection<String>, sites: Collection<String>, labels: Map<String, String>): TileItems {
+    val here = InstalledApps.onThisPhone(packages, labels)
+    return TileItems(here, Companions.withoutPaired(sites.sorted(), here))
+}
+
 /** Which blocks to make one: two or more of those that can be ([BlockDraft.combinable]). */
 @Composable
 internal fun CombineDialog(blocks: List<Block>, appLabels: Map<String, String>, onDismiss: () -> Unit, onPick: (List<Block>) -> Unit) {
@@ -124,10 +137,11 @@ internal fun CombineDialog(blocks: List<Block>, appLabels: Map<String, String>, 
                         Modifier.fillMaxWidth().clickable { picked = if (on) picked - block.id else picked + block.id }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val tile = tileItems(block.targetPackages, block.targetSites, appLabels)
                         AppTile(
-                            packages = InstalledApps.onThisPhone(block.targetPackages, appLabels),
+                            packages = tile.packages,
                             fallback = Icons.Filled.Shield,
-                            sites = Companions.withoutPaired(block.targetSites.sorted(), block.targetPackages),
+                            sites = tile.sites,
                             size = 34.dp,
                         )
                         WGap(12)
