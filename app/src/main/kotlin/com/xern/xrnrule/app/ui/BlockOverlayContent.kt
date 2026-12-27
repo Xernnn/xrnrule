@@ -431,7 +431,7 @@ private fun OverrideSection(
             actions = KeyboardActions(onDone = { if (!waiting) onClaim(typed) }),
         )
         Gap(12)
-        PillButton("Open for $minutes", onClick = { onClaim(typed) }, enabled = !waiting)
+        PillButton(if (waiting) "Open in ${((waitLeft ?: 0) + 999) / 1000} s" else "Open for $minutes", onClick = { onClaim(typed) }, enabled = !waiting)
         TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel") }
     }
 }
