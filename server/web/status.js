@@ -158,6 +158,7 @@ function signOut(message) {
   signedIn = false;
   shell = null;
   hist = null;
+  historyTriedAt = 0;
   todayLog = null;
   iconsAt = 0;
   save(KEY_SIGNED_IN, null);
@@ -326,9 +327,12 @@ let insights = (() => {
 let insightsNode = null;
 let drawnFrom = null;
 
+let historyTriedAt = 0;
+
 async function loadHistory() {
   if (historyLoading) return;
   historyLoading = true;
+  historyTriedAt = Date.now();
   try {
     const since = Date.now() - 120 * DAY;
     const [ev, lim, use] = await Promise.all([
@@ -392,7 +396,8 @@ function drawInsights(force) {
 }
 
 function insightsView() {
-  if (!historyLoading && (!hist || Date.now() - hist.at > 60_000)) loadHistory();
+  // From the last try, not the last answer: with the server away, each failure would ask again at once.
+  if (!historyLoading && Date.now() - historyTriedAt > 60_000) loadHistory();
   return drawInsights(false);
 }
 
