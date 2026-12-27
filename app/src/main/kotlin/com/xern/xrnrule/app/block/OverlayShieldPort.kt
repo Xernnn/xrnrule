@@ -217,6 +217,7 @@ class OverlayShieldPort(
             earnedMs = block?.let { world.credits[it.id]?.amountMs },
             noUnlockTimeLeft = block?.let { engine.noUnlockTimeLeft(world, it, clock) } == true,
             unlockUsedTodayMs = engine.unlockCommittedMs(world, clock), // I9: open unlocks included
+            unlocksFromMorning = block?.let { engine.waitsForMorning(world, world.credits[it.id]?.amountMs ?: it.reward.unlockDurationMs, clock) } == true,
             othersOpen = world.sessions.isNotEmpty(),
             dailyCapMs = world.settings.dailyCapMs,
             unlockCost = block?.takeIf { it.state == BlockState.EARNED }?.let { BlockTexts.unlockCost(engine, world, it.id, clock) },
@@ -483,6 +484,8 @@ class OverlayShieldPort(
         val redeemRejection: RejectReason? = null,
         /** Today's unlock time so far, open unlocks at their full length (I9). */
         val unlockUsedTodayMs: Long = 0,
+        /** I9: last evening's unlocks are what leaves no room; there's more at 04:00. */
+        val unlocksFromMorning: Boolean = false,
         /** What the unlock earned opens: set when it was earned, whatever the block says since. */
         val earnedMs: Long? = null,
         /** I9: its next unlock wouldn't fit today, so its habits open nothing today. */

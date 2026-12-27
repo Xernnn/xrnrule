@@ -565,7 +565,7 @@ function habitBody(b) {
   if (b.state === "UNLOCKED") return []; // the headline says how long
   const out = [];
   if (b.state === "EARNED") {
-    if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.unlockCommittedMs)} of today's ${min(state.dailyCapMs)} min of unlocks used · this one is ${min(b.earnedMs ?? b.unlockMs)}`));
+    if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.unlockCommittedMs)} of ${state.eveningUsedMs ? "tonight" : "today"}'s ${min(state.dailyCapMs)} min of unlocks used · this one is ${min(b.earnedMs ?? b.unlockMs)}`));
     else if (b.redeemRejection === "HELD") out.push(h("div", { class: "pill" }, "Done · opens once it's no longer blocked")); // I44: opening now would open nothing
     else if (b.redeemRejection === "OPEN") out.push(h("div", { class: "pill" }, "Done · nothing to open yet")); // I44: likewise
   }
@@ -1792,7 +1792,7 @@ function blocksView() {
       phoneSeen != null && h("span", { class: "checkins" }, checkIn("Phone", phoneSeen)),
       h("span", { class: "spacer" }),
       h("div", { class: "today" },
-        h("div", { class: "figure" }, h("b", {}, `${min(state.unlockCommittedMs)} / ${min(state.dailyCapMs)} min`), h("span", {}, "Unlocked today")),
+        h("div", { class: "figure" }, h("b", {}, `${min(state.unlockCommittedMs)} / ${min(state.dailyCapMs)} min`), h("span", {}, state.eveningUsedMs ? "Unlocked tonight" : "Unlocked today")),
         combinable && h("button", { class: "btn ghost", type: "button", "data-key": "combine", onclick: () => pickToCombine(true) }, "Combine"),
         breakButton,
         h("button", { class: "round", type: "button", "data-key": "new", title: "New block", "aria-label": "New block", onclick: () => openForm(null) }, icon("add")))),

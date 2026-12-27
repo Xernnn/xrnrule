@@ -747,7 +747,12 @@ private fun HabitBody(
             }
             RejectReason.CAP_REACHED -> {
                 StatusPill(
-                    capReachedText(store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs),
+                    (world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs).let { ms ->
+                        capReachedText(
+                            store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, ms,
+                            untilMorning = store.engine.waitsForMorning(world, ms, store.clock),
+                        )
+                    },
                 )
                 Gap(6)
             }

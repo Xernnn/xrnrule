@@ -66,6 +66,7 @@ import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
+import com.xern.xrnrule.domain.BlockTexts
 import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.HabitKind
 import com.xern.xrnrule.domain.OverrideRejection
@@ -157,10 +158,10 @@ fun BlockOverlayContent(
                             when {
                                 ui?.useBrowser != null -> "$subject can't block sites"
                                 ui?.extensionOff == true -> "Sites aren't blocked in $subject"
-                                earned && ui.redeemRejection == RejectReason.CAP_REACHED -> "Nice work, but no unlock time\nis left for $subject today"
+                                earned && ui.redeemRejection == RejectReason.CAP_REACHED -> "Nice work, but no unlock time\nis left for $subject ${if (ui.unlocksFromMorning) "until ${BlockTexts.EVENING_ENDS}" else "today"}"
                                 earned -> "Nice work!\n$subject is ready to open"
                                 ui?.usedToday == true -> "$subject is done\nfor today"
-                                ui?.noUnlockTimeLeft == true && !strict && ui.reason != BlockReason.WAIT -> "No unlock time is left\nfor $subject today"
+                                ui?.noUnlockTimeLeft == true && !strict && ui.reason != BlockReason.WAIT -> "No unlock time is left\nfor $subject ${if (ui.unlocksFromMorning) "until ${BlockTexts.EVENING_ENDS}" else "today"}"
                                 ui?.reason == BlockReason.WAIT -> "$subject is opening"
                                 block == null || strict -> "$subject is blocked"
                                 parts.none { it is HabitPart.Goal } -> "To unlock $subject,\nfinish this first!"
@@ -446,7 +447,7 @@ private fun EarnedActions(
 ) {
     if (ui.redeemRejection == RejectReason.CAP_REACHED) {
         Text(
-            capReachedText(ui.unlockUsedTodayMs, ui.dailyCapMs, unlockMs, ui.othersOpen),
+            capReachedText(ui.unlockUsedTodayMs, ui.dailyCapMs, unlockMs, ui.othersOpen, ui.unlocksFromMorning),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

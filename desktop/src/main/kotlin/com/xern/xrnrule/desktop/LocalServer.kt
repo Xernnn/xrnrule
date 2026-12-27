@@ -816,6 +816,8 @@ class LocalServer(
         val unlockUsedMs: Long,
         /** I9: with every open unlock at its full length, which is what the next one is measured against. */
         val unlockCommittedMs: Long,
+        /** I9: how much of it is last evening's, which counts until 04:00. */
+        val eveningUsedMs: Long = 0,
         val dailyCapMs: Long,
         /** I40: emergency unlocks left, on every device together; the lock dialog shows it. */
         val emergencyLeft: Int = Defaults.EMERGENCY_UNLOCKS,
@@ -878,6 +880,7 @@ class LocalServer(
             phoneQuiet = shared.phoneQuietMs()?.let(PhoneWatch::text),
             unlockUsedMs = engine.unlockUsedTodayMs(world, clock),
             unlockCommittedMs = engine.unlockCommittedMs(world, clock),
+            eveningUsedMs = engine.eveningUsedMs(world, clock),
             dailyCapMs = world.settings.dailyCapMs,
             emergencyLeft = BlockEdits.emergencyLeft(world),
             sync = shared.status.value,

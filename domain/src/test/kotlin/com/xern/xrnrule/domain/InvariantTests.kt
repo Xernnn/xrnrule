@@ -2566,6 +2566,51 @@ class InvariantTests {
         assertEquals(RejectReason.CAP_REACHED, engine.redeemRejection(world, "c", clock))
     }
 
+    @Test
+    fun i09_midnightDoesntStartTheLimitAgain() {
+        val clock = FakeClock(wall = at("2026-01-15T23:00:00Z"))
+        val blocks = listOf("a", "b").map { checklistBlock(it, target = "com.$it", unlockMs = 45L * 60_000) }
+        var world = buildWorld(blocks, blocks.associate { it.id to items(it.id, 1) }, clock = clock)
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("a-i0", true), clock).world
+        world = engine.reduce(world, BlockEvent.Redeem("a"), clock).world
+        clock.advance(46L * 60_000) // 23:46: 45 of the 60 minutes used
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals(45L * 60_000, engine.unlockCommittedMs(world, clock))
+        assertEquals(0L, engine.eveningUsedMs(world, clock))
+
+        clock.advance(20L * 60_000) // 00:06, its habit done afresh
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("b-i0", true), clock).world
+        assertEquals("nothing used today", 0L, engine.unlockUsedTodayMs(world, clock))
+        assertEquals("but it's the same evening", RejectReason.CAP_REACHED, engine.redeemRejection(world, "b", clock))
+        assertTrue(engine.waitsForMorning(world, 45L * 60_000, clock))
+        assertEquals("Done · not enough unlock time left until 04:00", BlockTexts.headline(engine, world, world.block("b")!!, clock).text)
+
+        clock.advance(4L * 60 * 60_000) // 04:06: the credit ran out, the habit is ticked again
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("b-i0", false), clock).world
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("b-i0", true), clock).world
+        assertNull(engine.redeemRejection(world, "b", clock))
+
+        clock.advance(24L * 60 * 60_000)
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals("a day on it's forgotten", emptyMap<String, Long>(), world.eveningLog)
+    }
+
+    @Test
+    fun i09_anUnlockLeftOpenAtMidnightIsTheEvenings() {
+        val clock = FakeClock(wall = at("2026-01-15T23:30:00Z"))
+        var world = selfPacedWorld(clock).redeemed(clock)
+        world = engine.reduce(world, BlockEvent.ForegroundChanged("com.target"), clock).world
+        clock.advance(3L * 60_000)
+        world = engine.reduce(world, BlockEvent.ForegroundChanged("com.other"), clock).world
+        clock.advance(40L * 60_000) // past midnight: a self-paced unlock is over
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals(BlockState.ARMED, world.block("c1")!!.state)
+        assertEquals(0L, engine.unlockUsedTodayMs(world, clock))
+        assertEquals(3L * 60_000, engine.eveningUsedMs(world, clock))
+    }
+
     // ---- I41: self-paced unlocks ---------------------------------------------------------
 
     private fun selfPacedWorld(clock: FakeClock): World =

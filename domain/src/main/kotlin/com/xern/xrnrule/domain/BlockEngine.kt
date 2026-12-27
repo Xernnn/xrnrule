@@ -598,9 +598,32 @@ class BlockEngine {
      * full length, so opening several blocks at once can't add up past the daily limit.
      */
     fun unlockCommittedMs(world: World, clock: Clock): Long =
-        unlockUsedTodayMs(world, clock) + world.sessions.values.sumOf { it.durationMs } +
+        unlockUsedTodayMs(world, clock) + eveningUsedMs(world, clock) + world.sessions.values.sumOf { it.durationMs } +
             world.heldSessions.values.sumOf { it.session.durationMs } // I55: open elsewhere, so it counts
 
+    /**
+     * I9: until [Defaults.EVENING_ENDS_HOUR] the day before's unlocks still count: midnight falls in
+     * the middle of an evening, and a full limit used up before it was a full limit again after it.
+     */
+    fun eveningUsedMs(world: World, clock: Clock): Long =
+        if (clock.nowWallMs() >= eveningEndsWall(clock)) 0 else eveningOf(world, clock).values.sum()
+
+    /** Whether today's own unlocks leave room for [ms] more, and only last evening's are in the way. */
+    fun waitsForMorning(world: World, ms: Long, clock: Clock): Boolean = eveningUsedMs(world, clock).let { evening ->
+        val all = unlockCommittedMs(world, clock) + ms
+        evening > 0 && all > world.settings.dailyCapMs && all - evening <= world.settings.dailyCapMs
+    }
+
+    private fun eveningEndsWall(clock: Clock): Long =
+        clock.localDate().atTime(Defaults.EVENING_ENDS_HOUR, 0).atZone(clock.zone()).toInstant().toEpochMilli()
+
+    /** The unlocks begun yesterday, those of a day not yet rolled over among them. */
+    private fun eveningOf(world: World, clock: Clock): Map<String, Long> {
+        val today = clock.startOfLocalDayMs()
+        val yesterday = clock.localDate().minusDays(1).atStartOfDay(clock.zone()).toInstant().toEpochMilli()
+        val ended = if (world.dailyUsageEpochDay == clock.epochDay()) world.eveningLog else world.eveningLog + world.unlockLog
+        return ended.filterKeys { key -> key.substringAfterLast('@').toLongOrNull()?.let { it in yesterday until today } == true }
+    }
 
     /**
      * I44: whether [block] asks for its habit anywhere now, so that an unlock would open something:
@@ -1135,6 +1158,7 @@ class BlockEngine {
             checklist = checklist,
             dailyUnlockUsedMs = if (sameDay) world.dailyUnlockUsedMs else 0,
             unlockLog = if (sameDay) world.unlockLog else emptyMap(),
+            eveningLog = eveningOf(world, clock),
             dailyUsageEpochDay = epochDay,
         )
     }
@@ -1230,6 +1254,7 @@ class BlockEngine {
             heldSessions = world.heldSessions - blockId,
             dailyUnlockUsedMs = if (sameDay) world.dailyUnlockUsedMs else 0,
             unlockLog = if (sameDay) world.unlockLog else emptyMap(),
+            eveningLog = eveningOf(world, clock),
             dailyUsageEpochDay = epochDay,
             bankUsed = world.bankUsed + (session.key to ms),
         )
@@ -1513,9 +1538,11 @@ class BlockEngine {
         val lately = w.loosenLog.filterValues { BlockEdits.lately(it, clock.nowWallMs()) } // I62
         if (lately.size != w.loosenLog.size) w = w.copy(loosenLog = lately)
         val today = clock.epochDay()
+        val evening = eveningOf(w, clock)
         if (today != w.dailyUsageEpochDay) {
             w = w.copy(dailyUnlockUsedMs = 0, unlockLog = emptyMap(), dailyUsageEpochDay = today)
         }
+        if (evening != w.eveningLog) w = w.copy(eveningLog = evening)
         // I13: every block has its window, or its day never ends. A block made here or adopted
         // from another device had none until a timer or an unlock gave it one: its ticks carried
         // on past midnight, and finished the next day what was begun the day before.
@@ -1612,8 +1639,8 @@ class BlockEngine {
                             val consumed = used.coerceIn(0, s.durationMs)
                             effects += Effect.UnlockConsumed(block.id, consumed, s.startedAtWall)
                             val reset = returnToArmed(w, block, clock)
-                            // I28; yesterday's unlock doesn't count against today's cap.
-                            if (dayOver) reset else reset.copy(unlockLog = reset.unlockLog + (s.key to consumed), dailyUsageEpochDay = today)
+                            // I28; yesterday's unlock is on yesterday's log, which counts until the small hours are over (I9).
+                            if (dayOver) reset.copy(eveningLog = reset.eveningLog + (s.key to consumed)) else reset.copy(unlockLog = reset.unlockLog + (s.key to consumed), dailyUsageEpochDay = today)
                         } else {
                             val remaining = s.durationMs - used
                             if (remaining in 1..w.settings.unlockWarningMs) effects += Effect.UnlockEndingSoon(block.id, remaining)
@@ -1898,6 +1925,7 @@ class BlockEngine {
             dailyUnlockUsedMs = if (newerDay) 0 else world.dailyUnlockUsedMs,
             dailyUsageEpochDay = if (takeUnlocks) shared.unlockEpochDay else world.dailyUsageEpochDay,
             unlockLog = if (takeUnlocks) shared.unlockLog else world.unlockLog,
+            eveningLog = shared.eveningLog,
             otherAllowance = shared.allowance
                 .mapValues { (_, byDevice) -> byDevice - world.deviceId }
                 .filterValues { it.isNotEmpty() },
@@ -1975,7 +2003,7 @@ class BlockEngine {
                 over -> {
                     val consumed = if (s.selfPaced) s.totalUsedMs.coerceIn(0, s.durationMs) else s.durationMs
                     val left = w.copy(heldSessions = w.heldSessions - id)
-                    if (s.selfPaced && dayOver) left else left.copy(unlockLog = left.unlockLog + (s.key to consumed), dailyUsageEpochDay = clock.epochDay())
+                    if (s.selfPaced && dayOver) left.copy(eveningLog = left.eveningLog + (s.key to consumed)) else left.copy(unlockLog = left.unlockLog + (s.key to consumed), dailyUsageEpochDay = clock.epochDay())
                 }
                 !BlockEdits.guarded(w.blocks, block, nowWall) || backsSession(w, block, s, h.fresh, clock) -> admit(w, block, h, clock)
                 else -> w

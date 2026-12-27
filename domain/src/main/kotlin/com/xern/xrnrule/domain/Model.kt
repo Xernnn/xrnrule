@@ -139,6 +139,8 @@ object Defaults {
     const val CREDIT_TTL_MS = 2L * 60 * 60 * 1000        // I1
     const val LAPSE_NOTICE_MS = 10L * 60 * 1000          // I1: how long before an earned unlock is lost it's said
     const val DAILY_CAP_MS = 60L * 60 * 1000             // I9
+    /** I9: the hour until which the day before's unlocks still count toward the daily limit. */
+    const val EVENING_ENDS_HOUR = 4
     const val SKEW_TOLERANCE_MS = 5_000L                 // I3
     const val CLOCK_LEAD_MS = 60_000L                    // I27: how far ahead another device's clock may be
     const val UNLOCK_WARNING_MS = 30_000L                // G3
@@ -873,6 +875,8 @@ data class World(
     val dailyUsageEpochDay: Long = 0,
     /** Consumed unlock time per ended session today, keyed by [UnlockSession.key] (I28). */
     val unlockLog: Map<String, Long> = emptyMap(),
+    /** I9: yesterday's [unlockLog], for the small hours, when an evening's unlocks still count. */
+    val eveningLog: Map<String, Long> = emptyMap(),
     val foregroundPkg: String? = null,
     /** Host shown in [foregroundPkg] when that is a browser and its address bar could be read (I18). */
     val foregroundSite: String? = null,

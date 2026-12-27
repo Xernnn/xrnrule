@@ -33,6 +33,8 @@ data class SharedState(
     /** The local day [unlockLog] belongs to (I28). */
     val unlockEpochDay: Long = 0,
     val unlockLog: Map<String, Long> = emptyMap(),
+    /** I9: the unlocks begun the day before, by the same keys; each device drops the older ones itself. */
+    val eveningLog: Map<String, Long> = emptyMap(),
     /** ALLOWANCE use, block id -> device id -> that device's use today and its run in a row (I19, I32). */
     val allowance: Map<String, Map<String, AllowanceUse>> = emptyMap(),
     /** Minutes bought past blocks (I34). */
@@ -171,6 +173,7 @@ data class SharedState(
                 settings = world.sharedSettings, // I57: a loosening waiting here goes on as it came
                 unlockEpochDay = world.dailyUsageEpochDay,
                 unlockLog = world.unlockLog,
+                eveningLog = world.eveningLog,
                 allowance = allowance,
                 overrides = world.overrides.mapValues { it.value.copy(startedAtMonotonic = 0) },
                 deviceOverrides = world.deviceOverrides.mapValues { it.value.copy(startedAtMonotonic = 0) },
@@ -666,6 +669,9 @@ data class SharedState(
                     local.unlockEpochDay > remote.unlockEpochDay -> local.unlockLog
                     else -> remote.unlockLog
                 },
+                // I9: a day one side has already left goes on the evening's; one that dropped an entry is believed.
+                eveningLog = mergeMaps(b.eveningLog, local.eveningLog, remote.eveningLog) { l, r -> listOfNotNull(l, r).maxOrNull() }
+                    .let { evening -> listOf(local, remote).minBy { it.unlockEpochDay }.takeIf { it.unlockEpochDay == maxOf(local.unlockEpochDay, remote.unlockEpochDay) - 1 }?.let { unionMax(evening, it.unlockLog) } ?: evening },
                 allowance = (local.allowance.keys + remote.allowance.keys).associateWith { blockId ->
                     val l = local.allowance[blockId].orEmpty()
                     val r = remote.allowance[blockId].orEmpty()
