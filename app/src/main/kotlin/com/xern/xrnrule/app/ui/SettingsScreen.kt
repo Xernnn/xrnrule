@@ -549,8 +549,11 @@ private fun HabitsPage(world: World, deps: SettingsDeps) {
             existing = old,
             kinds = HabitKind.entries,
             onSave = { h ->
-                editing = null
-                val apply = { store.edit { it.withHabit(h, store.clock.nowWallMs()) } }
+                // Cancelled at the wait, the edit is still there.
+                val apply = {
+                    store.edit { it.withHabit(h, store.clock.nowWallMs()) }
+                    editing = null
+                }
                 if (BlockEdits.habitLoosens(old, h)) {
                     guarded(old, "Make ${old.name} easier?", "Blocks that ask for it open with less.") { apply() }
                 } else {

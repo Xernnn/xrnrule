@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockMode
+import com.xern.xrnrule.domain.Channels
 import com.xern.xrnrule.domain.ChecklistItem
 import com.xern.xrnrule.domain.DayWindow
 import com.xern.xrnrule.domain.FormKind
@@ -86,6 +87,8 @@ class BlockFormState(private val start: BlockDraft) {
     var carryHalf by mutableStateOf(start.carryHalf)
     /** I71: channels whose watching the limit doesn't count. */
     var freeChannels by mutableStateOf(start.freeChannels)
+    /** One typed and not added yet: Save takes it in. */
+    var channelText by mutableStateOf("")
     /** I72: minutes; 0 = none. */
     var finishMinutes by mutableLongStateOf(start.finishMinutes)
 
@@ -124,7 +127,7 @@ class BlockFormState(private val start: BlockDraft) {
         existing = existing, habits = knownHabits, name = name, apps = apps, sites = sites, exceptSites = exceptSites, devices = devices,
         categories = categories, everything = everything, exceptApps = exceptApps, watchSinceWall = watchSinceWall, caps = caps, byDay = byDay,
         stepOn = stepOn, stepTo = stepTo, stepBy = stepBy, carryHalf = carryHalf, windDownMinutes = windDownMinutes,
-        freeChannels = freeChannels, finishMinutes = finishMinutes, followFocus = followFocus, followBed = followBed, bank = bank,
+        freeChannels = freeChannels + setOfNotNull(Channels.key(channelText)), finishMinutes = finishMinutes, followFocus = followFocus, followBed = followBed, bank = bank,
         appTimeOn = appTimeOn, appTimeApps = appTimeApps, appTimeMinutes = appTimeMinutes, timerOn = timerOn,
         timerMinutes = timerMinutes, tasks = tasks, timerIds = timerIds, focusOn = focusOn,
         links = links, loopOn = loopOn, combineMode = combineMode, tagOn = tagOn, tags = tags, limitOn = limitOn, dailyOn = dailyOn,
@@ -172,6 +175,7 @@ class BlockFormState(private val start: BlockDraft) {
     fun unlockHint(): String? = draft().unlockHint()
     fun whenHint(capMinutes: Long): String? = draft().whenHint(capMinutes)
     fun hint(capMinutes: Long): String? = draft().hint(capMinutes)
+        ?: "“${channelText.trim()}” isn't a channel".takeIf { limitOn && channelText.isNotBlank() && Channels.key(channelText) == null }
 
     fun toBlock(id: String, autoName: String): Block = draft().toBlock(id, autoName)
     fun toItems(blockId: String, old: List<ChecklistItem>): List<ChecklistItem> = draft().toItems(blockId, old)

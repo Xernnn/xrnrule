@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +44,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -150,7 +152,11 @@ class MainActivity : FragmentActivity() {
             XrnruleTheme {
                 val locked by lock.showing.collectAsStateWithLifecycle()
                 // The button can't be reached under a prompt, so a tap means none is up.
-                if (locked) LockScreen(lockMessage, onUnlock = { authenticate(force = true) }) else XrnruleScreens(container)
+                // The pages leave the screen while it's locked (their sheets would lie over it), and
+                // come back where they were.
+                val screens = rememberSaveableStateHolder()
+                if (locked) LockScreen(lockMessage, onUnlock = { authenticate(force = true) })
+                else screens.SaveableStateProvider("screens") { XrnruleScreens(container) }
             }
         }
     }
@@ -226,6 +232,11 @@ class PromptState : ViewModel() {
     }
 }
 
+/** The forms opened filled in, by their number in the route: kept as long as the pages that show them. */
+class Drafts : ViewModel() {
+    val all = ArrayList<BlockDraft>()
+}
+
 /** The tabs and the screens under them: the app itself, once past the lock. */
 @Composable
 private fun XrnruleScreens(container: AppContainer) {
@@ -262,7 +273,7 @@ private fun XrnruleScreens(container: AppContainer) {
         }
     }
     // Forms that open filled in (a link, a suggested rule, a copied block, blocks made one), each by its number in the route.
-    val drafts = remember { ArrayList<BlockDraft>() }
+    val drafts = viewModel<Drafts>().all
     val openDraft: (BlockDraft) -> Unit = { draft ->
         drafts += draft
         nav.navigate("createBlock?draft=${drafts.lastIndex}")
