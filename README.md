@@ -65,7 +65,7 @@ their icons.
 </tr>
 <tr>
 <td>The extension's toolbar popup on a limited site (what's left today, and of which block) and on a blocked one.</td>
-<td>The extension's settings: the port xrnrule listens on, and where updates come from.</td>
+<td>The extension's settings: the port xrnrule listens on, whether it is paired with this laptop's xrnrule, and its version with a check for updates.</td>
 </tr>
 </table>
 

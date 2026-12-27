@@ -29,7 +29,7 @@ Four things explain most of what you'll see:
 - **Turning xrnrule off is not a way through.** After a minute without it, the browser extension
   closes every site that has a rule.
 
-![The laptop's page with five blocks](screenshots/laptop-blocks.png)
+![The laptop's page with nine blocks](screenshots/laptop-blocks.png)
 
 A card shows what the block covers, how it stands now, a row for each thing it asks for, and
 tomorrow's minutes or hours when they differ from today's ("Tomorrow 1 h · Mon 09:00–17:00"). The
