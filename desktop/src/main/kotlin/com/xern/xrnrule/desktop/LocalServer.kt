@@ -201,6 +201,14 @@ class LocalServer(
                 foreground.onHeartbeat(beat.copy(app = null, fromBlockPage = false))
                 send(ex, 200, siteVerdict(beat.host))
             }
+            // The logo a tab shows, for a site that gives this daemon none.
+            ex.requestMethod == "POST" && path == "/ext/icon" -> {
+                val sent = runCatching { json.decodeFromString(ExtensionApi.TabIcon.serializer(), body) }.getOrNull()
+                val host = Icons.siteAt(sent?.host, store.world.value.blocks)
+                val png = Icons.ofTab(sent?.png)
+                if (host != null && png != null) siteIcons.give(host, png)
+                send(ex, 200, "{}")
+            }
             // The extension trying a key it found in a tab: only one this daemon handed out will do.
             ex.requestMethod == "GET" && path == "/ext/pair" ->
                 if (caller.keyId == null) send(ex, 401, NOT_PAIRED) else send(ex, 200, """{"paired":true,"next":"/"}""")
@@ -221,8 +229,11 @@ class LocalServer(
     /** Where the extension sends a blocked tab: this daemon's block page. */
     private val blockPage get() = "${config.localUrl}/block"
 
-    private fun siteVerdict(host: String?): String =
-        json.encodeToString(ExtensionApi.SiteVerdict.serializer(), ExtensionApi.verdict(store.engine, store.world.value, host, store.clock, blockPage))
+    private fun siteVerdict(host: String?): String {
+        val verdict = ExtensionApi.verdict(store.engine, store.world.value, host, store.clock, blockPage)
+        val icon = !verdict.blocked && Icons.siteAt(host, store.world.value.blocks)?.let(siteIcons::lacks) == true
+        return json.encodeToString(ExtensionApi.SiteVerdict.serializer(), verdict.copy(icon = icon))
+    }
 
     // ---- buying minutes (contract I34) -----------------------------------------------------
 
@@ -816,6 +827,8 @@ class LocalServer(
         val unlockUsedMs: Long,
         /** I9: with every open unlock at its full length, which is what the next one is measured against. */
         val unlockCommittedMs: Long,
+        /** I9: how much of it is last evening's, which counts until 04:00. */
+        val eveningUsedMs: Long = 0,
         val dailyCapMs: Long,
         /** I40: emergency unlocks left, on every device together; the lock dialog shows it. */
         val emergencyLeft: Int = Defaults.EMERGENCY_UNLOCKS,
@@ -878,6 +891,7 @@ class LocalServer(
             phoneQuiet = shared.phoneQuietMs()?.let(PhoneWatch::text),
             unlockUsedMs = engine.unlockUsedTodayMs(world, clock),
             unlockCommittedMs = engine.unlockCommittedMs(world, clock),
+            eveningUsedMs = engine.eveningUsedMs(world, clock),
             dailyCapMs = world.settings.dailyCapMs,
             emergencyLeft = BlockEdits.emergencyLeft(world),
             sync = shared.status.value,
@@ -950,7 +964,7 @@ class LocalServer(
     private fun better(world: World, cards: Int?, holding: List<String>): UiBetter? {
         if (cards != null && cards > 0) {
             val href = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn#review" }
-            return UiBetter("cards", if (cards == 1) "1 card left" else "$cards cards left", href = href)
+            return UiBetter("cards", if (cards == 1) "Review 1 card" else "Review $cards cards", href = href)
         }
         val habit = world.blocks.asSequence()
             .filter { it.mode == BlockMode.HABIT && it.inForce && world.appliesHere(it) && it.state == BlockState.ARMED }

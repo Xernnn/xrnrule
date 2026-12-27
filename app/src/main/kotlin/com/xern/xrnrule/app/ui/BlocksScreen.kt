@@ -614,11 +614,12 @@ internal fun BlockCard(
             val locked = BlockEdits.locked(block, now)
             val headline = BlockTexts.headline(store.engine, world, block, store.clock)
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // I67: a kind of app shows this phone's apps of it.
+                val tile = tileItems(block.targetPackages + block.targetCategories.flatMap { world.categoryApps[it].orEmpty() }, block.targetSites, appLabels)
                 AppTile(
-                    // I67: a kind of app shows this phone's apps of it.
-                    packages = InstalledApps.onThisPhone(block.targetPackages + block.targetCategories.flatMap { world.categoryApps[it].orEmpty() }, appLabels),
+                    packages = tile.packages,
                     fallback = Icons.Filled.Shield,
-                    sites = Companions.withoutPaired(block.targetSites.sorted(), block.targetPackages),
+                    sites = tile.sites,
                     size = 46.dp,
                     modifier = Modifier.alpha(if (block.enabled) 1f else 0.5f),
                 )
@@ -741,9 +742,18 @@ private fun HabitBody(
                 StatusPill("Done · it can open once it's no longer blocked")
                 Gap(6)
             }
+            RejectReason.OPEN -> {
+                StatusPill("Done · nothing to open yet")
+                Gap(6)
+            }
             RejectReason.CAP_REACHED -> {
                 StatusPill(
-                    capReachedText(store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs),
+                    (world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs).let { ms ->
+                        capReachedText(
+                            store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, ms,
+                            untilMorning = store.engine.waitsForMorning(world, ms, store.clock),
+                        )
+                    },
                 )
                 Gap(6)
             }

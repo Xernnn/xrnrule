@@ -2,9 +2,11 @@ package com.xern.xrnrule.app.web
 
 import android.content.res.AssetManager
 import android.os.SystemClock
+import com.xern.xrnrule.app.data.SiteIconCache
 import com.xern.xrnrule.app.data.WorldStore
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.ExtensionPairing
+import com.xern.xrnrule.domain.Icons
 import com.xern.xrnrule.domain.Sites
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -50,6 +52,7 @@ class ExtensionServer(
     private val websites: ExtensionWebsiteMonitor,
     private val assets: AssetManager,
     private val scope: CoroutineScope,
+    private val siteIcons: SiteIconCache? = null,
 ) {
     @Serializable
     private data class Heartbeat(
@@ -201,7 +204,18 @@ class ExtensionServer(
                 }
                 beat.version?.let(websites::onVersion)
                 beat.incognito?.let { websites.incognitoAllowed = it }
-                Reply(200, encode(verdict(beat.host).copy(leave = leave)))
+                val verdict = verdict(beat.host)
+                val icon = !verdict.blocked && Icons.siteAt(beat.host, store.world.value.blocks)?.let { siteIcons?.lacks(it) } == true
+                Reply(200, encode(verdict.copy(leave = leave, icon = icon)))
+            }
+            // The logo a tab shows, for a site that gives this app none.
+            method == "POST" && path == "/ext/icon" -> {
+                val sent = runCatching { json.decodeFromString(ExtensionApi.TabIcon.serializer(), body) }.getOrNull()
+                    ?: return Reply(400, "bad icon")
+                val host = Icons.siteAt(sent.host, store.world.value.blocks)
+                val png = Icons.ofTab(sent.png)
+                if (host != null && png != null) siteIcons?.give(host, png)
+                Reply(200, "{}")
             }
             // The served block page, standing in for its site: never the extension (no key; I56).
             method == "POST" && path == "/block/beat" -> {

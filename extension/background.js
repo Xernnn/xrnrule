@@ -14,7 +14,7 @@
 // page, with shared.js listed before it in the manifest's background.scripts, and has no importScripts.
 if (typeof importScripts === "function" && !self.Xrn) importScripts("shared.js");
 
-const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, BLOCK_PAUSE_MS, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
+const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, BLOCK_PAUSE_MS, TAB_ICON_MS, TAB_ICON_PX, TAB_ICON_BYTES, hostOf, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
 const OWN_PAGE = chrome.runtime.getURL("block.html");
 /** Our redirect rules' ids. Each rewrite removes the whole range first. */
 const DNR_BASE = 1000;
@@ -398,6 +398,73 @@ async function beat(host, focused, standIn = false, playing = false, inPrivate =
   }
 }
 
+// ---- a site's logo from its tab ------------------------------------------------------------
+//
+// xrnrule asks each blocked site for its logo itself, and some answer only a browser. For those its
+// verdict says so ([icon]), and the logo the tab shows is sent instead: once a run of this worker
+// for a site, never a private window's.
+
+/** By tab: the logo it shows for a site, and since when. */
+const tabIcons = new Map();
+const iconsSent = new Set();
+
+/** [verdict] on the page in front, in [tab]: sends the tab's logo if xrnrule lacks one and it has settled. */
+async function offerIcon(verdict, tab, now = Date.now()) {
+  const site = verdict?.site?.split("/")[0];
+  if (!verdict?.icon || verdict.blocked || !site || !tab || tab.incognito || iconsSent.has(site)) return;
+  if (tab.status !== "complete" || !tab.favIconUrl || hostOf(tab.url || "") !== site) return;
+  const seen = tabIcons.get(tab.id);
+  if (seen?.site !== site || seen.url !== tab.favIconUrl) {
+    tabIcons.set(tab.id, { site, url: tab.favIconUrl, since: now });
+    return;
+  }
+  if (now - seen.since < TAB_ICON_MS) return;
+  tabIcons.delete(tab.id);
+  iconsSent.add(site);
+  try {
+    // A drawing (SVG) needs a page to draw it, which Chromium's worker hasn't: the plain old file, then.
+    const png = (await iconPng(tab.favIconUrl)) ?? (await iconPng(new URL("/favicon.ico", tab.url).href));
+    if (png) await call("/ext/icon", { host: site, png });
+  } catch {} // no logo it can draw, or xrnrule gone meanwhile: the next run of the worker tries again
+}
+chrome.tabs.onRemoved.addListener((tabId) => tabIcons.delete(tabId));
+
+/** The picture at [url] (a data: URL in Firefox) drawn as a small PNG, in base64; null when it can't be. */
+async function iconPng(url) {
+  if (!/^(https?:|data:image\/)/i.test(url)) return null;
+  const blob = await (await fetch(url, { credentials: "include", cache: "force-cache" })).blob();
+  const image = await drawable(blob);
+  const [w, h] = [image?.width, image?.height];
+  if (!w || !h) return null;
+  // A drawing (SVG) has no size of its own worth keeping; a small picture isn't blown up.
+  const scale = blob.type.includes("svg") ? TAB_ICON_PX / Math.max(w, h) : Math.min(1, TAB_ICON_PX / Math.max(w, h));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+  if (!bytes.length || bytes.length > TAB_ICON_BYTES) return null;
+  let text = "";
+  for (const b of bytes) text += String.fromCharCode(b);
+  return btoa(text);
+}
+
+/** [blob] as something a canvas draws: a bitmap, or in Firefox, whose background has a page, an SVG too. */
+async function drawable(blob) {
+  try {
+    return await createImageBitmap(blob);
+  } catch {
+    if (typeof Image !== "function") return null;
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** Fail closed: without xrnrule's word, what it last said was blocked stays blocked, and a minute in, all of it. */
 async function unanswered(host) {
   const rules = await rulesInForce();
@@ -463,7 +530,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const extras = {};
         if (msg.channels !== undefined) extras.channels = msg.channels;
         if (msg.video !== undefined) extras.video = msg.video;
-        return beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito, extras);
+        const verdict = await beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito, extras);
+        if (msg.focused && (sender?.frameId ?? 0) === 0) offerIcon(verdict, sender?.tab);
+        return verdict;
       })().then(reply);
       return true; // the reply comes later
     case "check": // the popup: about a host, without saying it's in front

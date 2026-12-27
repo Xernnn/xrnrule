@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.Base64
 
 /**
  * The logos of what blocks name, shared through the sync server (`GET /icons`, `PUT /icons/<key>`)
@@ -52,6 +53,18 @@ object Icons {
     /** The hosts [blocks] name, as sites to block or to leave alone. */
     fun sitesNamed(blocks: List<Block>): Set<String> =
         blocks.flatMap { it.targetSites + it.exceptSites }.map(Sites::hostOf).toSortedSet()
+
+    /**
+     * The site of [blocks] whose logo the browser shows on the tab at [location]: a page of the
+     * host a block names itself, not one of a subdomain's, which can have a logo of its own. Null for none.
+     */
+    fun siteAt(location: String?, blocks: List<Block>): String? =
+        location?.let(Sites::normalize)?.takeIf { SiteIcons.fetchable(it) && it in sitesNamed(blocks) }
+
+    /** What the extension sends as a tab's logo ([bytes], base64 as sent): a small raster image, or null. */
+    fun ofTab(bytes: String?): ByteArray? = runCatching {
+        Base64.getDecoder().decode(bytes?.takeIf { it.length <= MAX_BYTES / 3 * 4 + 4 })
+    }.getOrNull()?.takeIf { SiteIcons.imageType(it) != null && (SiteIcons.pixelSize(it) ?: 0) in 1..512 }
 
     /** `GET /icons`'s answer, key to [hash], without what isn't a key; null when it isn't one. */
     fun index(text: String): Map<String, String>? = runCatching {

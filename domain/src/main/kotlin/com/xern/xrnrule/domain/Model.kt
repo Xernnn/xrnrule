@@ -139,6 +139,8 @@ object Defaults {
     const val CREDIT_TTL_MS = 2L * 60 * 60 * 1000        // I1
     const val LAPSE_NOTICE_MS = 10L * 60 * 1000          // I1: how long before an earned unlock is lost it's said
     const val DAILY_CAP_MS = 60L * 60 * 1000             // I9
+    /** I9: the hour until which the day before's unlocks still count toward the daily limit. */
+    const val EVENING_ENDS_HOUR = 4
     const val SKEW_TOLERANCE_MS = 5_000L                 // I3
     const val CLOCK_LEAD_MS = 60_000L                    // I27: how far ahead another device's clock may be
     const val UNLOCK_WARNING_MS = 30_000L                // G3
@@ -805,6 +807,13 @@ data class OverrideGrant(
 ) {
     /** Names this grant on every device, for the [World.overrideLog] (I34). */
     val key: String get() = "$blockId@$startedAtWall"
+
+    fun leftMs(clock: Clock): Long = (durationMs - (clock.nowMonotonicMs() - startedAtMonotonic)).coerceAtLeast(0)
+
+    companion object {
+        /** Where [World.deviceOverrides] keeps what [deviceId] bought past [blockId]. */
+        fun ownKey(blockId: String, deviceId: String): String = "$blockId@$deviceId"
+    }
 }
 
 /** An override waiting out its delay on this device (I34); never shared. */
@@ -866,6 +875,8 @@ data class World(
     val dailyUsageEpochDay: Long = 0,
     /** Consumed unlock time per ended session today, keyed by [UnlockSession.key] (I28). */
     val unlockLog: Map<String, Long> = emptyMap(),
+    /** I9: yesterday's [unlockLog], for the small hours, when an evening's unlocks still count. */
+    val eveningLog: Map<String, Long> = emptyMap(),
     val foregroundPkg: String? = null,
     /** Host shown in [foregroundPkg] when that is a browser and its address bar could be read (I18). */
     val foregroundSite: String? = null,
@@ -903,6 +914,8 @@ data class World(
     val runs: Map<String, RunUse> = emptyMap(),
     /** Minutes bought past blocks, by block (I34). */
     val overrides: Map<String, OverrideGrant> = emptyMap(),
+    /** I33: minutes bought past [Block.perDevice] blocks, each device's its own, by [OverrideGrant.ownKey]. */
+    val deviceOverrides: Map<String, OverrideGrant> = emptyMap(),
     /** Overrides bought on [overrideEpochDay], keyed by [OverrideGrant.key] (I34). */
     val overrideLog: Map<String, Long> = emptyMap(),
     val overrideEpochDay: Long = 0,

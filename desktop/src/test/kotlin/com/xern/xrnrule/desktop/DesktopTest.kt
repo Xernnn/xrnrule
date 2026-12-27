@@ -256,6 +256,19 @@ class DesktopTest {
     }
 
     @Test
+    fun aToolIsKnownByItsKindOfAppAndAGameNeverIsOne() {
+        val dir = Files.createTempDirectory("xrnrule-apps").toFile()
+        fun entry(id: String, kinds: String) = File(dir, "$id.desktop").writeText("[Desktop Entry]\nType=Application\nName=$id\nCategories=$kinds\n")
+        entry("foot", "System;TerminalEmulator;")
+        entry("com.example.Editor", "GTK;Development;IDE;")
+        entry("com.example.Chat", "Network;InstantMessaging;")
+        entry("com.example.Game", "Game;Development;")
+        assertEquals(setOf("foot", "com.example.Editor"), DesktopApps.scan(listOf(dir)).filter { it.tool }.map { it.id }.toSet())
+        assertTrue("a terminal under a name of its own", DesktopApps.isTool("org.omarchy.example"))
+        dir.deleteRecursively()
+    }
+
+    @Test
     fun i49_aBlockPageLeftInTheBackgroundIsNotTheExtensionAnswering() {
         val clock = TestClock()
         val known = File(Files.createTempDirectory("xrnrule").toFile(), "browsers.txt").apply { writeText("zen\n") }

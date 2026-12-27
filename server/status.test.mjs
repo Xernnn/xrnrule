@@ -67,6 +67,11 @@ test("a locked block isn't lifted by a break, nor by minutes bought before (I50)
   assert.match(status(doc({ ...used(30 * MIN), pause }), { ...b, lock: locked }).join(" "), /^blocked Used up/);
   assert.equal(status(doc({ ...used(30 * MIN), ...grant }), b)[0], "open");
   assert.equal(status(doc({ ...used(30 * MIN), ...grant }), { ...b, lock: locked })[0], "blocked");
+  // I33: a per-device block's bought minutes are kept by device.
+  const own = { deviceOverrides: { "b@laptop": { ...grant.overrides.b, deviceId: "laptop" }, "c@phone": { ...grant.overrides.b, blockId: "c" } } };
+  assert.equal(status(doc({ ...used(30 * MIN), ...own }), { ...b, perDevice: true })[0], "open");
+  delete own.deviceOverrides["b@laptop"];
+  assert.equal(status(doc({ ...used(30 * MIN), ...own }), { ...b, perDevice: true })[0], "blocked", "not another block's");
   // A lock that ran out holds nothing.
   assert.equal(status(doc({ ...used(30 * MIN), pause }), { ...b, lock: { untilWall: NOW.getTime() - 1, setAtWall: 0 } })[0], "open");
 });

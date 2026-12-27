@@ -33,10 +33,17 @@ data class SharedState(
     /** The local day [unlockLog] belongs to (I28). */
     val unlockEpochDay: Long = 0,
     val unlockLog: Map<String, Long> = emptyMap(),
+    /** I9: the unlocks begun the day before, by the same keys; each device drops the older ones itself. */
+    val eveningLog: Map<String, Long> = emptyMap(),
     /** ALLOWANCE use, block id -> device id -> that device's use today and its run in a row (I19, I32). */
     val allowance: Map<String, Map<String, AllowanceUse>> = emptyMap(),
     /** Minutes bought past blocks (I34). */
     val overrides: Map<String, OverrideGrant> = emptyMap(),
+    /**
+     * I33: those bought past per-device blocks, by block and device. Apart from [overrides], from
+     * which an older xrnrule would throw them out: it doesn't read this one.
+     */
+    val deviceOverrides: Map<String, OverrideGrant> = emptyMap(),
     /** The local day [overrideLog] belongs to (I34). */
     val overrideEpochDay: Long = 0,
     val overrideLog: Map<String, Long> = emptyMap(),
@@ -166,8 +173,10 @@ data class SharedState(
                 settings = world.sharedSettings, // I57: a loosening waiting here goes on as it came
                 unlockEpochDay = world.dailyUsageEpochDay,
                 unlockLog = world.unlockLog,
+                eveningLog = world.eveningLog,
                 allowance = allowance,
                 overrides = world.overrides.mapValues { it.value.copy(startedAtMonotonic = 0) },
+                deviceOverrides = world.deviceOverrides.mapValues { it.value.copy(startedAtMonotonic = 0) },
                 overrideEpochDay = world.overrideEpochDay,
                 overrideLog = world.overrideLog,
                 emergencyLog = world.emergencyLog,
@@ -196,6 +205,10 @@ data class SharedState(
             val now = versionOf(remoteEtag)
             return base.takeUnless { agreed != null && now != null && now < agreed }
         }
+
+        /** I34: of two changes to one block's bought minutes, those that last longer. */
+        private fun laterEnd(l: OverrideGrant?, r: OverrideGrant?): OverrideGrant? =
+            listOfNotNull(l, r).maxByOrNull { it.startedAtWall + it.durationMs }
 
         private fun versionOf(etag: String): Long? = etag.filter(Char::isDigit).toLongOrNull()
 
@@ -656,6 +669,9 @@ data class SharedState(
                     local.unlockEpochDay > remote.unlockEpochDay -> local.unlockLog
                     else -> remote.unlockLog
                 },
+                // I9: a day one side has already left goes on the evening's; one that dropped an entry is believed.
+                eveningLog = mergeMaps(b.eveningLog, local.eveningLog, remote.eveningLog) { l, r -> listOfNotNull(l, r).maxOrNull() }
+                    .let { evening -> listOf(local, remote).minBy { it.unlockEpochDay }.takeIf { it.unlockEpochDay == maxOf(local.unlockEpochDay, remote.unlockEpochDay) - 1 }?.let { unionMax(evening, it.unlockLog) } ?: evening },
                 allowance = (local.allowance.keys + remote.allowance.keys).associateWith { blockId ->
                     val l = local.allowance[blockId].orEmpty()
                     val r = remote.allowance[blockId].orEmpty()
@@ -666,14 +682,8 @@ data class SharedState(
                         nowWall,
                     )
                 },
-                overrides = mergeMaps(b.overrides, local.overrides, remote.overrides) { l, r ->
-                    when {
-                        l == null -> r
-                        r == null -> l
-                        r.startedAtWall + r.durationMs > l.startedAtWall + l.durationMs -> r
-                        else -> l
-                    }
-                },
+                overrides = mergeMaps(b.overrides, local.overrides, remote.overrides, ::laterEnd),
+                deviceOverrides = mergeMaps(b.deviceOverrides, local.deviceOverrides, remote.deviceOverrides, ::laterEnd), // I33
                 overrideEpochDay = maxOf(local.overrideEpochDay, remote.overrideEpochDay),
                 overrideLog = when { // I34: entries only ever get added during a day
                     overrideSameDay -> unionMax(local.overrideLog, remote.overrideLog)

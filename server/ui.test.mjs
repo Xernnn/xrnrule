@@ -133,6 +133,9 @@ test("a block's icons go as the phone's tile: its apps, its laptop apps, then it
   const yt = blockLogos({ phonePackages: ["com.google.android.youtube"], desktopApps: [], shownSites: ["youtube.com"], phoneApps: 1 });
   assert.deepEqual(yt.items.map((x) => x.key), ["app:com.google.android.youtube"]);
   assert.equal(yt.extra, 0);
+  // The phone may have no such app any more, and so no logo of it: the site's stands in.
+  assert.equal(yt.items[0].or, "site:youtube.com");
+  assert.equal(blockLogos({ targetPackages: ["com.google.android.youtube"] }).items[0].or, undefined, "not a site the block doesn't name");
 });
 
 test("a service on the phone, the laptop and the web is one tile, not two", () => {

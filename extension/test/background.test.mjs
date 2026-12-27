@@ -557,3 +557,89 @@ test("only a tab still on the blocked site after its pause goes to the block pag
   assert.deepEqual(p.moved.map(([id]) => id), [2]);
   assert.match(p.moved[0][1], /site=reddit\.com%2Fr%2F2#https:\/\/www\.reddit\.com\/r\/2$/);
 });
+
+/** A worker told by xrnrule that it has no logo for the site in front, with what draws a picture there. */
+function drawing({ page = false } = {}) {
+  let now = 1_800_000_000_000;
+  const messages = [];
+  const bg = answering({ "chrome.runtime.onMessage.addListener": (fn) => { messages.push(fn); } });
+  const { sandbox, urls, bodies } = bg;
+  const fetched = [];
+  const calls = sandbox.fetch;
+  sandbox.Date = class extends Date { static now() { return now; } };
+  sandbox.fetch = async (url, init) => {
+    if (String(url).startsWith("http://127.0.0.1")) {
+      const res = await calls(url, init);
+      if (!String(url).endsWith("/ext/heartbeat")) return res;
+      const site = JSON.parse(init.body).host;
+      return { ok: true, json: async () => ({ site, blocked: false, icon: true, rules: "1" }) };
+    }
+    fetched.push(String(url));
+    const type = String(url).endsWith(".svg") ? "image/svg+xml" : "image/png";
+    return { blob: async () => ({ type }) };
+  };
+  sandbox.createImageBitmap = async (blob) => {
+    if (blob.type !== "image/png") throw new Error("not a picture");
+    return { width: 192, height: 192 };
+  };
+  sandbox.OffscreenCanvas = class {
+    constructor(w, h) { this.size = [w, h]; }
+    getContext() { return { drawImage() {} }; }
+    async convertToBlob() { return { arrayBuffer: async () => new Uint8Array(this.size).buffer }; }
+  };
+  sandbox.btoa = btoa;
+  if (page) {
+    sandbox.Image = class { width = 24; height = 24; async decode() {} };
+    sandbox.URL = Object.assign(class extends URL {}, { createObjectURL: () => "blob:1", revokeObjectURL() {} });
+  }
+  const tab = { id: 7, url: "https://manga.example/title/1", status: "complete", favIconUrl: "https://manga.example/icon.png", incognito: false };
+  return {
+    fetched, tab,
+    /** A beat from the page in [tab], [later] ms on from the last. */
+    async beat(changes = {}, later = 2500) {
+      now += later;
+      const t = { ...tab, ...changes };
+      await new Promise((resolve) => messages[0]({ type: "beat", host: new URL(t.url).host, focused: true }, { tab: t, frameId: 0, url: t.url }, resolve));
+      for (let i = 0; i < 5; i++) await settle();
+    },
+    sent: () => bodies.filter((_b, i) => urls[i].endsWith("/ext/icon")),
+  };
+}
+
+test("a site that gives xrnrule no logo has the one its tab shows, once it has settled", async () => {
+  const w = drawing();
+  await w.beat({ favIconUrl: "https://manga.example/checking.png" });
+  await w.beat({ favIconUrl: "https://manga.example/checking.png" }, 5000);
+  await w.beat(); // through the "checking your browser" page
+  await w.beat({}, 9000);
+  assert.deepEqual(w.sent(), [], "not ten seconds yet");
+  await w.beat();
+  assert.deepEqual(w.sent(), [{ host: "manga.example", png: btoa(String.fromCharCode(96, 96)) }], "drawn small");
+  assert.deepEqual(w.fetched, ["https://manga.example/icon.png"]);
+  await w.beat({}, 60_000);
+  await w.beat({}, 60_000);
+  assert.equal(w.sent().length, 1, "once");
+});
+
+test("a private window's logo, and one still loading, never go", async () => {
+  const w = drawing();
+  for (const changes of [{ incognito: true }, { status: "loading" }, { favIconUrl: undefined }]) {
+    await w.beat(changes, 20_000);
+    await w.beat(changes, 20_000);
+  }
+  assert.deepEqual(w.sent(), []);
+});
+
+test("a drawn logo (SVG) is drawn where there's a page to do it, else the site's plain file stands in", async () => {
+  const svg = { favIconUrl: "https://manga.example/icon.svg" };
+  const zen = drawing({ page: true });
+  await zen.beat(svg);
+  await zen.beat(svg, 11_000);
+  assert.deepEqual(zen.fetched, ["https://manga.example/icon.svg"]);
+  assert.equal(zen.sent().length, 1);
+  const quetta = drawing();
+  await quetta.beat(svg);
+  await quetta.beat(svg, 11_000);
+  assert.deepEqual(quetta.fetched, ["https://manga.example/icon.svg", "https://manga.example/favicon.ico"]);
+  assert.equal(quetta.sent().length, 1);
+});

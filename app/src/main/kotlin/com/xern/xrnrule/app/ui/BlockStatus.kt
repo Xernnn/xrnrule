@@ -150,9 +150,11 @@ fun freeAtWall(block: Block, world: World, engine: BlockEngine, clock: Clock): L
 
 /** Why an earned unlock can't be opened: it would go past today's unlock limit (I9). */
 /** [usedMs] counts open unlocks at their full length (I9); [othersOpen] says so when there are some. */
-fun capReachedText(usedMs: Long, capMs: Long, unlockMs: Long, othersOpen: Boolean = false): String {
+fun capReachedText(usedMs: Long, capMs: Long, unlockMs: Long, othersOpen: Boolean = false, untilMorning: Boolean = false): String {
     val left = capMs - usedMs
     val open = if (othersOpen) ", counting the unlocks open now" else ""
+    // I9: in the small hours last evening's unlocks still count.
+    if (untilMorning) return "Last evening's unlocks still count$open. More from ${BlockTexts.EVENING_ENDS}."
     return if (left < 60_000) {
         "Today's unlock time is used up$open (${formatDuration(capMs)} a day). It resets at midnight."
     } else {

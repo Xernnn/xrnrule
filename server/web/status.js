@@ -280,7 +280,7 @@ function capRow({ cap, ms, usedMs, shut }) {
   const its = { targetPackages: cap.apps ?? [], targetDesktopApps: cap.desktopApps ?? [], targetSites: cap.sites ?? [] };
   const { items } = blockLogos(its);
   return row({
-    ic: items.length === 1 ? logo(items[0].key, 20) : "timer", tone: shut ? "over" : limitTone(Math.min(0.99, usedMs / ms)),
+    ic: items.length === 1 ? logo(items[0].key, 20, { or: items[0].or }) : "timer", tone: shut ? "over" : limitTone(Math.min(0.99, usedMs / ms)),
     label: coverText({ sites: its.targetSites, phoneApps: its.targetPackages.length, laptopApps: its.targetDesktopApps }),
     value: `${minutes(usedMs)} / ${minutes(ms)} min`, fraction: usedMs / ms, action: shut && h("span", { class: "shut", title: "Used up" }, icon("lock")),
   });

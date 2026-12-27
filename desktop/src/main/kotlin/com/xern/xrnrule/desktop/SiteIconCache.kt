@@ -70,6 +70,23 @@ class SiteIconCache(
         return kept
     }
 
+    /** Whether [host] was asked and gave no icon: the logo a tab on it shows would do ([give]). */
+    fun lacks(host: String): Boolean =
+        SiteIcons.fetchable(host) && memory[host] == null && !File(dir, host).isFile && File(dir, "$host.miss").isFile
+
+    /** Keeps [bytes], the logo a browser tab on [host] shows, where [host] itself gave none. */
+    fun give(host: String, bytes: ByteArray) {
+        val type = SiteIcons.imageType(bytes) ?: return
+        synchronized(this) {
+            if (!lacks(host)) return
+            val part = File(dir, "$host.part")
+            part.writeBytes(bytes)
+            part.renameTo(File(dir, host))
+            File(dir, "$host.miss").delete()
+            memory[host] = SiteIcons.Icon(bytes, type)
+        }
+    }
+
     /** Not looked for yet this run, and room for it: a page can name endless subdomains of a blocked site. */
     @Synchronized
     private fun admit(host: String): Boolean = host !in asked && asked.size < MAX_HOSTS && asked.add(host)

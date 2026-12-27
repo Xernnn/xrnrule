@@ -238,12 +238,15 @@ internal fun capTargets(apps: Set<String>, sites: Set<String>, labels: Map<Strin
 internal fun capName(cap: CapDraft, labels: Map<String, String>): String =
     capName(cap.apps, cap.desktopApps, cap.sites, labels)
 
-internal fun capName(apps: Set<String>, desktopApps: Set<String>, sites: Set<String>, labels: Map<String, String>): String =
-    summarizeNames(
-        apps.map { labels[it] ?: it }.sortedBy { it.lowercase() } +
-            Companions.withoutPaired(Sites.shown(sites.sorted()), apps) + desktopApps.sorted(),
+internal fun capName(apps: Set<String>, desktopApps: Set<String>, sites: Set<String>, labels: Map<String, String>): String {
+    val shown = Sites.shown(sites.sorted())
+    // An app no longer here goes by its site, where the cap has it, not by its package.
+    val named = apps.filter { it in labels || Companions.withoutPaired(shown, setOf(it)) == shown }
+    return summarizeNames(
+        named.map { labels[it] ?: it }.sortedBy { it.lowercase() } + Companions.withoutPaired(shown, named) + desktopApps.sorted(),
         empty = "",
     )
+}
 
 @Composable
 private fun CapRows(form: BlockFormState, kind: KindColors, labels: Map<String, String>) {

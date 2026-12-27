@@ -293,13 +293,20 @@ object BlockTexts {
     fun why(engine: BlockEngine, world: World, back: Back?, lead: Block?, clock: Clock): String? = back?.why ?: lead?.let {
         when {
             engine.usedToday(world, it, clock) -> "Its habits are done, and used up for today."
-            engine.noUnlockTimeLeft(world, it, clock) -> "Not enough unlock time left today."
+            engine.noUnlockTimeLeft(world, it, clock) -> "Not enough unlock time left ${untilThen(engine, world, it, clock)}."
             it.state != BlockState.EARNED -> "Do its habits to open it."
             engine.redeemRejection(world, it.id, clock) == RejectReason.CAP_REACHED ->
-                "Its habits are done, but there isn't enough unlock time left today."
+                "Its habits are done, but there isn't enough unlock time left ${untilThen(engine, world, it, clock)}."
             else -> "Its habits are done: it's ready to open."
         }
     }
+
+    /** I9: how long no unlock fits: "today", or in the small hours, when it's last evening's that fill it, "until 04:00". */
+    private fun untilThen(engine: BlockEngine, world: World, block: Block, clock: Clock): String =
+        if (engine.waitsForMorning(world, world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs, clock)) "until $EVENING_ENDS" else "today"
+
+    /** [Defaults.EVENING_ENDS_HOUR] as the texts say it. */
+    const val EVENING_ENDS = "04:00"
 
     /** "Back at 14:00", "Back at midnight", "Back Fri 14:00". */
     private fun backAt(wallMs: Long, clock: Clock): String {
@@ -330,6 +337,7 @@ object BlockTexts {
     /** Why an unlock was refused, for whoever pressed it. */
     fun refusal(reason: RejectReason): String = when (reason) {
         RejectReason.CAP_REACHED -> "There isn't enough unlock time left today."
+        RejectReason.OPEN -> "It's open already."
         RejectReason.HELD -> "It's still blocked by its hours or its limit."
         RejectReason.NOT_EARNED -> "That unlock is gone: do its habits again."
     }
@@ -422,10 +430,10 @@ object BlockTexts {
             BlockReason.WAIT -> open("Opening in ${waitSeconds(engine, world, block, clock)} s")
             BlockReason.HABIT -> when {
                 block.state == BlockState.EARNED && engine.redeemRejection(world, block.id, clock) == RejectReason.CAP_REACHED ->
-                    blocked("Done · not enough unlock time left today")
+                    blocked("Done · not enough unlock time left ${untilThen(engine, world, block, clock)}")
                 block.state == BlockState.EARNED -> Headline("Ready to open", Tone.READY)
                 engine.usedToday(world, block, clock) -> blocked("Done for today")
-                engine.noUnlockTimeLeft(world, block, clock) -> blocked("Not enough unlock time left today")
+                engine.noUnlockTimeLeft(world, block, clock) -> blocked("Not enough unlock time left ${untilThen(engine, world, block, clock)}")
                 block.hasLimit && block.limitComesFirst && engine.dailyLimitReached(world, block, clock) ->
                     blocked("Time's up · do the habit to open it")
                 block.hasLimit && block.limitComesFirst -> blocked("Opens used up · do the habit to open it")

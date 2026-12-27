@@ -180,9 +180,10 @@ export function pooled(draw) {
   }
 }
 
-/** [key]'s icon at [size] px (a class per size: no style attributes), its glyph if it has none. */
-export function logo(key, size, { title = null, cls = "" } = {}) {
+/** [key]'s icon at [size] px (a class per size: no style attributes); if it has none, [or]'s, or its glyph. */
+export function logo(key, size, { title = null, cls = "", or = null } = {}) {
   const src = iconSrc(key);
+  if (!src && or) return logo(or, size, { title, cls });
   if (!src) {
     const g = glyphTile(key, size, cls);
     if (title) g.title = title;
@@ -200,7 +201,7 @@ export function logo(key, size, { title = null, cls = "" } = {}) {
     onerror: (e) => {
       iconMissing.set(key, Date.now());
       pool.delete(slot);
-      const g = glyphTile(key, size, cls);
+      const g = or ? logo(or, size, { title, cls }) : glyphTile(key, size, cls);
       if (title) g.title = title;
       e.target.replaceWith(g);
     },
@@ -236,7 +237,9 @@ const siteUnder = (site, domain) => {
  * is in the block left out (Companions.withoutPaired). Either page's block: the shared state's
  * (targetPackages, targetDesktopApps, targetSites) or the laptop's (phonePackages, desktopApps,
  * shownSites, and only a count of phone apps where it has no packages). [names]: a laptop app's
- * name by its id. Returns {items: [{key, name}], extra}: [extra] counts phone apps it can't show.
+ * name by its id. Returns {items: [{key, name, or}], extra}: [extra] counts phone apps it can't
+ * show, and [or] is the site left out for that app, whose logo stands in where the app has none
+ * (one the phone no longer has).
  */
 export function blockLogos(b, names = (id) => id) {
   const packages = [...new Set(b.phonePackages ?? b.targetPackages ?? [])].sort();
@@ -255,7 +258,10 @@ export function blockLogos(b, names = (id) => id) {
     if (!sites.includes(host)) sites.push(host);
   }
   const items = [
-    ...packages.map((p) => ({ key: appKey(p), name: p })),
+    ...packages.map((p) => {
+      const site = Object.keys(PAIRS).find((domain) => PAIRS[domain].includes(p) && all.some((x) => siteUnder(x, domain)));
+      return { key: appKey(p), name: p, ...(site && { or: siteKey(site) }) };
+    }),
     ...desk.map((id) => ({ key: deskKey(id), name: names(id) })),
     ...sites.map((s) => ({ key: siteKey(s), name: s })),
   ];
@@ -269,11 +275,11 @@ export function blockLogos(b, names = (id) => id) {
  */
 export function cluster({ items = [], extra = 0 } = {}, size = 46, title = null) {
   const hidden = extra + Math.max(0, items.length - 4);
-  if (items.length === 1 && hidden === 0) return h("span", { class: `cluster one s${size}`, title }, logo(items[0].key, size, { title: items[0].name }));
+  if (items.length === 1 && hidden === 0) return h("span", { class: `cluster one s${size}`, title }, logo(items[0].key, size, { title: items[0].name, or: items[0].or }));
   const cell = CELL[size] ?? Math.round(size * 0.38);
   return h("span", { class: `cluster s${size}`, title },
     items.length === 0 ? icon("shield", "cluster-glyph")
-      : h("span", { class: `cluster-grid n${Math.min(4, items.length)}` }, items.slice(0, 4).map((x) => logo(x.key, items.length === 1 ? ONE[size] ?? cell : cell, { title: x.name }))),
+      : h("span", { class: `cluster-grid n${Math.min(4, items.length)}` }, items.slice(0, 4).map((x) => logo(x.key, items.length === 1 ? ONE[size] ?? cell : cell, { title: x.name, or: x.or }))),
     hidden > 0 && h("span", { class: "cluster-more" }, `+${hidden}`));
 }
 /** A cluster's cell by its size, and its one icon beside a "+N" (each a class in xrn.css). */

@@ -885,6 +885,53 @@ class InvariantTests {
     }
 
     @Test
+    fun i44_anUnlockIsNotSpentWhileNothingIsShut() {
+        val clock = FakeClock()
+        val block = checklistBlock("c1", unlockMs = 5L * 60_000).copy(dailyAllowanceMs = tenMinutes) // limit first
+        var world = buildWorld(listOf(block), mapOf("c1" to items("c1", 1)), clock)
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("c1-i0", true), clock).world
+        val refused = engine.reduce(world, BlockEvent.Redeem("c1"), clock)
+        assertTrue(Effect.RedeemRejected("c1", RejectReason.OPEN) in refused.effects)
+        assertNotNull("kept for when the minutes are gone", refused.world.credits["c1"])
+        assertEquals(0L, engine.unlockCommittedMs(refused.world, clock))
+
+        world = use(refused.world, tenMinutes, clock)
+        assertNull(engine.redeemRejection(world, "c1", clock))
+        assertEquals(BlockState.UNLOCKED, engine.reduce(world, BlockEvent.Redeem("c1"), clock).world.block("c1")!!.state)
+    }
+
+    @Test
+    fun i44_aBlockOfTheOtherDevicesCanStillBeOpenedFromHere() {
+        val clock = FakeClock()
+        val block = checklistBlock("c1").copy(devices = Devices.PHONE)
+        var world = buildWorld(listOf(block), mapOf("c1" to items("c1", 1)), clock).copy(deviceKind = DeviceKind.LAPTOP)
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("c1-i0", true), clock).world
+        assertNull(engine.redeemRejection(world, "c1", clock))
+    }
+
+    @Test
+    fun i13_useAfterMidnightInAnUnlockIsTheNewDays() {
+        val clock = FakeClock(wall = Instant.parse("2026-01-15T23:45:00Z").toEpochMilli())
+        val block = checklistBlock("c1", unlockMs = 40L * 60_000).copy(dailyAllowanceMs = 20L * 60_000, habitFirst = true)
+        var world = buildWorld(listOf(block), mapOf("c1" to items("c1", 1)), clock)
+        world = unlock(world, "c1", clock)
+        world = engine.reduce(world, BlockEvent.ForegroundChanged("com.target"), clock).world
+        repeat(24) { // to 00:09
+            clock.advance(60_000)
+            world = tick(world, clock)
+        }
+        assertEquals("the unlock goes on", BlockState.UNLOCKED, world.block("c1")!!.state)
+        val used = engine.allowanceUsedMs(world, world.block("c1")!!, clock)
+        assertTrue("today's 9 minutes, not yesterday's 15: $used", used in 8L * 60_000..9L * 60_000)
+
+        repeat(12) {
+            clock.advance(60_000)
+            world = tick(world, clock)
+        }
+        assertEquals("the new day's limit holds", BlockReason.LIMIT, reason(world, "c1", clock))
+    }
+
+    @Test
     fun i44_limitFirstGivesTheFreeMinutesThenTheHabitOpensIt() {
         val clock = FakeClock()
         val block = checklistBlock("c1", unlockMs = 5L * 60_000).copy(dailyAllowanceMs = tenMinutes)
@@ -938,7 +985,7 @@ class InvariantTests {
     @Test
     fun i44_aForcedBreakHoldsThroughAnUnlock() {
         val clock = FakeClock()
-        val block = checklistBlock("c1", unlockMs = 30L * 60_000).copy(dailyAllowanceMs = 3 * tenMinutes, sessionMs = tenMinutes, sessionBreakMs = tenMinutes)
+        val block = checklistBlock("c1", unlockMs = 30L * 60_000).copy(dailyAllowanceMs = 3 * tenMinutes, sessionMs = tenMinutes, sessionBreakMs = tenMinutes, habitFirst = true)
         var world = buildWorld(listOf(block), mapOf("c1" to items("c1", 1)), clock)
         world = unlock(world, "c1", clock)
 
@@ -1416,6 +1463,39 @@ class InvariantTests {
         val shared = block.copy(perDevice = false)
         assertTrue(BlockEdits.loosens(shared, block))
         assertFalse(BlockEdits.loosens(block, shared))
+    }
+
+    @Test
+    fun i33_bothDevicesKeepTheMinutesTheyBought() {
+        val block = modeBlock("s1", BlockMode.SCHEDULE).copy(targetSites = setOf("reddit.com"), perDevice = true)
+        val (phone, laptop, server) = twoDevices(listOf(block))
+        fun buy(device: Device) {
+            device.on(BlockEvent.BeginOverride(setOf("s1")))
+            advanceAll(Defaults.OVERRIDE_WAIT_MS, phone, laptop)
+            device.on(BlockEvent.ClaimOverride(Defaults.OVERRIDE_PHRASE))
+        }
+        fun left(device: Device) = engine.overrideRemainingMs(device.world, "s1", device.clock)
+        buy(phone)
+        repeat(2) { phone.sync(server); laptop.sync(server) }
+        assertEquals("only where it was bought", 0L, left(laptop))
+
+        buy(laptop)
+        repeat(2) { laptop.sync(server); phone.sync(server) }
+        assertEquals(Defaults.OVERRIDE_GRANT_MS - Defaults.OVERRIDE_WAIT_MS, left(phone))
+        assertEquals(Defaults.OVERRIDE_GRANT_MS, left(laptop))
+        assertEquals(SharedState.of(phone.world).deviceOverrides, SharedState.of(laptop.world).deviceOverrides)
+
+        // An older xrnrule writes the state back without the field: nothing was deleted by that.
+        val sent = SharedState.of(phone.world)
+        val old = kotlinx.serialization.json.JsonObject(
+            (SharedState.json.parseToJsonElement(SharedState.toServer(sent)) as kotlinx.serialization.json.JsonObject) - "deviceOverrides",
+        ).toString()
+        assertEquals(sent.deviceOverrides, SharedState.fromServer(old, sent, sent).deviceOverrides)
+
+        advanceAll(Defaults.OVERRIDE_GRANT_MS, phone, laptop)
+        phone.on(BlockEvent.Tick)
+        assertTrue("run out, they go", phone.world.deviceOverrides.isEmpty())
+        assertTrue(phone.world.deleteBlock("s1").deviceOverrides.isEmpty())
     }
 
     // ---- buying minutes (I34) --------------------------------------------------------------
@@ -2486,6 +2566,51 @@ class InvariantTests {
         assertEquals(RejectReason.CAP_REACHED, engine.redeemRejection(world, "c", clock))
     }
 
+    @Test
+    fun i09_midnightDoesntStartTheLimitAgain() {
+        val clock = FakeClock(wall = at("2026-01-15T23:00:00Z"))
+        val blocks = listOf("a", "b").map { checklistBlock(it, target = "com.$it", unlockMs = 45L * 60_000) }
+        var world = buildWorld(blocks, blocks.associate { it.id to items(it.id, 1) }, clock = clock)
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("a-i0", true), clock).world
+        world = engine.reduce(world, BlockEvent.Redeem("a"), clock).world
+        clock.advance(46L * 60_000) // 23:46: 45 of the 60 minutes used
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals(45L * 60_000, engine.unlockCommittedMs(world, clock))
+        assertEquals(0L, engine.eveningUsedMs(world, clock))
+
+        clock.advance(20L * 60_000) // 00:06, its habit done afresh
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("b-i0", true), clock).world
+        assertEquals("nothing used today", 0L, engine.unlockUsedTodayMs(world, clock))
+        assertEquals("but it's the same evening", RejectReason.CAP_REACHED, engine.redeemRejection(world, "b", clock))
+        assertTrue(engine.waitsForMorning(world, 45L * 60_000, clock))
+        assertEquals("Done · not enough unlock time left until 04:00", BlockTexts.headline(engine, world, world.block("b")!!, clock).text)
+
+        clock.advance(4L * 60 * 60_000) // 04:06: the credit ran out, the habit is ticked again
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("b-i0", false), clock).world
+        world = engine.reduce(world, BlockEvent.ToggleChecklistItem("b-i0", true), clock).world
+        assertNull(engine.redeemRejection(world, "b", clock))
+
+        clock.advance(24L * 60 * 60_000)
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals("a day on it's forgotten", emptyMap<String, Long>(), world.eveningLog)
+    }
+
+    @Test
+    fun i09_anUnlockLeftOpenAtMidnightIsTheEvenings() {
+        val clock = FakeClock(wall = at("2026-01-15T23:30:00Z"))
+        var world = selfPacedWorld(clock).redeemed(clock)
+        world = engine.reduce(world, BlockEvent.ForegroundChanged("com.target"), clock).world
+        clock.advance(3L * 60_000)
+        world = engine.reduce(world, BlockEvent.ForegroundChanged("com.other"), clock).world
+        clock.advance(40L * 60_000) // past midnight: a self-paced unlock is over
+        world = engine.reduce(world, BlockEvent.Tick, clock).world
+        assertEquals(BlockState.ARMED, world.block("c1")!!.state)
+        assertEquals(0L, engine.unlockUsedTodayMs(world, clock))
+        assertEquals(3L * 60_000, engine.eveningUsedMs(world, clock))
+    }
+
     // ---- I41: self-paced unlocks ---------------------------------------------------------
 
     private fun selfPacedWorld(clock: FakeClock): World =
@@ -2831,6 +2956,65 @@ class InvariantTests {
         assertTrue(plan.siteBlocked("youtube.com"))
         assertTrue(plan.siteBlocked("youtube.com/shorts"))
         assertFalse(plan.siteBlocked("youtube.com/watch/abc"))
+    }
+
+    @Test
+    fun i31_whatTwoBlocksEachLeaveOpenInTheirOwnWordsIsOpen() {
+        // One leaves the phone site alone, the other a page: the phone site's page is both's.
+        val clock = FakeClock()
+        fun shut(id: String, except: String) = siteLimit(id, "video.example", 0).copy(mode = BlockMode.SCHEDULE, schedule = Schedule.ALWAYS, exceptSites = setOf(except))
+        val plan = engine.shieldPlan(buildWorld(listOf(shut("a", "m.video.example"), shut("b", "video.example/live")), clock = clock), clock)
+        assertFalse(plan.siteBlocked("m.video.example/live/1"))
+        assertTrue("the page elsewhere", plan.siteBlocked("video.example/live"))
+        assertTrue("the rest of the phone site", plan.siteBlocked("m.video.example"))
+    }
+
+    /** A habit block on [sites], opened when [open]. */
+    private fun siteHabit(id: String, open: Boolean, vararg sites: String, except: Set<String> = emptySet()) =
+        checklistBlock(id, unlockMs = 5L * 60_000, state = if (open) BlockState.UNLOCKED else BlockState.ARMED)
+            .copy(targetPackages = emptySet(), targetSites = sites.toSet(), exceptSites = except)
+
+    @Test
+    fun i6_anUnlockOpensASiteAndItsOwnPageAlike() {
+        val clock = FakeClock()
+        val page = "video.example/shorts"
+        fun plan(vararg blocks: Block) = engine.shieldPlan(buildWorld(blocks.toList(), clock = clock), clock)
+
+        val wide = plan(siteHabit("w", open = true, "video.example"), siteHabit("n", open = false, page))
+        assertFalse("the site's unlock opens its page", wide.siteBlocked("$page/abc"))
+        assertFalse(wide.siteBlocked("video.example"))
+
+        val narrow = plan(siteHabit("w", open = false, "video.example"), siteHabit("n", open = true, page))
+        assertFalse("the page's unlock opens the page", narrow.siteBlocked("m.$page/abc"))
+        assertTrue("and nothing else of the site", narrow.siteBlocked("video.example/watch"))
+        assertTrue(narrow.siteBlocked("video.example"))
+
+        val never = siteHabit("n", open = false, page).copy(mode = BlockMode.SCHEDULE, schedule = Schedule.ALWAYS)
+        assertTrue("a page that's never open stays shut", plan(siteHabit("w", open = true, "video.example"), never).siteBlocked(page))
+    }
+
+    @Test
+    fun i46_thePlanAndTheBlockersAgreeOnNestedSites() {
+        val clock = FakeClock()
+        val pages = listOf(
+            "video.example", "video.example/shorts", "video.example/shorts/kids", "video.example/shorts/kids/a", "video.example/shortsfoo",
+            "m.video.example", "m.video.example/shorts/b", "music.video.example/shorts", "example", "other.example",
+        )
+        val targets = listOf("video.example", "video.example/shorts", "m.video.example", "video.example/shorts/kids")
+        val random = kotlin.random.Random(7)
+        repeat(3_000) { round ->
+            val blocks = (0..2).map { i ->
+                val except = if (random.nextBoolean()) emptySet() else setOf(targets.random(random))
+                val b = siteHabit("b$i", random.nextBoolean(), targets.random(random), except = except)
+                if (random.nextInt(4) == 0) b.copy(mode = BlockMode.SCHEDULE, schedule = Schedule.ALWAYS, state = BlockState.ARMED) else b
+            }
+            val world = buildWorld(blocks, clock = clock)
+            val plan = engine.shieldPlan(world, clock)
+            for (page in pages) {
+                val why = "round $round, $page: ${blocks.map { Triple(it.mode, it.state, it.targetSites to it.exceptSites) }}"
+                assertEquals(why, engine.blockersOf(world, null, page, clock).isNotEmpty(), plan.siteBlocked(page))
+            }
+        }
     }
 
     @Test

@@ -1261,6 +1261,17 @@ class RulesThatStayTest {
     }
 
     @Test
+    fun whatTookHoursOnOneDayLatelyIsOfferedToo() {
+        // Blocked elsewhere, an evening goes to a site never opened before: 8 minutes a day over two weeks.
+        val today = java.time.LocalDate.of(2026, 1, 15)
+        fun days(back: Long, site: String, ms: Long) = (1L..14L).associate { today.minusDays(it) to mapOf("app:com.bus" to 10 * min) + if (it == back) mapOf(site to ms) else emptyMap() }
+        val offered = Suggestions.of(days(3, "site:anime.example", 2 * hour), emptyList(), today).single()
+        assertEquals(Suggestions.Suggestion("site:anime.example", 2 * hour / 14, 15, mostMs = 2 * hour), offered)
+        assertEquals("a short visit", emptyList<Any>(), Suggestions.of(days(3, "site:anime.example", 50 * min), emptyList(), today))
+        assertEquals("long ago", emptyList<Any>(), Suggestions.of(days(9, "site:anime.example", 2 * hour), emptyList(), today))
+    }
+
+    @Test
     fun theNewRulesInWords() {
         assertEquals(listOf("Today", "3 days", "A week", "Until I turn it on"), BlockEdits.OFF_DAYS.map(BlockTexts::offFor))
         assertEquals("Weekends 1 h", BlockTexts.byDay(mapOf(6 to hour, 7 to hour)))

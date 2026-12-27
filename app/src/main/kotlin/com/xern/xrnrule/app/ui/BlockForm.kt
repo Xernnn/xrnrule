@@ -508,10 +508,11 @@ private fun NameCard(form: BlockFormState, apps: List<InstalledApp>, kinds: Map<
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
     HFCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val tile = tileItems(form.apps + form.categories.flatMap { kinds[it].orEmpty() }, form.sites, labels)
             AppTile(
-                packages = InstalledApps.onThisPhone(form.apps + form.categories.flatMap { kinds[it].orEmpty() }, labels),
+                packages = tile.packages,
                 fallback = Icons.Filled.Shield,
-                sites = form.sites.sorted(),
+                sites = tile.sites,
             )
             WGap(16)
             val style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp, fontWeight = FontWeight.Black)

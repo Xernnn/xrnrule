@@ -140,6 +140,18 @@ class NewBlocksTest {
         assertEquals("Reddit", capName(CapDraft("k", 8, setOf("com.reddit.frontpage"), sites = setOf("reddit.com", "redd.it")), mapOf("com.reddit.frontpage" to "Reddit")))
     }
 
+    @Test
+    fun aSiteWhoseAppIsGoneShowsItsOwnLogo() {
+        // A block on YouTube names its app too; on a phone without it the square was empty.
+        val apps = setOf("com.google.android.youtube", "com.reddit.frontpage")
+        val sites = setOf("youtube.com", "reddit.com", "example.org")
+        val reddit = mapOf("com.reddit.frontpage" to "Reddit")
+        assertEquals(TileItems(listOf("com.reddit.frontpage"), listOf("example.org", "youtube.com")), tileItems(apps, sites, reddit))
+        assertEquals(TileItems(emptyList(), listOf("example.org", "reddit.com", "youtube.com")), tileItems(apps, sites, emptyMap()))
+        assertEquals("youtube.com", capName(setOf("com.google.android.youtube"), emptySet(), setOf("youtube.com"), reddit))
+        assertEquals("com.example.gone", capName(setOf("com.example.gone"), emptySet(), emptySet(), reddit))
+    }
+
     /** What the form shows goes into the block and comes out of it again. */
     @Test
     fun everySettingOfTheFormIsSavedAndReadBack() {

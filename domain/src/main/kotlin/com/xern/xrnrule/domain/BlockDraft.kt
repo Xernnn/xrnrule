@@ -762,4 +762,5 @@ fun World.deleteBlock(blockId: String): World = copy(
     checklist = checklist - blockId,
     runs = runs - blockId,
     overrides = overrides - blockId,
+    deviceOverrides = deviceOverrides.filterValues { it.blockId != blockId },
 )

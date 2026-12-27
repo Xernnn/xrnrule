@@ -569,6 +569,7 @@ object BlockEdits {
             lockdowns = lockdowns.like(before.lockdowns),
             runs = runs.like(before.runs),
             overrides = overrides.like(before.overrides),
+            deviceOverrides = deviceOverrides.filterValues { it.blockId != id } + before.deviceOverrides.filterValues { it.blockId == id },
         )
     }
 

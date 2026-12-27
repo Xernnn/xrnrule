@@ -33,6 +33,11 @@ self.Xrn = (() => {
    * as gone as one that isn't there.
    */
   const CALL_TIMEOUT_MS = 5_000;
+  /** How long a tab shows the same logo before it's taken for the site's: a "checking your browser" page is gone by then. */
+  const TAB_ICON_MS = 10_000;
+  /** A tab's logo as sent: at most this many pixels across, and bytes (the phone app takes 64 KB of JSON). */
+  const TAB_ICON_PX = 96;
+  const TAB_ICON_BYTES = 45_000;
   /** The manifest's host_permissions: every web page, and xrnrule's own address on 127.0.0.1. */
   const SITE_ORIGINS = ["http://*/*", "https://*/*"];
 
@@ -344,7 +349,7 @@ self.Xrn = (() => {
   return {
     DEFAULT_PORT, SITE_ORIGINS, HEARTBEAT_MS, WARN_AT_MIN, STRONG_MS, LAST_MS, GREY_MS, BLOCK_PAUSE_MS,
     MAX_CHANNELS, MAX_CHANNEL_CHARS, MAX_VIDEO_KEY,
-    strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS,
+    strongClock, USE_KINDS, CLOCK_LABEL, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, TAB_ICON_MS, TAB_ICON_PX, TAB_ICON_BYTES,
     hostOf, locationOf, matches, redirectRules, failClosed, blockedBy, pageChannels, pageVideo,
     onEngine, enginePage, pairKeyIn, signature, blockUrl, mmss, warning,
   };

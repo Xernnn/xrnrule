@@ -489,6 +489,17 @@ class SharedStateTest {
         val merged = merge(null, here, tomorrow)
         assertEquals(11L, merged.unlockEpochDay)
         assertEquals(mapOf("d@4" to 10L), merged.unlockLog)
+        assertEquals("the day left behind is the evening's (I9)", here.unlockLog, merged.eveningLog)
+        assertEquals("but not one from long ago", emptyMap<String, Long>(), merge(null, here, tomorrow.copy(unlockEpochDay = 13)).eveningLog)
+    }
+
+    @Test
+    fun eveningLog_whatOneSideDroppedStaysDropped() {
+        // Kept by a union, an entry too old would come back with every round, and be dropped and sent again.
+        val both = SharedState(unlockEpochDay = 10, eveningLog = mapOf("a@1" to 100L, "b@2" to 50L))
+        val pruned = both.copy(eveningLog = mapOf("b@2" to 50L))
+        assertEquals(pruned.eveningLog, merge(both, pruned, both).eveningLog)
+        assertEquals(mapOf("b@2" to 50L, "c@3" to 7L), merge(both, pruned, both.copy(eveningLog = both.eveningLog + ("c@3" to 7L))).eveningLog)
     }
 
     @Test
