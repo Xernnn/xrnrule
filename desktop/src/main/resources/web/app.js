@@ -17,9 +17,18 @@ iconSource({ url: (key) => `/api/icon?key=${encodeURIComponent(key)}` });
 const params = new URLSearchParams(location.search);
 const onBlockPage = location.pathname === "/block";
 const blockedApp = params.get("app");
-const blockedSite = params.get("site");
 // The page a blocked tab left: the extension puts it in the hash (raw), older links in ?back=.
 const backUrl = location.hash.length > 1 ? location.hash.slice(1) : params.get("back");
+// A block on everything (I70) names no site: it's the one the tab was going to.
+const blockedSite = params.get("site") === "*" ? hostIn(backUrl) : params.get("site");
+
+function hostIn(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}
 
 const THEME_KEY = "xrnrule.theme";
 const INSIGHTS_KEY = "xrnrule.insights";
