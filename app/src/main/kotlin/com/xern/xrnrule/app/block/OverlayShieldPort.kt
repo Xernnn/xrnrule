@@ -83,10 +83,10 @@ private class TriesToday(context: Context) {
     fun peek(subject: String): Int =
         if (prefs.getString(KEY_DAY, null) != LocalDate.now().toString()) 0 else prefs.getInt(subject, 0)
 
-    /** The count, with this try in it. Called on every redraw, so one visit counts once. */
-    fun count(subject: String): Int {
+    /** The count, with this try in it. Called on every redraw, so one visit counts once, however long its screen stays up. */
+    fun count(subject: String, showing: Boolean): Int {
         val now = SystemClock.elapsedRealtime()
-        val same = last?.takeIf { (who, at) -> who == subject && now - at < VISIT_MS } != null
+        val same = last?.takeIf { (who, at) -> who == subject && (showing || now - at < VISIT_MS) } != null
         last = subject to now
         val day = LocalDate.now().toString()
         if (prefs.getString(KEY_DAY, null) != day) prefs.edit().clear().putString(KEY_DAY, day).apply()
@@ -197,7 +197,7 @@ class OverlayShieldPort(
             // I53: the pause before an app opens isn't a try at getting past a block.
             triesToday = when {
                 reason == BlockReason.WAIT -> 0
-                awake -> tries.count(subject)
+                awake -> tries.count(subject, showing = visible.value)
                 else -> tries.peek(subject)
             },
             pkg = foregroundPkg.takeIf { appBlocked },
@@ -214,6 +214,8 @@ class OverlayShieldPort(
             timerMs = block?.let { world.progress[it.id]?.accumulatedMs } ?: 0,
             timerRunning = block?.let { world.progress[it.id]?.timerRunning } == true,
             redeemRejection = block?.takeIf { it.state == BlockState.EARNED }?.let { engine.redeemRejection(world, it.id, clock) },
+            earnedMs = block?.let { world.credits[it.id]?.amountMs },
+            noUnlockTimeLeft = block?.let { engine.noUnlockTimeLeft(world, it, clock) } == true,
             unlockUsedTodayMs = engine.unlockCommittedMs(world, clock), // I9: open unlocks included
             othersOpen = world.sessions.isNotEmpty(),
             dailyCapMs = world.settings.dailyCapMs,
@@ -222,7 +224,7 @@ class OverlayShieldPort(
             focusHabitId = world.focus?.takeIf { it.running }?.habitId,
             blockerIds = blockerIds,
             overrideRejection = if (blockers.isEmpty()) OverrideRejection.NOT_OVERRIDABLE else engine.overrideRejection(world, blockers, clock),
-            overrideReadyAtElapsed = pending?.let { SystemClock.elapsedRealtime() + (it.sinceWall + world.settings.overrideWaitMs - clock.nowWallMs()) },
+            overrideReadyAtElapsed = pending?.let { it.sinceMonotonic + world.settings.overrideWaitMs }, // the same on every redraw: the typed sentence is kept by it
             overridePhrase = world.settings.overridePhrase,
             overrideGrantMs = world.settings.overrideGrantMs,
             overrideWaitMs = world.settings.overrideWaitMs,
@@ -251,7 +253,7 @@ class OverlayShieldPort(
             if (!window.shown) shared.request()
         }
         show()
-        keepScreenOn(ui.timerRunning || ui.overrideReadyAtElapsed != null)
+        keepScreenOn(ui.timerRunning && ui.block?.state == BlockState.ARMED || ui.overrideReadyAtElapsed != null)
     }
 
     /** [model] and [show] in one, on the main thread. */
@@ -481,6 +483,10 @@ class OverlayShieldPort(
         val redeemRejection: RejectReason? = null,
         /** Today's unlock time so far, open unlocks at their full length (I9). */
         val unlockUsedTodayMs: Long = 0,
+        /** What the unlock earned opens: set when it was earned, whatever the block says since. */
+        val earnedMs: Long? = null,
+        /** I9: its next unlock wouldn't fit today, so its habits open nothing today. */
+        val noUnlockTimeLeft: Boolean = false,
         val othersOpen: Boolean = false,
         val dailyCapMs: Long = 0,
         /** EARNED and openable: what opening it spends of today's unlock time ("Today 15 → 30 / 60 min", I9). */

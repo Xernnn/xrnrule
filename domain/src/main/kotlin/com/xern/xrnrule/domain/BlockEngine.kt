@@ -205,7 +205,11 @@ class BlockEngine {
 
     /** I44: a used-up daily limit that a habit can't get past: all but a HABIT block with its limit first. */
     fun limitHolds(world: World, block: Block, clock: Clock, target: Target? = null): Boolean =
-        block.hasLimit && !block.limitComesFirst && scheduleActive(block, clock) && limitSpent(world, block, clock, target)
+        scheduleActive(block, clock) && limitSpentToday(world, block, clock, target)
+
+    /** [limitHolds] whenever the schedule is on: until the day is over. */
+    fun limitSpentToday(world: World, block: Block, clock: Clock, target: Target? = null): Boolean =
+        block.hasLimit && !block.limitComesFirst && limitSpent(world, block, clock, target)
 
     /** I19, I52, I64: the day's minutes or opens are gone, or [target]'s own minutes are; a video let finish lifts minutes (I72). */
     private fun limitSpent(world: World, block: Block, clock: Clock, target: Target?): Boolean =
@@ -558,7 +562,7 @@ class BlockEngine {
 
     /** I25: a break lifts SOFT blocks only, never a lockdown the user started on purpose or a locked block (I50). */
     fun pausable(block: Block, clock: Clock): Boolean =
-        block.enforcementTier == EnforcementTier.SOFT && block.mode != BlockMode.LOCKDOWN &&
+        block.inForce && block.enforcementTier == EnforcementTier.SOFT && block.mode != BlockMode.LOCKDOWN &&
             !BlockEdits.locked(block, clock.nowWallMs())
 
     /** I9/I28: unlock time spent today; counters from an earlier day count as zero. */
@@ -678,19 +682,30 @@ class BlockEngine {
         (itemAmount(world, item, clock) - item.spentOn(itemDay(world, item, clock))).coerceAtLeast(0)
 
     /**
-     * I24: every habit of HABIT [block] has paid for an unlock on the day it counts and can't pay
-     * again that day: each is a check, done once a day (a count or a timer can still add up to
-     * another unlock). Blocked by its habits, but nothing left to do about it until the next
-     * habit day: the block screen and card say so rather than asking for habits that show done.
+     * I24: too many habits of HABIT [block] have paid for an unlock on the day they count, and
+     * can't pay again that day, for the rest to open it: each is a check, done once a day (a count
+     * or a timer can still add up to another unlock). Blocked by its habits, but nothing left to do
+     * about it until the next habit day: the block screen and card say so rather than asking for
+     * habits that show done. Never while minutes in its own apps can open it instead (I15).
      */
     fun usedToday(world: World, block: Block, clock: Clock): Boolean {
         if (block.mode != BlockMode.HABIT || block.state != BlockState.ARMED) return false
         val items = world.items(block.id)
-        return items.isNotEmpty() && items.all { item ->
-            val habit = item.habitId?.let(world::habit) ?: return@all false
+        val need = when (block.trigger.type) {
+            TriggerType.TIMER -> return false
+            TriggerType.COMBINED -> if (block.trigger.combineMode == CombineMode.OR) return false else items.size.toLong()
+            TriggerType.CHECKLIST -> block.trigger.requiredAmount.takeIf { it != Defaults.ALL_ITEMS } ?: items.size.toLong()
+        }
+        val spent = items.count { item ->
+            val habit = item.habitId?.let(world::habit) ?: return@count false
             habit.kind == HabitKind.CHECK && !itemReady(world, item, clock) && item.spentOn(itemDay(world, item, clock)) > 0
         }
+        return spent > 0 && items.size - spent < need
     }
+
+    /** I9: ARMED [block]'s next unlock no longer fits today's unlock time, so doing its habit opens nothing today. */
+    fun noUnlockTimeLeft(world: World, block: Block, clock: Clock): Boolean =
+        block.state == BlockState.ARMED && unlockCommittedMs(world, clock) + block.reward.unlockDurationMs > world.settings.dailyCapMs
 
     /** I36: whether a habit item has an unlock's worth of its habit; never for an "at most" habit. */
     fun itemReady(world: World, item: ChecklistItem, clock: Clock): Boolean {
@@ -1643,6 +1658,13 @@ class BlockEngine {
     // ---- shared state (§2.4) -------------------------------------------------------
 
     /**
+     * I27: how long ago [wall] was, for a monotonic stamp. A little below zero when another device
+     * set it by a clock slightly ahead of this one: taken as "now", its next tick would read as
+     * this clock wound back (I3) and end the unlock on both. Further ahead counts as now.
+     */
+    private fun sinceWall(wall: Long, nowWall: Long): Long = (nowWall - wall).let { if (it < -Defaults.CLOCK_LEAD_MS) 0 else it }
+
+    /**
      * I27: takes [shared] (already merged, I26) into this device's world. Entities this device
      * already has keep their monotonic stamps; new ones are anchored from wall time, as
      * [rebuild] does (I8). Block states follow from sessions and credits; leaving EARNED or
@@ -1652,7 +1674,7 @@ class BlockEngine {
     private fun adoptShared(world: World, shared: SharedState, clock: Clock): World {
         val nowMono = clock.nowMonotonicMs()
         val nowWall = clock.nowWallMs()
-        fun anchor(wall: Long) = nowMono - (nowWall - wall).coerceAtLeast(0)
+        fun anchor(wall: Long) = nowMono - sinceWall(wall, nowWall)
         val blockIds = shared.blocks.keys
         // I55: the phone holds the lock's promise, so it checks what was earned elsewhere.
         val checks = world.deviceKind == DeviceKind.PHONE
@@ -1915,7 +1937,7 @@ class BlockEngine {
                 block.state == BlockState.ARMED && (!BlockEdits.guarded(w.blocks, block, nowWall) || backsCredit(w, block, c, clock)) ->
                     w.copy(
                         blocks = w.blocks.replace(id) { it.copy(state = BlockState.EARNED) },
-                        credits = w.credits + (id to c.copy(earnedAtMonotonic = clock.nowMonotonicMs() - (nowWall - c.earnedAtWall).coerceAtLeast(0))),
+                        credits = w.credits + (id to c.copy(earnedAtMonotonic = clock.nowMonotonicMs() - sinceWall(c.earnedAtWall, nowWall))),
                         heldCredits = w.heldCredits - id,
                     )
                 else -> w
@@ -1932,7 +1954,7 @@ class BlockEngine {
         val s = held.session
         val nowMono = clock.nowMonotonicMs()
         val session = s.copy(
-            startedAtMonotonic = nowMono - (clock.nowWallMs() - s.startedAtWall).coerceAtLeast(0),
+            startedAtMonotonic = nowMono - sinceWall(s.startedAtWall, clock.nowWallMs()),
             markMonotonic = if (s.selfPaced) nowMono else null,
         )
         val items = world.items(block.id).map { item ->
@@ -1955,11 +1977,11 @@ class BlockEngine {
         val nowMono = clock.nowMonotonicMs()
         val nowWall = clock.nowWallMs()
         val credits = world.credits.mapValues { (_, c) ->
-            val wallElapsed = (nowWall - c.earnedAtWall).coerceAtLeast(0)
+            val wallElapsed = sinceWall(c.earnedAtWall, nowWall)
             c.copy(earnedAtMonotonic = nowMono - wallElapsed)
         }
         val sessions = world.sessions.mapValues { (_, s) ->
-            val wallElapsed = (nowWall - s.startedAtWall).coerceAtLeast(0)
+            val wallElapsed = sinceWall(s.startedAtWall, nowWall)
             s.copy(startedAtMonotonic = nowMono - wallElapsed, markMonotonic = null) // I41: a fresh mark
         }
         val lockdowns = world.lockdowns.mapValues { (_, l) ->

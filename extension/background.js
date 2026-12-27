@@ -255,7 +255,9 @@ function refreshRules() {
 
 async function applyRules(rules) {
   await syncRedirects(rules);
-  await moveBlockedTabs(rules);
+  // Not waited for: each tab greys for 3 s first, and a list fetched meanwhile (the site opened
+  // again) must take effect at once, or its block page would be sent right back here.
+  moveBlockedTabs(rules);
 }
 
 let redirecting = Promise.resolve();
@@ -294,15 +296,24 @@ async function moveBlockedTabs(rules) {
     const location = locationOf(tab.url || "");
     if (!blockedBy(rules, location) || onEngine(tab.url, engine)) continue;
     // Plan #26: ask the page to pause (grey) for 3 s, then move even if it ignores the prompt.
-    await pauseThenMove(tab.id, blockUrl(pageOf(rules), OWN_PAGE, location, tab.url));
+    pauseThenMove(tab.id);
   }
 }
 
+/** The tabs waiting out their pause, each by its move. */
+const moving = new Map();
 /**
- * Tell the tab's content script to grey and wait [BLOCK_PAUSE_MS], then send it to [url]. A page
- * that never answers (or refuses) is still moved after the pause.
+ * Tell the tab's content script to grey and wait [BLOCK_PAUSE_MS], then send it to the block page.
+ * A page that never answers (or refuses) is still moved after the pause. Where the tab is and
+ * what's blocked are read after it: a tab that has left the site stays where it went, and one
+ * whose site opened meanwhile stays on it.
  */
-async function pauseThenMove(tabId, url) {
+function pauseThenMove(tabId) {
+  if (!moving.has(tabId)) moving.set(tabId, pauseAndMove(tabId).catch(() => {}).finally(() => moving.delete(tabId)));
+  return moving.get(tabId);
+}
+
+async function pauseAndMove(tabId) {
   try {
     await Promise.race([
       chrome.tabs.sendMessage(tabId, { type: "pauseBeforeBlock", ms: BLOCK_PAUSE_MS }),
@@ -312,7 +323,11 @@ async function pauseThenMove(tabId, url) {
     // no content script: still wait the pause so a flash of the site isn't a way past
     await new Promise((r) => setTimeout(r, BLOCK_PAUSE_MS));
   }
-  chrome.tabs.update(tabId, { url }).catch(() => {});
+  const { url } = await chrome.tabs.get(tabId);
+  const rules = await rulesInForce();
+  const location = locationOf(url || "");
+  if (!blockedBy(rules, location) || onEngine(url, await engineUrl())) return;
+  await chrome.tabs.update(tabId, { url: blockUrl(pageOf(rules), OWN_PAGE, location, url) });
 }
 
 let pairing = null;
@@ -404,9 +419,7 @@ async function beatActive() {
   if (onEngine(tab?.url, await engineUrl())) return;
   const host = tab ? locationOf(tab.url || "") : null;
   const verdict = await beat(host, focused, false, false, !!tab?.incognito);
-  if (verdict.blocked && tab && host) {
-    await pauseThenMove(tab.id, blockUrl(verdict.page, OWN_PAGE, verdict.site || host, tab.url));
-  }
+  if (verdict.blocked && tab && host) await pauseThenMove(tab.id);
 }
 
 chrome.tabs.onActivated.addListener(() => beatActive());

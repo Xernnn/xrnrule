@@ -36,9 +36,14 @@ class EnforcerTest {
 
     private val config = Config("", "", "", 0, File("/nonexistent"), openBlockPage = false)
 
+    /** The apps a block page would have opened for. */
+    private val said = CopyOnWriteArrayList<String>()
+
     /** No popups and no block page from a test. */
     private inner class Quiet : Notifier(config) {
-        override fun blocked(appId: String) = Unit
+        override fun blocked(appId: String) {
+            said += appId
+        }
         override fun notify(title: String, body: String, urgent: Boolean) = Unit
     }
 
@@ -46,8 +51,11 @@ class EnforcerTest {
         override val name = "test"
         val closed = CopyOnWriteArrayList<Set<String>>()
         override fun start(bus: DesktopBus, connected: () -> Unit) = true
-        override fun closeWindowsOf(appIds: Set<String>) {
+        /** The apps with a window now; null: it can't tell. */
+        var open: Set<String>? = null
+        override fun closeWindowsOf(appIds: Set<String>): Set<String>? {
             closed += appIds
+            return open?.intersect(appIds)
         }
         override fun screenLocked() = false
     }
@@ -105,6 +113,20 @@ class EnforcerTest {
             Thread.sleep(200)
             assertTrue("the browser has windows that aren't blocked (web app last: $webAppLast)", browser.isAlive)
         }
+    }
+
+    @Test
+    fun aWebAppClosedBeforeItsBlockOpensNoBlockPage() {
+        // Its browser ran on, and the process still counted it as shown.
+        val windows = Windows().apply { open = setOf("chromium") }
+        val (store, enforcer) = enforcer(windows)
+        val browser = process()
+        val steam = process() // in the tray: no window, but its process is stopped, and that is said
+        for (app in listOf("chromium", youtube)) enforcer.Added(app, app, browser.pid().toString())
+        enforcer.Added("steam", "steam", steam.pid().toString())
+        block(store, setOf(youtube, "steam"))
+        waitFor("steam stopped") { !steam.isAlive }
+        assertEquals(listOf("steam"), said.toList())
     }
 
     @Test

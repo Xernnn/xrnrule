@@ -162,7 +162,6 @@ internal fun LimitMore(form: BlockFormState, kind: KindColors, labels: Map<Strin
 /** I71: channels typed in; each entry must be a channel key. */
 @Composable
 private fun FreeChannelsRow(form: BlockFormState) {
-    var draft by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     Gap(8)
     Text("Free channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -180,8 +179,8 @@ private fun FreeChannelsRow(form: BlockFormState) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         FieldBox(
-            draft,
-            onChange = { draft = it; bad = false },
+            form.channelText,
+            onChange = { form.channelText = it; bad = false },
             placeholder = "@handle",
             modifier = Modifier.weight(1f),
             container = Color.Black.copy(alpha = 0.18f),
@@ -194,12 +193,12 @@ private fun FreeChannelsRow(form: BlockFormState) {
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .clickable {
-                    val key = Channels.key(draft)
+                    val key = Channels.key(form.channelText)
                     if (key == null) {
-                        bad = draft.isNotBlank()
+                        bad = form.channelText.isNotBlank()
                     } else {
                         form.freeChannels = form.freeChannels + key
-                        draft = ""
+                        form.channelText = ""
                         bad = false
                     }
                 }

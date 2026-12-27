@@ -78,7 +78,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xern.xrnrule.app.data.InstalledApp
 import com.xern.xrnrule.app.data.InstalledApps
 import com.xern.xrnrule.app.data.WorldStore
@@ -114,6 +116,11 @@ import java.util.UUID
 //  New block and edit block: the same page
 // =====================================================================================
 
+/** A form being filled in, kept with its page: through the app's lock, dark mode coming on, a turn of the phone. */
+class OpenForm : ViewModel() {
+    var form: BlockFormState? = null
+}
+
 @Composable
 fun NewBlockScreen(
     store: WorldStore,
@@ -126,7 +133,8 @@ fun NewBlockScreen(
     val context = LocalContext.current
     val apps = remember { InstalledApps.launchable(context) }
     val world by store.world.collectAsStateWithLifecycle()
-    val form = remember { BlockFormState(start ?: BlockDraft.of(null, emptyList(), world.habits, store.clock.epochDay())) }
+    val kept = viewModel<OpenForm>()
+    val form = remember { kept.form ?: BlockFormState(start ?: BlockDraft.of(null, emptyList(), world.habits, store.clock.epochDay())).also { kept.form = it } }
     val replaces = start?.replaces.orEmpty()
     LaunchedEffect(world.habits) { form.knownHabits = world.habits }
     val cap = world.settings.dailyCapMs / 60_000
@@ -253,13 +261,13 @@ fun EditBlockScreen(
     val context = LocalContext.current
     val world by store.world.collectAsStateWithLifecycle()
     // Read once: the form edits a copy, and a tick mustn't reset it.
-    val existing = remember { world.block(blockId) }
+    val kept = viewModel<OpenForm>()
+    val existing = remember { kept.form?.existing ?: world.block(blockId) }
     if (existing == null) {
         LaunchedEffect(Unit) { onDone() }
         return
     }
-    val oldItems = remember { world.items(blockId) }
-    val form = remember { BlockFormState(existing, oldItems, world.habits, store.clock.epochDay()) }
+    val form = remember { kept.form ?: BlockFormState(existing, world.items(blockId), world.habits, store.clock.epochDay()).also { kept.form = it } }
     LaunchedEffect(world.habits) { form.knownHabits = world.habits }
     val apps = remember { InstalledApps.launchable(context) }
     val cap = world.settings.dailyCapMs / 60_000

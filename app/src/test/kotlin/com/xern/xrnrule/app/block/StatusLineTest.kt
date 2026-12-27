@@ -6,6 +6,9 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.BlockTexts
 import com.xern.xrnrule.domain.Clock
+import com.xern.xrnrule.domain.DeviceKind
+import com.xern.xrnrule.domain.Devices
+import com.xern.xrnrule.domain.EarnedCredit
 import com.xern.xrnrule.domain.Schedule
 import com.xern.xrnrule.domain.TimeWindow
 import com.xern.xrnrule.domain.Trigger
@@ -67,7 +70,35 @@ class StatusLineTest {
         // It said "Open it from the block screen or the app", and tapped it opened the app, where
         // nothing opens a block any more.
         val puzzles = videos.copy(id = "g", name = "Puzzles", targetPackages = setOf("com.example.puzzles"), mode = BlockMode.HABIT, state = BlockState.EARNED, dailyAllowanceMs = 0, blockedHours = null)
-        val status = Notifications.statusOf(World(blocks = listOf(puzzles)), engine, at(12, 0), "xrnrule")
+        val status = Notifications.statusOf(
+            World(blocks = listOf(puzzles), credits = mapOf("g" to EarnedCredit("g", 0, at(12, 0).nowWallMs(), at(13, 0).nowWallMs(), 15 * minute))), engine, at(12, 0), "xrnrule",
+        )
         assertEquals(Notifications.Status("Puzzles: habit done", "Open it from its block screen", launch = listOf("com.example.puzzles")), status)
+    }
+
+    // "habit done, open it from its block screen", and the block screen refused, or there was none.
+    @Test
+    fun onlyAnUnlockThatCanOpenIsOffered() {
+        val clock = at(12, 0)
+        fun ready(id: String) = Block(
+            id = id, name = id, targetPackages = setOf("com.example.$id"), trigger = Trigger(TriggerType.CHECKLIST, -1, TriggerUnit.ITEMS), state = BlockState.EARNED,
+        )
+        fun title(vararg blocks: Block, spent: Long = 0) = Notifications.statusOf(
+            World(
+                blocks = blocks.toList(),
+                credits = blocks.associate { it.id to EarnedCredit(it.id, 0, clock.nowWallMs(), clock.nowWallMs() + 60 * minute, 15 * minute) },
+                unlockLog = mapOf("x@1" to spent),
+                dailyUsageEpochDay = clock.nowWallMs() / (24 * 60 * minute),
+                deviceKind = DeviceKind.PHONE,
+            ),
+            engine, clock, "xrnrule",
+        ).title
+        assertEquals("a: habit done", title(ready("a")))
+        assertEquals("the day's unlock time is spent", "xrnrule", title(ready("a"), spent = 60 * minute))
+        val held = ready("held").copy(blockedHours = Schedule((1..7).toSet(), TimeWindow(9 * 60, 17 * 60)))
+        for (cant in listOf(held, ready("off").copy(enabled = false), ready("watching").copy(watchSinceWall = 1), ready("laptop").copy(devices = Devices.LAPTOP))) {
+            assertEquals(cant.name, "xrnrule", title(cant))
+            assertEquals("a: habit done", title(cant, ready("a")))
+        }
     }
 }

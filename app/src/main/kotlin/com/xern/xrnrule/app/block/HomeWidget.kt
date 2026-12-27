@@ -9,6 +9,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.xern.xrnrule.app.R
 import com.xern.xrnrule.app.XrnruleApp
+import com.xern.xrnrule.app.data.AppLabels
 import com.xern.xrnrule.app.ui.MainActivity
 import com.xern.xrnrule.app.ui.formatClockTime
 import com.xern.xrnrule.app.ui.formatRemaining
@@ -47,7 +48,7 @@ object HomeWidgets {
         val app = context.applicationContext as? XrnruleApp ?: return
         val store = app.container.store
         val world = store.world.value
-        val content = HomeWidgetModel.of(world, store.engine, store.clock)
+        val content = HomeWidgetModel.of(world, store.engine, store.clock) { AppLabels.of(app, it) }
         val open = PendingIntent.getActivity(
             context,
             0,
@@ -69,7 +70,7 @@ object HomeWidgets {
 data class HomeWidgetContent(val leftLine: String, val nextLine: String)
 
 object HomeWidgetModel {
-    fun of(world: World, engine: BlockEngine, clock: Clock, labels: (String) -> String = { it }): HomeWidgetContent {
+    fun of(world: World, engine: BlockEngine, clock: Clock, labels: (String) -> String): HomeWidgetContent {
         val left = leastLeft(world, engine, clock)
         val next = nextOpen(world, engine, clock, labels)
         return HomeWidgetContent(
@@ -78,10 +79,10 @@ object HomeWidgetModel {
         )
     }
 
-    /** The enabled limit block with the least minutes left today. */
+    /** The limit block in force today with the least minutes left today. */
     fun leastLeft(world: World, engine: BlockEngine, clock: Clock): Pair<Block, Long>? =
         world.blocks
-            .filter { it.enabled && it.hasLimit && it.devices.include(world.deviceKind) }
+            .filter { it.inForce && it.hasLimit && engine.scheduleActive(it, clock) && it.devices.include(world.deviceKind) }
             .mapNotNull { b ->
                 val allowance = engine.limitTodayMs(world, b, clock)
                 if (allowance <= 0) null else b to (allowance - engine.allowanceUsedMs(world, b, clock)).coerceAtLeast(0)
@@ -92,7 +93,7 @@ object HomeWidgetModel {
     fun nextOpen(world: World, engine: BlockEngine, clock: Clock, labels: (String) -> String): String? {
         data class Row(val name: String, val at: Long)
         val rows = world.blocks.mapNotNull { b ->
-            if (!b.enabled || !b.devices.include(world.deviceKind)) return@mapNotNull null
+            if (!b.inForce || !b.devices.include(world.deviceKind)) return@mapNotNull null
             if (!engine.isBlocking(world, b, clock)) return@mapNotNull null
             val at = freeAtWall(b, world, engine, clock) ?: return@mapNotNull null
             Row(blockName(b, labels), at)

@@ -684,6 +684,23 @@ class LocalServerTest {
         assertNull("open now: nothing to take", cost("a"))
     }
 
+    @Test
+    fun theBlockPageKnowsWhichBlockCanOpen_andARefusalSaysWhy() {
+        val tasks = Trigger(TriggerType.CHECKLIST, -1, TriggerUnit.ITEMS)
+        // Both on the same site: the one still asking for its habit comes first in the list.
+        val blocks = listOf("a", "b").map { Block(it, it.uppercase(), targetSites = setOf("x.example.com"), trigger = tasks, reward = Reward(20 * 60_000L)) }
+        val d = Daemon(blocks, checklist = blocks.associate { b -> b.id to listOf(ChecklistItem("${b.id}-1", b.id, "Stretch", 0)) })
+        fun subject() = d.getJson("/api/state?site=x.example.com")["subject"]!!.jsonObject
+        assertNull(subject()["ready"]?.jsonPrimitive?.contentOrNull)
+        d.postJson("/api/event", """{"type":"toggle","itemId":"b-1","done":true}""")
+        assertEquals("b", subject()["ready"]!!.jsonPrimitive.content)
+        assertEquals("That unlock is gone: do its habits again.", d.postJson("/api/event", """{"type":"redeem","blockId":"a"}""").error())
+        assertEquals(null, d.postJson("/api/event", """{"type":"redeem","blockId":"b"}""").error())
+        assertEquals("one unlock opens the site for both (I6)", "false", subject()["blocked"].toString())
+        val state = d.getJson("/api/state")
+        assertEquals("an open unlock is already spent", 20 * 60_000L, state["unlockCommittedMs"]!!.jsonPrimitive.long)
+    }
+
     private val min = 60_000L
 
     /** A daily limit of [minutes] on [site]. */

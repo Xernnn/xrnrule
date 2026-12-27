@@ -30,7 +30,7 @@ function load(href, window = {}) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v) });", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v), post, formChanged, formSnapshot, blockedAt: () => blockedSite, asHeldHere });", page);
   return page;
 }
 
@@ -209,4 +209,38 @@ test("a block's kind follows its rules, and its hours go on blocking", () => {
   assert.equal(data.startMin, 600);
   editing({ blockId: "b", data: { ...data, mode: "LOCKDOWN", limitOn: true } });
   assert.equal(formMode(), "LOCKDOWN");
+});
+
+test("a button pressed while the daemon is away says so", async () => {
+  const page = load("http://127.0.0.1:47321/");
+  page.fetch = () => Promise.reject(new Error("refused"));
+  const answer = await page.post("/api/block", {});
+  assert.equal(answer.error, "xrnrule isn't answering");
+  assert.equal(answer.away, true);
+});
+
+test("under a block on everything, the block page is for the site the tab was going to (I70)", () => {
+  assert.equal(load("http://127.0.0.1:47321/block?site=*#https://www.example.com/a?b=1").blockedAt(), "example.com");
+  assert.equal(load("http://127.0.0.1:47321/block?site=*#nonsense").blockedAt(), null);
+  assert.equal(load("http://127.0.0.1:47321/block?site=x.com#https://x.com/").blockedAt(), "x.com");
+});
+
+test("leaving the form asks only when something it would save was changed", () => {
+  const { editing, formChanged, formSnapshot } = load("http://127.0.0.1:47321/");
+  const form = { data: { name: "A", appsOf: "PHONE", moreLimit: false, kinds: new Set() }, apps: new Set(["steam"]), phone: new Set(), sitesText: "a.com", exceptText: "" };
+  editing(form);
+  form.opened = formSnapshot();
+  form.data.appsOf = "LAPTOP";
+  form.data.moreLimit = true;
+  assert.equal(formChanged(), false, "looking around changes nothing");
+  form.apps.add("vlc");
+  assert.equal(formChanged(), true);
+});
+
+test("a block open as a whole says on a site's block page that the site's own minutes are up (I60)", () => {
+  const { asHeldHere } = load("http://127.0.0.1:47321/");
+  const b = { id: "b", reason: null, headline: { text: "Open", tone: "OPEN" } };
+  assert.equal(asHeldHere(b, { reasons: { b: "HABIT" } }).headline.text, "Time's up · do the habit to open it");
+  assert.equal(asHeldHere(b, { reasons: { b: "LIMIT" } }).headline.tone, "BLOCKED");
+  assert.equal(asHeldHere(b, null), b);
 });

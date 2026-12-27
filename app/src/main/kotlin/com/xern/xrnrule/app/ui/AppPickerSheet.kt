@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,15 @@ fun AppPickerSheet(
     var sites by remember { mutableStateOf(initial.sites) }
     var excepts by remember { mutableStateOf(initial.exceptSites) }
     var tab by remember { mutableIntStateOf(0) }
+    // Typed and not added yet: Done takes them in, or stays on what isn't a site.
+    val siteText = remember { SiteText() }
+    val exceptText = remember { SiteText() }
+    fun done() {
+        val site = siteText.take()
+        val except = exceptText.take()
+        if (siteText.error || exceptText.error) tab = 1
+        else onDone(PickedTargets(picked, sites + setOfNotNull(site), excepts + setOfNotNull(except)))
+    }
     // What the block still holds of apps this phone no longer has, as the sheet opened: listed,
     // so one can be taken off (and put back before Done). They were picked, counted and nowhere
     // in the list.
@@ -118,7 +128,7 @@ fun AppPickerSheet(
                         .padding(end = 8.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
-                        .clickable { onDone(PickedTargets(picked, sites, excepts)) }
+                        .clickable { done() }
                         .padding(horizontal = 18.dp, vertical = 7.dp),
                 ) { Text("Done", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary) }
             }
@@ -145,6 +155,8 @@ fun AppPickerSheet(
                     onSites = { sites = it },
                     onExcepts = { excepts = it },
                     exceptMode = exceptMode,
+                    siteText = siteText,
+                    exceptText = exceptText,
                 )
             }
         }
@@ -340,7 +352,9 @@ private fun WebsitesTab(
     websites: WebsiteMonitor,
     onSites: (Set<String>) -> Unit,
     onExcepts: (Set<String>) -> Unit,
-    exceptMode: Boolean = false,
+    exceptMode: Boolean,
+    siteText: SiteText,
+    exceptText: SiteText,
 ) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Text(
@@ -354,7 +368,7 @@ private fun WebsitesTab(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Gap(10)
-        SiteEntry(sites, onAdd = { onSites(sites + it) }, placeholder = "Enter a domain here")
+        SiteEntry(siteText, onAdd = { onSites(sites + it) }, placeholder = "Enter a domain here")
         SiteList(sites, onRemove = { onSites(sites - it) })
         if (!exceptMode && (sites.isNotEmpty() || excepts.isNotEmpty())) {
             Gap(18)
@@ -365,7 +379,7 @@ private fun WebsitesTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Gap(10)
-            SiteEntry(excepts, onAdd = { onExcepts(excepts + it) }, placeholder = "e.g. music.youtube.com")
+            SiteEntry(exceptText, onAdd = { onExcepts(excepts + it) }, placeholder = "e.g. music.youtube.com")
             SiteList(excepts, onRemove = { onExcepts(excepts - it) })
         }
         Gap(12)
@@ -374,24 +388,37 @@ private fun WebsitesTab(
     }
 }
 
+/** A site being typed, and whether it was asked for as one and isn't. */
+@Stable
+internal class SiteText {
+    var text by mutableStateOf("")
+        private set
+    var error by mutableStateOf(false)
+        private set
+
+    fun type(value: String) {
+        text = value
+        error = false
+    }
+
+    /** The site typed, taken out of the field; null with nothing typed, or with [error] when it's no site. */
+    fun take(): String? {
+        val host = Sites.normalizeTarget(text) // I46: a path is fine, "youtube.com/shorts"
+        error = host == null && text.isNotBlank()
+        if (host != null) text = ""
+        return host
+    }
+}
+
 /** Type a site, press Add or Done; normalized to a bare domain that also covers its subdomains. */
 @Composable
-private fun SiteEntry(sites: Set<String>, onAdd: (String) -> Unit, placeholder: String) {
-    var text by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf(false) }
+private fun SiteEntry(entry: SiteText, onAdd: (String) -> Unit, placeholder: String) {
     fun submit() {
-        val host = Sites.normalizeTarget(text) // I46: a path is fine, "youtube.com/shorts"
-        if (host == null) {
-            error = text.isNotBlank()
-        } else {
-            if (host !in sites) onAdd(host)
-            text = ""
-            error = false
-        }
+        entry.take()?.let(onAdd)
     }
     SearchField(
-        value = text,
-        onChange = { text = it; error = false },
+        value = entry.text,
+        onChange = { entry.type(it) },
         placeholder = placeholder,
         icon = Icons.Filled.Language,
         keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
@@ -406,7 +433,7 @@ private fun SiteEntry(sites: Set<String>, onAdd: (String) -> Unit, placeholder: 
             )
         },
     )
-    if (error) {
+    if (entry.error) {
         Text(
             "That doesn't look like a website address.",
             style = MaterialTheme.typography.bodySmall,

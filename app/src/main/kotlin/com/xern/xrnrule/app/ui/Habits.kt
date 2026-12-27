@@ -220,6 +220,14 @@ private fun repeatOf(num: Int, den: Int): Repeat = when {
     else -> Repeat.WEEK
 }
 
+/**
+ * The repeat a habit is saved with: its own while the sheet still shows what it opened with
+ * ([opened]), as Loop has repeats the sheet can't show ("5 times in 14 days") and shows as the
+ * nearest it can; else the one picked.
+ */
+internal fun repeatKept(existing: Habit?, kind: HabitKind, opened: Pair<Int, Int>, shown: Pair<Int, Int>): Pair<Int, Int> =
+    if (existing != null && existing.kind == kind && shown == opened) existing.freqNum to existing.freqDen else shown
+
 /** "−  3  +" with what the number means beside it. */
 @Composable
 private fun CountStepper(value: Int, range: IntRange, label: String, onChange: (Int) -> Unit) {
@@ -266,13 +274,15 @@ fun HabitEditorSheet(
     var everyDays by remember { mutableIntStateOf(existing?.takeIf { !it.numerical && it.freqNum == 1 && it.freqDen !in setOf(1, 7, 30, 31) }?.freqDen ?: 2) }
     var period by remember { mutableIntStateOf(existing?.takeIf { it.numerical }?.freqDen?.takeIf { it in setOf(1, 7, 30) } ?: 1) }
     var atMost by remember { mutableStateOf(existing?.targetType == TargetType.AT_MOST) }
-    val (freqNum, freqDen) = when {
+    val shown = when {
         kind != HabitKind.CHECK -> 1 to period
         repeat == Repeat.DAILY -> 1 to 1
         repeat == Repeat.WEEK -> times.coerceIn(1, 6) to 7
         repeat == Repeat.MONTH -> times.coerceIn(1, 29) to 30
         else -> 1 to everyDays
     }
+    val opened = remember { shown }
+    val (freqNum, freqDen) = repeatKept(existing, kind, opened, shown)
     val ready = name.isNotBlank() && goal != null
     val den = freqDen
 

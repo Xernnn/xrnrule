@@ -401,8 +401,11 @@ class Enforcer(
         val starts = doomed.keys.associateWith { started[it] } // its windows closing forgets them
         worker.execute {
             val ids = doomed.values.flatten().filterTo(mutableSetOf()) { it in plan.blockedPackages }
-            windowSystem.closeWindowsOf(ids)
-            ids.forEach { notifier.blocked(it) }
+            val had = windowSystem.closeWindowsOf(ids)
+            // A browser outlives the web apps it showed: one closed earlier has nothing to say. An
+            // app in the tray has no window either, but its process goes, so that one is said.
+            val stopping = toStop(doomed, plan.blockedPackages).flatMapTo(mutableSetOf()) { doomed.getValue(it) }
+            ids.filter { had == null || it in had || it in stopping }.forEach { notifier.blocked(it) }
             Thread.sleep(trayGraceMs)
             // Closing a window may only hide it to the tray (Steam, Discord): then stop the process.
             val shown = doomed.mapValues { (pid, apps) -> apps + windows[pid].orEmpty() }
@@ -498,8 +501,8 @@ object KWin : WindowSystem {
         qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
     }
 
-    override fun closeWindowsOf(appIds: Set<String>) {
-        if (appIds.isEmpty()) return
+    override fun closeWindowsOf(appIds: Set<String>): Set<String>? {
+        if (appIds.isEmpty()) return emptySet()
         // As JSON strings, which are JS strings: quotes, backslashes and control characters all escaped.
         val list = appIds.joinToString(",") { json.encodeToString(String.serializer(), it) }
         val script = File.createTempFile("xrnrule-close", ".js")
@@ -521,6 +524,7 @@ object KWin : WindowSystem {
         }
         qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", name)
         script.delete()
+        return null // KWin's script can't answer
     }
 
     private fun qdbus(vararg args: String): String? = try {

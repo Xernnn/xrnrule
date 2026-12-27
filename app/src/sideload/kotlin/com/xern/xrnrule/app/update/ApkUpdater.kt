@@ -10,7 +10,6 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.util.Base64
 import androidx.core.content.edit
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.work.Constraints
@@ -19,6 +18,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.xern.xrnrule.app.block.Notifications
+import com.xern.xrnrule.app.data.SyncLogin
 import com.xern.xrnrule.app.data.SyncSettings
 import com.xern.xrnrule.app.data.VERSION_HEADER
 import kotlinx.coroutines.Dispatchers
@@ -171,7 +171,9 @@ class ApkUpdater(context: Context, private val sync: SyncSettings) : AppUpdates 
     private fun latest(): Release? {
         val conn = open("app.json")
         try {
-            when (val code = conn.responseCode) {
+            val code = conn.responseCode
+            SyncLogin.checkRefused(sync.password, code) { conn.errorStream?.use { it.readBytes().decodeToString() }.orEmpty() }
+            when (code) {
                 HttpURLConnection.HTTP_OK -> Unit
                 HttpURLConnection.HTTP_NOT_FOUND -> return null
                 HttpURLConnection.HTTP_UNAUTHORIZED -> throw IOException("it refused the sync login")
@@ -331,7 +333,7 @@ class ApkUpdater(context: Context, private val sync: SyncSettings) : AppUpdates 
         (URL("${sync.url}/update/$name").openConnection() as HttpURLConnection).apply {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("Authorization", "Basic " + Base64.encodeToString("${sync.user}:${sync.password}".toByteArray(), Base64.NO_WRAP))
+            setRequestProperty("Authorization", SyncLogin.authorization(sync.user, sync.password))
             setRequestProperty("X-Device", "phone")
             setRequestProperty(VERSION_HEADER, sync.appVersion)
         }

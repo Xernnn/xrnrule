@@ -65,8 +65,16 @@ class HomeWidgetModelTest {
 
     @Test
     fun ofWritesShortLines() {
-        val content = HomeWidgetModel.of(World(blocks = listOf(limit("yt", "YouTube", 18 * 60_000))), engine, clock)
+        val content = HomeWidgetModel.of(World(blocks = listOf(limit("yt", "YouTube", 18 * 60_000))), engine, clock) { "x" }
         assertTrue(content.leftLine.contains("YouTube"))
         assertEquals("—", content.nextLine)
+    }
+
+    @Test
+    fun onlyLimitsThatHoldTodayAreCounted() {
+        val holds = limit("a", "A", 60 * 60_000)
+        val watching = limit("b", "B", 5 * 60_000).copy(watchSinceWall = 1)
+        val weekend = limit("c", "C", 5 * 60_000).copy(schedule = Schedule(setOf(6, 7)))
+        assertEquals("A", HomeWidgetModel.leastLeft(World(blocks = listOf(watching, weekend, holds)), engine, clock)!!.first.name)
     }
 }

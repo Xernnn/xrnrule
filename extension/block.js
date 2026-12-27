@@ -12,11 +12,13 @@
 (() => {
   const X = self.Xrn;
   const params = new URLSearchParams(location.search);
-  const site = params.get("site") || "";
   // Raw, as the redirect put it there: decoding could break a URL with a "%" of its own. Only
   // followed back to the site this page stands in for: any site may open this page, and could
   // otherwise send a visitor through it to an address of its choosing.
   const back = location.hash.slice(1);
+  // A block on everything (I70) names no site: it's the one the tab was going to.
+  const named = params.get("site") || "";
+  const site = named === "*" ? X.hostOf(back) || "" : named;
   const backHere = /^https?:/.test(back) && X.matches(X.locationOf(back) || "", site.split("/")[0]);
   const android = /Android/i.test(navigator.userAgent);
   /** Served by xrnrule itself, not the extension: it asks xrnrule directly. */

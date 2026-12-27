@@ -32,7 +32,8 @@ interface WindowSystem {
      */
     fun start(bus: DesktopBus, connected: () -> Unit = {}): Boolean
 
-    fun closeWindowsOf(appIds: Set<String>)
+    /** Closes the windows of [appIds]; returns those of them that had one, or null when that can't be told. */
+    fun closeWindowsOf(appIds: Set<String>): Set<String>?
 
     fun screenLocked(): Boolean
 
@@ -314,15 +315,20 @@ class HyprlandWindows(
         for (pid in before - after) if (pid > 0) bus.Removed(pid.toString())
     }
 
-    override fun closeWindowsOf(appIds: Set<String>) {
-        if (appIds.isEmpty()) return
+    override fun closeWindowsOf(appIds: Set<String>): Set<String>? {
+        if (appIds.isEmpty()) return emptySet()
         val lower = appIds.map { it.lowercase() }.toSet()
         val installed = apps()
-        val all = request("j/clients")?.let(Hyprland::parseClients).orEmpty().filter { it.relevant }
+        val all = (request("j/clients")?.let(Hyprland::parseClients) ?: return null).filter { it.relevant }
+        val had = mutableSetOf<String>()
         for (c in all) {
             // As the KWin close script: by `.desktop` id, or by WM class in any case.
-            if (Hyprland.appId(c, installed) in appIds || c.resourceClass.lowercase() in lower) close(c.address)
+            val id = Hyprland.appId(c, installed)?.takeIf { it in appIds }
+            if (id == null && c.resourceClass.lowercase() !in lower) continue
+            had += id ?: appIds.first { it.equals(c.resourceClass, ignoreCase = true) }
+            close(c.address)
         }
+        return had
     }
 
     private fun close(address: String) {

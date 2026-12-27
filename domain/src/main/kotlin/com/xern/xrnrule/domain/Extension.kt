@@ -129,7 +129,7 @@ object ExtensionApi {
         val blocked = engine.shieldPlan(world, clock).siteBlocked(site)
         val left = if (blocked) null else engine.timeLeft(world, null, site, clock)
         val label = left?.blockId?.let { world.block(it)?.name }
-            ?: world.blocks.firstOrNull { it.coversSite(site) }?.name
+            ?: world.blocks.firstOrNull { it.inForce && world.appliesHere(it) && it.coversSite(site) }?.name
         val target = Target(site = site)
         val lead = if (blocked) BlockTexts.leading(engine, world, engine.blockersOf(world, null, site, clock), clock, target) else null
         val back = lead?.let { BlockTexts.back(engine, world, it, clock, target) }
@@ -143,7 +143,7 @@ object ExtensionApi {
             rules = rules.v,
             block = lead?.name,
             back = back?.at,
-            why = BlockTexts.why(back, lead),
+            why = BlockTexts.why(engine, world, back, lead, clock),
         )
     }
 }

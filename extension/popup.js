@@ -43,7 +43,9 @@
   if (v?.blocked) $("state").textContent = "Blocked";
   else if (v?.left) $("state").textContent = `${X.mmss(v.left.ms)} ${X.CLOCK_LABEL[v.left.kind] ?? "left"}${v.label ? ` · ${v.label}` : ""}`;
   else if (v?.reachable) {
-    $("state").textContent = "No rule";
+    // A rule with nothing running down now (its hours aren't near) is still a rule.
+    $("state").textContent = v.label ? `Open now · ${v.label}` : "No rule";
+    if (v.label) return;
     // A new block's form with this site filled in, for the user to save: the laptop's or the phone's.
     const site = X.hostOf(tab.url);
     if (X.onEngine(tab.url, engine) || !site.includes(".")) return; // xrnrule's own page, or a name on this network alone

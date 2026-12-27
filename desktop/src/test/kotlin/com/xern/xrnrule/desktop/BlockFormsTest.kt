@@ -450,4 +450,19 @@ class BlockFormsTest {
         assertEquals(BlockMode.LOCKDOWN, ok(BlockForms.edit(World(blocks = listOf(lockdown)), edit.copy(lockdownMin = 10), clock)).block.mode)
         assertEquals(BlockMode.ALLOWANCE, ok(BlockForms.edit(World(blocks = listOf(limit)), edit.copy(mode = BlockMode.LOCKDOWN), clock)).block.mode)
     }
+
+    @Test
+    fun aWebsiteThatIsNoneIsSaid_notDropped() {
+        // The form closed as saved and the site stayed open; on an edit, a typo took it off the block.
+        val form = Form(name = "x", mode = BlockMode.ALLOWANCE, sites = listOf("a.com", "reddit,com"), allowanceMin = 10)
+        assertEquals("\"reddit,com\" isn't a website", reason(BlockForms.create(World(), form, clock)))
+        val made = ok(BlockForms.create(World(), form.copy(sites = listOf("a.com", "")), clock))
+        assertEquals("\"b\" isn't a website", reason(BlockForms.edit(made.world, form.copy(id = made.block.id, sites = listOf("a.com"), exceptSites = listOf("b")), clock)))
+    }
+
+    @Test
+    fun minutesForNothingAreAskedAbout() {
+        val form = Form(name = "x", mode = BlockMode.ALLOWANCE, sites = listOf("a.com"), allowanceMin = 10, caps = listOf(BlockForms.Cap(5, emptyList())))
+        assertEquals("Pick what those minutes are for", reason(BlockForms.create(World(), form, clock)))
+    }
 }

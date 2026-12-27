@@ -133,3 +133,11 @@ test("sent right back by a browser that hasn't heard, the page waits before tryi
   kept.returned = JSON.stringify({ url: back, at: Date.now() - 2500 });
   assert.deepEqual(load(), [back]);
 });
+
+test("under a block on everything, the page stands in for the site the tab was going to (I70)", () => {
+  const back = "https://www.example.com/a?b=1";
+  const shut = blockPage(`${PAGE}?site=*#${back}`, { blocked: true });
+  assert.equal(shut.elements.title.textContent, "example.com is blocked");
+  assert.equal(shut.asked[0].host, "example.com");
+  assert.deepEqual(blockPage(`${PAGE}?site=*#${back}`, { blocked: false }).replaced, [back]);
+});

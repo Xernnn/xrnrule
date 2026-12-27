@@ -62,3 +62,9 @@ test("nothing to limit: a site with a rule, no answer, xrnrule's own page, a pag
     ["about:config", NO_RULE],
   ]) assert.equal((await popup(url, verdict)).limit.hidden, true, url);
 });
+
+test("a site whose rule has nothing running down now isn't called one with no rule", async () => {
+  const p = await popup("https://forum.example.com/", { reachable: true, label: "Forums" });
+  assert.equal(p.state.textContent, "Open now · Forums");
+  assert.equal(p.limit.hidden, true);
+});

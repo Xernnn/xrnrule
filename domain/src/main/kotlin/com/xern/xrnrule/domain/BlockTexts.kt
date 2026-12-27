@@ -137,25 +137,28 @@ object BlockTexts {
         val now = Instant.ofEpochMilli(clock.nowWallMs()).atZone(zone)
         when (engine.blockReason(world, block, clock, target)) {
             null, BlockReason.HABIT -> return null
-            BlockReason.LOCKDOWN -> return clock.nowWallMs() + engine.lockdownRemainingMs(world, block.id, clock)
             BlockReason.WAIT -> return clock.nowWallMs() + engine.openWaitRemainingMs(world, block.id, clock)
             else -> Unit
         }
-        val breakEnd = engine.rowBreakRemainingMs(world, block, clock).takeIf { it > 0 }?.let { clock.nowWallMs() + it }
+        val locked = engine.lockdownRemainingMs(world, block.id, clock)
+        val breakEnd = clock.nowWallMs() + engine.rowBreakRemainingMs(world, block, clock)
         val limitEnd = now.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            .takeIf { engine.limitHolds(world, block, clock, target) && engine.overrideRemainingMs(world, block.id, clock) == 0L }
-        // Hours are asked about from when the rest lets go: a limit over at midnight frees nothing if hours start then.
-        // Its own hours and the focus events and nights it follows (I76) may follow one another.
-        var at = listOfNotNull(breakEnd, limitEnd).maxOrNull() ?: clock.nowWallMs()
-        var hoursEnd: Long? = null
-        for (i in 0 until 8) {
-            val inHours = engine.inBlockedHours(block, FixedClock(at, zone))
-            val own = if (inHours) hoursOverAt(engine, block, at, zone) ?: break else null
-            val next = engine.outsideOverAt(world, block, own ?: at) ?: own ?: break
-            hoursEnd = next
-            at = next
+            .takeIf { engine.limitSpentToday(world, block, clock, target) && engine.overrideRemainingMs(world, block.id, clock) == 0L } ?: 0
+        // What holds may follow one another: a limit over at midnight frees nothing if hours start
+        // then, and hours over at noon free nothing with the limit gone. The limit and the break
+        // hold only while its schedule is on (I20); hours are its own and those it follows (I76).
+        var at = clock.nowWallMs() + locked
+        for (i in 0 until 16) {
+            val then = FixedClock(at, zone)
+            val spentUntil = maxOf(breakEnd, limitEnd)
+            at = when {
+                engine.inBlockedHours(block, then) -> hoursOverAt(engine, block, at, zone) ?: return at.takeIf { it > clock.nowWallMs() }
+                block.hasLimit && spentUntil > at && engine.scheduleActive(block, then) ->
+                    minOf(spentUntil, overAt(block.schedule, at, zone) { engine.scheduleActive(block, it) } ?: spentUntil)
+                else -> engine.outsideOverAt(world, block, at) ?: break
+            }
         }
-        return listOfNotNull(hoursEnd, breakEnd, limitEnd).maxOrNull()
+        return at.takeIf { it > clock.nowWallMs() }
     }
 
     /**
@@ -167,6 +170,11 @@ object BlockTexts {
      */
     private fun hoursOverAt(engine: BlockEngine, block: Block, after: Long, zone: java.time.ZoneId): Long? {
         val hours = block.blockedHours ?: block.schedule.takeIf { block.mode == BlockMode.SCHEDULE } ?: return null
+        return overAt(hours, after, zone) { engine.inBlockedHours(block, it) }
+    }
+
+    /** The first whole minute after [after], up to a week on, that [holds] no more, by the edges of [hours]. */
+    private fun overAt(hours: Schedule, after: Long, zone: java.time.ZoneId, holds: (Clock) -> Boolean): Long? {
         val start = Instant.ofEpochMilli(after).atZone(zone).withSecond(0).withNano(0)
         val from = start.toInstant().toEpochMilli()
         val to = start.plusMinutes(7L * 24 * 60).toInstant().toEpochMilli()
@@ -189,7 +197,7 @@ object BlockTexts {
             edges += change.instant.toEpochMilli()
             change = zone.rules.nextTransition(change.instant)
         }
-        return edges.subSet(from + 1, to + 1).firstOrNull { !engine.inBlockedHours(block, FixedClock(it, zone)) }
+        return edges.subSet(from + 1, to + 1).firstOrNull { !holds(FixedClock(it, zone)) }
     }
 
     /** What a block screen leads with for a block held by time: when it's back, and why it isn't now. */
@@ -197,7 +205,9 @@ object BlockTexts {
 
     /** Null while a habit could open [block] or nothing holds it: the screen shows the habits then. */
     fun back(engine: BlockEngine, world: World, block: Block, clock: Clock, target: Target? = null): Back? {
-        val why = when (engine.blockReason(world, block, clock, target)) {
+        val reason = engine.blockReason(world, block, clock, target)
+        // The one that ends last says why: a spent limit holds on after the break.
+        val why = when (if (reason == BlockReason.BREAK && engine.limitHolds(world, block, clock, target)) BlockReason.LIMIT else reason) {
             null, BlockReason.HABIT -> return null
             BlockReason.LOCKDOWN -> "Locked down"
             // A block with no hours of its own isn't in any: it's the same words it was set with.
@@ -280,8 +290,15 @@ object BlockTexts {
     ).joinToString(" · ").ifEmpty { null }
 
     /** The line under a block screen's headline: why it's held, or what a habit block asks for. */
-    fun why(back: Back?, lead: Block?): String? = back?.why ?: lead?.let {
-        if (it.state == BlockState.EARNED) "Its habits are done: it's ready to open." else "Do its habits to open it."
+    fun why(engine: BlockEngine, world: World, back: Back?, lead: Block?, clock: Clock): String? = back?.why ?: lead?.let {
+        when {
+            engine.usedToday(world, it, clock) -> "Its habits are done, and used up for today."
+            engine.noUnlockTimeLeft(world, it, clock) -> "Not enough unlock time left today."
+            it.state != BlockState.EARNED -> "Do its habits to open it."
+            engine.redeemRejection(world, it.id, clock) == RejectReason.CAP_REACHED ->
+                "Its habits are done, but there isn't enough unlock time left today."
+            else -> "Its habits are done: it's ready to open."
+        }
     }
 
     /** "Back at 14:00", "Back at midnight", "Back Fri 14:00". */
@@ -299,7 +316,23 @@ object BlockTexts {
     fun leading(engine: BlockEngine, world: World, blockers: List<Block>, clock: Clock, target: Target? = null): Block? =
         blockers.filter { engine.blockReason(world, it, clock, target).let { why -> why != null && why != BlockReason.HABIT } }
             .maxByOrNull { freeAtWall(engine, world, it, clock, target) ?: Long.MAX_VALUE }
-            ?: blockers.firstOrNull { it.mode == BlockMode.HABIT && it.state != BlockState.UNLOCKED }
+            ?: blockers.filter { it.mode == BlockMode.HABIT && it.state != BlockState.UNLOCKED }.let { shut ->
+                // One that can open now, and with it every other (I6), before one still asking for its habit.
+                shut.firstOrNull { b -> engine.redeemRejection(world, b.id, clock) == null && shut.all { it.id == b.id || opensAlso(world, b, it, target) } }
+                    ?: shut.firstOrNull { it.state == BlockState.ARMED }
+                    ?: shut.firstOrNull()
+            }
+
+    /** I6: whether [b]'s unlock opens [other]'s hold on [target] too. */
+    private fun opensAlso(world: World, b: Block, other: Block, target: Target?): Boolean =
+        target != null && world.opensFor(other, b, target)
+
+    /** Why an unlock was refused, for whoever pressed it. */
+    fun refusal(reason: RejectReason): String = when (reason) {
+        RejectReason.CAP_REACHED -> "There isn't enough unlock time left today."
+        RejectReason.HELD -> "It's still blocked by its hours or its limit."
+        RejectReason.NOT_EARNED -> "That unlock is gone: do its habits again."
+    }
 
     /** When a block's hours next begin, from the windows themselves: this runs on every redraw of a card. */
     fun nextHoursAtWall(block: Block, clock: Clock): Long? =
@@ -374,14 +407,25 @@ object BlockTexts {
                 val then = if (freeAt != null && asksAfter(engine, world, block, freeAt, clock)) ", then do the habit" else ""
                 blocked(freeAt?.let { "Blocked until ${clockTime(it, clock)}$then" } ?: "Blocked")
             }
-            BlockReason.BREAK -> blocked("Resting · open in ${duration(engine.rowBreakRemainingMs(world, block, clock))}")
-            BlockReason.LIMIT -> blocked("Limit reached · back tomorrow")
+            BlockReason.BREAK, BlockReason.LIMIT -> {
+                val freeAt = freeAtWall(engine, world, block, clock)
+                val then = if (freeAt != null && asksAfter(engine, world, block, freeAt, clock)) ", then do the habit" else ""
+                val rest = engine.rowBreakRemainingMs(world, block, clock)
+                blocked(
+                    when {
+                        engine.limitHolds(world, block, clock) -> "Limit reached · back ${freeAt?.let { dayTime(it, clock) } ?: "tomorrow"}$then"
+                        freeAt == null || freeAt <= clock.nowWallMs() + rest -> "Resting · open in ${duration(freeAt?.let { it - clock.nowWallMs() } ?: rest)}$then"
+                        else -> "Resting · back ${dayTime(freeAt, clock)}$then"
+                    },
+                )
+            }
             BlockReason.WAIT -> open("Opening in ${waitSeconds(engine, world, block, clock)} s")
             BlockReason.HABIT -> when {
                 block.state == BlockState.EARNED && engine.redeemRejection(world, block.id, clock) == RejectReason.CAP_REACHED ->
                     blocked("Done · not enough unlock time left today")
                 block.state == BlockState.EARNED -> Headline("Ready to open", Tone.READY)
                 engine.usedToday(world, block, clock) -> blocked("Done for today")
+                engine.noUnlockTimeLeft(world, block, clock) -> blocked("Not enough unlock time left today")
                 block.hasLimit && block.limitComesFirst && engine.dailyLimitReached(world, block, clock) ->
                     blocked("Time's up · do the habit to open it")
                 block.hasLimit && block.limitComesFirst -> blocked("Opens used up · do the habit to open it")
