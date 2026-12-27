@@ -206,3 +206,14 @@ test("the corner clock and the toast are in MiSans, loaded only on a page that d
   const manifest = JSON.parse(read("manifest.json"));
   assert.ok(manifest.web_accessible_resources.some((w) => w.resources.includes("fonts/MiSansLatinVF.woff2")), "a page may load it");
 });
+
+test("a page that has gone on to an allowed address during its pause stays there", async () => {
+  // youtube.com/shorts to /watch, without a load: the block page then stood in for /watch, which
+  // was never blocked, and never went back.
+  const p = page("https://www.example.com/shorts/1", (msg) => ({ site: "example.com", blocked: msg.host.includes("shorts"), page: null }));
+  await settle();
+  p.sandbox.location.href = "https://www.example.com/watch?v=1";
+  p.flush(p.sandbox.Xrn.BLOCK_PAUSE_MS);
+  await settle();
+  assert.deepEqual(p.replaced, []);
+});

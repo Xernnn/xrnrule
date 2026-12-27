@@ -357,6 +357,7 @@ test("only xrnrule's own address is left out; any other page on this computer is
     "chrome.runtime.onMessage.addListener": (fn) => { messages.push(fn); },
     "chrome.runtime.onInstalled.addListener": (fn) => { installed.push(fn); },
     "chrome.tabs.query": async () => tabs,
+    "chrome.tabs.get": async (id) => tabs.find((t) => t.id === id),
     "chrome.tabs.update": async (id) => { moved.push(id); },
     "chrome.scripting.executeScript": async ({ target }) => { injected.push(target.tabId); },
   });
@@ -380,8 +381,9 @@ test("only xrnrule's own address is left out; any other page on this computer is
   await settle();
   assert.deepEqual(injected, [3, 4]);
   // A rule blocking 127.0.0.1 moves its open tabs, never xrnrule's own pages.
-  await bg.sandbox.applyRules({ v: "2", blocked: [{ domain: "127.0.0.1" }, { domain: "localhost" }], watched: [] });
-  await settle();
+  bg.sandbox.sent = { v: "2", blocked: [{ domain: "127.0.0.1" }, { domain: "localhost" }], watched: [] };
+  await vm.runInContext("applyRules((rulesCache = sent))", bg.sandbox);
+  for (let i = 0; i < 10; i++) await settle();
   assert.deepEqual(moved, [3, 4]);
 });
 
@@ -511,4 +513,47 @@ test("the block page loading fetches the rule list, so a site that just opened i
   assert.equal(await fetches("http://127.0.0.1:47321/block?site=youtube.com"), 1);
   assert.equal(await fetches("http://127.0.0.1:47321/"), 0, "its other pages stand in for nothing");
   assert.equal(await fetches("http://127.0.0.1:47321/block?site=youtube.com", 3), 0, "nor does one framed by another page");
+});
+
+/** Open tabs whose 3 s pause ends when the test says ([go]); the rules xrnrule sends are [rules.now]. */
+function pausingTabs(tabs, rules) {
+  const pauses = [];
+  const moved = [];
+  const written = [];
+  const bg = withEngine((url) => (url.includes("/ext/rules") ? { body: structuredClone(rules.now) } : {}), {}, {
+    "chrome.tabs.query": async () => tabs.map((t) => ({ ...t })),
+    "chrome.tabs.get": async (id) => ({ ...tabs.find((t) => t.id === id) }),
+    "chrome.tabs.sendMessage": (_id, msg) => (msg.type === "pauseBeforeBlock" ? new Promise((resolve) => pauses.push(resolve)) : Promise.resolve()),
+    "chrome.tabs.update": async (id, { url }) => { moved.push([id, url]); },
+    "chrome.declarativeNetRequest.updateSessionRules": async ({ addRules }) => { written.push(addRules); },
+  });
+  return { bg, pauses, moved, written, go: async () => { for (const p of pauses.splice(0)) p({ ok: true }); for (let i = 0; i < 20; i++) await settle(); } };
+}
+const REDDIT = { v: "1", blocked: [{ domain: "reddit.com", except: [] }], watched: [] };
+
+test("a site that opens while its tabs wait out their pause opens at once, and those tabs stay", async () => {
+  // The next list waited for every tab's 3 s, one after another: the block page went back to the
+  // site it had just opened, and the browser sent it right back.
+  const rules = { now: REDDIT };
+  const tabs = [1, 2, 3].map((id) => ({ id, url: `https://www.reddit.com/r/${id}` }));
+  const p = pausingTabs(tabs, rules);
+  await p.bg.sandbox.refreshRules();
+  for (let i = 0; i < 10; i++) await settle();
+  assert.equal(p.pauses.length, 3, "all pause together, not in turn");
+  rules.now = { v: "2", blocked: [], watched: [] };
+  await p.bg.sandbox.refreshRules();
+  assert.equal(p.written.at(-1).length, 0, "no redirect left, the pauses still running");
+  await p.go();
+  assert.deepEqual(p.moved, []);
+});
+
+test("only a tab still on the blocked site after its pause goes to the block page", async () => {
+  const tabs = [{ id: 1, url: "https://www.reddit.com/" }, { id: 2, url: "https://www.reddit.com/r/2" }];
+  const p = pausingTabs(tabs, { now: REDDIT });
+  await p.bg.sandbox.refreshRules();
+  for (let i = 0; i < 10; i++) await settle();
+  tabs[0].url = "https://example.org/";
+  await p.go();
+  assert.deepEqual(p.moved.map(([id]) => id), [2]);
+  assert.match(p.moved[0][1], /site=reddit\.com%2Fr%2F2#https:\/\/www\.reddit\.com\/r\/2$/);
 });

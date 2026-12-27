@@ -105,7 +105,7 @@
     handle(await send(msg));
   }
 
-  async function handle(v) {
+  async function handle(v, paused = false) {
     if (!v || stopped) return;
     if (v.engine) {
       // One of xrnrule's own pages (its page, the block page it serves): nothing to say or draw.
@@ -119,7 +119,13 @@
       // What it plays stops meanwhile. Plan #26: grey for 3 s first.
       clearTimeout(deadline);
       for (const m of document.querySelectorAll("video, audio")) m.pause();
-      await pauseBeforeLeave(X.BLOCK_PAUSE_MS);
+      if (!paused) {
+        await pauseBeforeLeave(X.BLOCK_PAUSE_MS);
+        // The page may have gone on to an address that isn't blocked (a site that navigates
+        // without loading), or the block has opened: asked again about where it is now.
+        const now = await send({ type: "beat", host: X.locationOf(location.href), focused: inFront(), playing: false });
+        if (now) return handle(now, true);
+      }
       location.replace(X.blockUrl(v.page, OWN_PAGE, v.site || X.locationOf(location.href), location.href));
       return;
     }
