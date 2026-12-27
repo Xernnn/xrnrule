@@ -4,6 +4,7 @@ import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
+import com.xern.xrnrule.domain.BlockTexts
 import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
@@ -114,7 +115,7 @@ fun main() = runBlocking {
                     notifier.notify("${it.name} locks again soon", "In ${effect.remainingMs / 1000} seconds.")
                 }
                 is Effect.TamperDetected -> notifier.notify("Unlock ended", "The clock was changed, so ${name(effect.blockId)} is blocked again.", urgent = true)
-                is Effect.RedeemRejected -> notifier.notify("Can't open ${name(effect.blockId)}", "Today's unlock time is used up.")
+                is Effect.RedeemRejected -> notifier.notify("Can't open ${name(effect.blockId)}", BlockTexts.refusal(effect.reason))
                 else -> Unit
             }
         }

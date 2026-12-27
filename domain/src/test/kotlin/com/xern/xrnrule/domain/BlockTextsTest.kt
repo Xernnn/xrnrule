@@ -340,4 +340,22 @@ class BlockTextsTest {
         val used = earned.copy(unlockLog = mapOf("x@1" to 15 * 60_000L), dailyUsageEpochDay = clock.epochDay())
         assertEquals("Done · not enough unlock time left today", BlockTexts.headline(engine, used, used.block("c")!!, clock).text)
     }
+
+    // A block still asking for its habit came first in the list, so the block screen said "finish
+    // your habits first" and offered no way to open the one that was ready.
+    @Test
+    fun theBlockScreenSpeaksForTheOneThatCanOpen() {
+        val clock = FakeClock()
+        val target = Target(site = "a.example")
+        val asking = checklistBlock("asking").copy(targetPackages = emptySet(), targetSites = setOf("a.example"))
+        val ready = asking.copy(id = "ready", state = BlockState.EARNED)
+        fun world(vararg b: Block) = buildWorld(b.toList(), clock = clock)
+            .copy(credits = mapOf("ready" to EarnedCredit("ready", clock.nowMonotonicMs(), clock.nowWallMs(), clock.nowWallMs() + 3_600_000, 300_000)))
+        fun leads(w: World) = BlockTexts.leading(engine, w, w.blocks, clock, target)?.id
+        assertEquals("ready", leads(world(asking, ready)))
+        // Its unlock doesn't open the other's hold (a whole-site rule beside one on everything, I6): the habit still to do leads.
+        assertEquals("asking", leads(world(ready, asking.copy(targetSites = emptySet(), everything = true))))
+        // Nor can one open with the day's unlock time spent.
+        assertEquals("asking", leads(world(asking, ready).copy(unlockLog = mapOf("x@1" to 60 * 60_000L), dailyUsageEpochDay = clock.epochDay())))
+    }
 }

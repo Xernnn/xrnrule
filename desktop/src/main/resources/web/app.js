@@ -81,14 +81,20 @@ function openLinked() {
 
 // ---- data ----------------------------------------------------------------------------------
 
+/** The daemon's answer, or {error, away} when there was none: whatever was pressed says so. */
 async function post(path, body) {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Xrnrule": "1" },
-    body: JSON.stringify(body),
-    keepalive: true,
-  });
-  return res.json().catch(() => ({}));
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Xrnrule": "1" },
+      body: JSON.stringify(body),
+      keepalive: true,
+    });
+    const answer = await res.json().catch(() => ({}));
+    return res.ok || answer.error ? answer : { error: `xrnrule answered ${res.status}` };
+  } catch {
+    return { error: "xrnrule isn't answering", away: true };
+  }
 }
 
 /**
@@ -107,6 +113,7 @@ async function refresh() {
   try {
     const subject = onBlockPage ? `?${new URLSearchParams(blockedApp ? { app: blockedApp } : { site: blockedSite ?? "" })}` : "";
     const res = await fetch(`/api/state${subject}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`${res.status}`); // its error isn't a state to draw
     state = await res.json();
     clockOffset = state.nowWall - Date.now();
     failed = false;
@@ -120,7 +127,7 @@ async function refresh() {
 async function act(body) {
   const result = await post("/api/event", body);
   if (result.token) startGuard(result.token, result.waitMs, "Starting the break");
-  else if (result.error) message = result.error;
+  else message = result.error ?? "";
   refresh();
 }
 
@@ -131,10 +138,17 @@ function startGuard(token, waitMs, label, close = true) {
 
 async function tickGuard() {
   if (!guard || Date.now() < guard.until) return;
-  const { token, label, close } = guard;
+  const waited = guard;
+  const { token, label, close } = waited;
   guard = null;
   showWait();
   const result = await post("/api/confirm", { token });
+  // Not heard: the wait is served, so it's asked again with the next second, until Cancel.
+  if (result.away) {
+    guard = waited;
+    message = result.error;
+    return render();
+  }
   // Something else loosened it meanwhile: this one waits its longer turn out (I62).
   if (result.waitMs) return startGuard(token, result.waitMs, label, close);
   message = result.error ?? "";
@@ -416,7 +430,25 @@ function buyModal() {
 
 /** Off the block page: back where you came from; with nowhere to go, the tab closes or, failing that, all blocks. */
 let leaving = null;
+const LEFT_KEY = "xrnrule.left";
+/**
+ * Back from the block page can land on an earlier page of the same site, which comes straight here
+ * again: one press for each page read there. Within [LEFT_MS] of the press it goes on back by itself.
+ */
+const LEFT_MS = 6000;
+function stillLeaving() {
+  try {
+    const left = JSON.parse(sessionStorage.getItem(LEFT_KEY) ?? "null");
+    const since = Date.now() - (left?.at ?? 0);
+    return left?.site === (blockedApp ?? blockedSite) && since >= 0 && since < LEFT_MS;
+  } catch {
+    return false;
+  }
+}
 function leaveBlockPage() {
+  try {
+    sessionStorage.setItem(LEFT_KEY, JSON.stringify({ site: blockedApp ?? blockedSite, at: Date.now() }));
+  } catch {} // no storage here: one press a page
   if (history.length > 1) history.back();
   else window.close();
   leaving = setTimeout(() => location.replace("/"), 1200);
@@ -533,7 +565,7 @@ function habitBody(b) {
   if (b.state === "UNLOCKED") return []; // the headline says how long
   const out = [];
   if (b.state === "EARNED") {
-    if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.unlockUsedMs)} of today's ${min(state.dailyCapMs)} min of unlocks used · this one is ${min(b.unlockMs)}`));
+    if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.unlockCommittedMs)} of today's ${min(state.dailyCapMs)} min of unlocks used · this one is ${min(b.earnedMs ?? b.unlockMs)}`));
     else if (b.redeemRejection === "HELD") out.push(h("div", { class: "pill" }, "Done · opens once it's no longer blocked")); // I44: opening now would open nothing
   }
   const armed = b.state === "ARMED";
@@ -583,9 +615,10 @@ function strictBody(b) {
  * again once a lockdown is over. Null for every other block: the state shows instead.
  */
 function sideAction(b) {
+  if (onBlockPage && state.subject?.ready === b.id && !(b.bank && b.bankSaveMs > 0)) return null; // the page's own button
   if (b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection) {
-    const open = h("button", { class: "btn primary act", type: "button", "data-key": `redeem:${b.id}`, title: `Open for ${min(b.unlockMs)} min`, onclick: () => act({ type: "redeem", blockId: b.id }) },
-      icon("lockOpen"), `Open ${min(b.unlockMs)} min`);
+    const open = h("button", { class: "btn primary act", type: "button", "data-key": `redeem:${b.id}`, title: `Open for ${min(b.earnedMs ?? b.unlockMs)} min`, onclick: () => act({ type: "redeem", blockId: b.id }) },
+      icon("lockOpen"), `Open ${min(b.earnedMs ?? b.unlockMs)} min`);
     // I74: Save beside Open when the block banks for the weekend.
     if (b.bank && b.bankSaveMs > 0) {
       return h("div", { class: "acts" },
@@ -687,7 +720,7 @@ function blockCard(b) {
       editable ? h("button", { class: "open", type: "button", "data-key": `open:${b.id}`, title: "Edit", onclick: () => openForm(b) }, head) : h("div", { class: "open" }, head),
       h("div", { class: "side" },
         sideAction(b) ?? statePill(cls, b.headline.text),
-        b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection && b.unlockCost && h("span", { class: "cost" }, b.unlockCost),
+        b.mode === "HABIT" && b.state === "EARNED" && !b.redeemRejection && !onBlockPage && b.unlockCost && h("span", { class: "cost" }, b.unlockCost),
         editable && h("div", { class: "tools" },
           lockChoices(b, Date.now() + clockOffset).length > 0 && h("button", { class: "round small edit", type: "button", "data-key": `lock:${b.id}`, title: "Lock", "aria-label": `Lock ${b.name}`, onclick: () => openLock(b) }, icon("lockClock")),
           h("button", { class: "round small edit", type: "button", "data-key": `edit:${b.id}`, title: "Edit", "aria-label": `Edit ${b.name}`, onclick: () => openForm(b) }, icon("edit")),
@@ -956,22 +989,55 @@ async function openForm(b, fill = null, replaces = null, copies = null) {
       apps: new Set(fill?.app ? [fill.app] : []), phone: new Set(), sitesText: fill?.site ?? "", exceptText: "", filter: "", error: "",
     };
   formNode = null;
+  form.opened = formSnapshot();
+  if (window.history?.state?.form === undefined && window.history?.pushState) history.pushState({ form: true }, "");
   window.scrollTo(0, 0);
   render();
   const loads = [];
   if (!apps) loads.push(fetch("/api/apps").then((r) => r.json()).then((list) => (apps = list)));
-  if (!habits && state?.syncConfigured) loads.push(fetch("/api/habits").then((r) => r.json()).then((list) => (habits = list)).catch(() => (habits = { error: "Can't list your habits." })));
+  if ((!habits || habits.error) && state?.syncConfigured) loads.push(fetch("/api/habits").then((r) => r.json()).then((list) => (habits = list)).catch(() => (habits = { error: "Can't list your habits." })));
   if (!historyData) loads.push(loadHistory()); // the phone's apps, by the names it gave them
   await Promise.allSettled(loads);
-  if (form && fill?.app && form.data.name === fill.app) form.data.name = appName(fill.app); // its name came with the list
-  if (form) rebuildForm();
+  if (!form) return;
+  if (fill?.app && form.data.name === fill.app) { // its name came with the list
+    const untouched = !formChanged();
+    form.data.name = appName(fill.app);
+    if (untouched) form.opened = formSnapshot();
+  }
+  rebuildForm();
 }
 
-function closeForm() {
+/** What the form would save, as text: whether anything was changed since it opened. */
+const formSnapshot = () => JSON.stringify(
+  [form.data, form.apps, form.phone, form.sitesText, form.exceptText],
+  (key, value) => (/^(appsOf|more[A-Z]\w*)$/.test(key) ? undefined : value?.size != null && value[Symbol.iterator] ? [...value] : value),
+);
+const formChanged = () => form?.opened != null && form.opened !== formSnapshot();
+
+function dropForm() {
   form = null;
   formNode = null;
   render();
 }
+
+function closeForm() {
+  dropForm();
+  if (window.history?.state?.form) history.back(); // its own entry, so the browser's Back closes it too
+}
+
+/** Off the form without saving: asked first when something was changed. False: it stays open. */
+function leaveForm() {
+  if (formChanged() && !confirm("Leave without saving?")) return false;
+  cancelGuard();
+  message = "";
+  return true;
+}
+
+window.addEventListener("popstate", () => {
+  if (!form || window.history?.state?.form) return;
+  if (leaveForm()) dropForm();
+  else history.pushState({ form: true }, "");
+});
 
 /** Whether the form can change a block's kind: any being edited but a lockdown, which stays one. */
 const reshapes = () => !!form.blockId && form.data.mode !== "LOCKDOWN";
@@ -1040,9 +1106,19 @@ function formView(b) {
 function rebuildForm() {
   if (!form) return;
   const old = formNode;
+  // Its lists can come while a name is being typed: the new page's same field goes on from there.
+  const typed = 'textarea, input:not([type="checkbox"])';
+  const at = old ? [...old.querySelectorAll(typed)].indexOf(document.activeElement) : -1;
+  const was = at >= 0 ? document.activeElement : null;
   formNode = null;
   if (old?.isConnected) old.replaceWith(formView(formBlock()));
   else render();
+  const now = was && formNode?.querySelectorAll(typed)[at];
+  if (!now || now.placeholder !== was.placeholder || now.type !== was.type) return;
+  now.focus({ preventScroll: true });
+  try {
+    now.setSelectionRange(was.selectionStart, was.selectionEnd);
+  } catch {} // a number has no selection
 }
 
 function buildForm(b) {
@@ -1088,7 +1164,7 @@ function buildForm(b) {
   };
   drawList();
   const everythingCheck = h("label", { class: "check" }, h("span", {}, "Everything except a list"),
-    h("input", { type: "checkbox", class: "switch", checked: !!d.everything, onchange: (e) => { d.everything = e.target.checked; if (d.everything) { form.apps = new Set(); form.sitesText = ""; drawCaps(); } rebuildForm(); } }));
+    h("input", { type: "checkbox", class: "switch", checked: !!d.everything, onchange: (e) => { d.everything = e.target.checked; rebuildForm(); } }));
   const targetsGroup = group("What to block",
     everythingCheck,
     !d.everything && seg("appsOf", [["PHONE", `Phone apps${form.phone.size ? ` · ${form.phone.size}` : ""}`], ["LAPTOP", `Laptop apps${form.apps.size ? ` · ${form.apps.size}` : ""}`]]),
@@ -1133,7 +1209,7 @@ function buildForm(b) {
   // I64: minutes of their own for some of what's picked above. Drawn again when that changes.
   const capsBox = h("div", { class: "caps" });
   const drawCaps = () => {
-    const picked = [
+    const picked = d.everything ? [] : [
       ...[...form.apps].map((id) => `desk:${id}`),
       ...form.sitesText.split(/[\s,]+/).filter(Boolean).map((x) => `site:${x}`),
       ...[...form.phone].map((p) => `app:${p}`),
@@ -1275,7 +1351,7 @@ function buildForm(b) {
 
   const waysSet = reshapes() && mode !== "HABIT" && group("How it unlocks", ways());
 
-  const leave = () => { cancelGuard(); message = ""; closeForm(); };
+  const leave = () => { if (leaveForm()) closeForm(); };
   // An error is about what was sent: it goes as soon as something changes.
   return h("div", { class: "subpage", "data-block": form.blockId ?? "" },
     h("div", { class: "form-notice" }),
@@ -1314,7 +1390,9 @@ function itemRows(b) {
 
 function showFormError(text) {
   form.error = text;
-  formNode?.querySelector(".error")?.replaceChildren(text);
+  const box = formNode?.querySelector(".error");
+  box?.replaceChildren(text);
+  if (text) box?.scrollIntoView({ block: "center" }); // Save is at the top too, a page away from it
 }
 
 async function submitForm() {
@@ -1712,7 +1790,7 @@ function blocksView() {
       phoneSeen != null && h("span", { class: "checkins" }, checkIn("Phone", phoneSeen)),
       h("span", { class: "spacer" }),
       h("div", { class: "today" },
-        h("div", { class: "figure" }, h("b", {}, `${min(state.unlockUsedMs)} / ${min(state.dailyCapMs)} min`), h("span", {}, "Unlocked today")),
+        h("div", { class: "figure" }, h("b", {}, `${min(state.unlockCommittedMs)} / ${min(state.dailyCapMs)} min`), h("span", {}, "Unlocked today")),
         combinable && h("button", { class: "btn ghost", type: "button", "data-key": "combine", onclick: () => pickToCombine(true) }, "Combine"),
         breakButton,
         h("button", { class: "round", type: "button", "data-key": "new", title: "New block", "aria-label": "New block", onclick: () => openForm(null) }, icon("add")))),
@@ -1755,14 +1833,27 @@ const comingCard = (c) => h("section", { class: "card bcard off", "data-block": 
   h("div", { class: "head" }, h("div", { class: "open" }, h("div", { class: "name" }, h("h3", {}, h("span", {}, c.name)), h("div", { class: "headline idle" }, `Starts ${c.at}`))),
     h("div", { class: "side" }, h("button", { class: "btn ghost act", type: "button", "data-key": `drop:${c.id}`, onclick: () => keepAsItIs(c.id) }, "Don't add it"))));
 
+/**
+ * [b] as it holds this site: a block open as a whole can hold one site by the site's own minutes,
+ * and only the subject's reasons know that.
+ */
+function asHeldHere(b, sub) {
+  const reason = sub?.reasons?.[b.id] ?? b.reason;
+  return reason === b.reason ? b : { ...b, reason, headline: { text: reason === "HABIT" ? "Time's up · do the habit to open it" : "Time's up here", tone: "BLOCKED" } };
+}
+
 function blockPageView() {
   const sub = state.subject;
   const still = sub ? sub.blocked : blockedApp ? state.blockedApps.includes(blockedApp) : siteBlocked(blockedSite ?? "");
   // Only what's holding this: a block over the same site that's open has nothing to say here.
-  let blocks = state.blocks.filter((b) => sub?.blockers.includes(b.id));
+  let blocks = state.blocks.filter((b) => sub?.blockers.includes(b.id)).map((b) => asHeldHere(b, sub));
   if (!historyLoading && Date.now() - historyAt > 60_000) loadHistory();
   const tries = Math.max(0, ...blocks.map((b) => blockDays()?.get(b.id)?.tries ?? 0));
   const what = blockedApp ? appName(blockedApp) : blockedSite;
+  if (still && stillLeaving()) {
+    leaveBlockPage();
+    return null;
+  }
   if (!still && backHere(backUrl, blockedSite) && mayReturn(backUrl)) {
     location.replace(backUrl);
     return null;
@@ -1772,14 +1863,16 @@ function blockPageView() {
   // time, when it's back and why.
   const lead = still && !sub?.opening && !sub?.back && blocks.find((b) => b.reason === "HABIT" && b.state === "ARMED");
   const words = lead && unlockWords(lead, what);
+  // Its habits are done and it can open: opening it is the page's one thing.
+  const ready = still && !sub?.opening && blocks.find((b) => b.id === sub?.ready);
   const host = (blockedSite ?? "").split("/")[0].toLowerCase();
   const named = blocks.flatMap((b) => b.shownSites).find((x) => siteMatches(host, x.split("/")[0]));
   const key = blockedApp ? deskKey(blockedApp) : siteKey(named ?? host);
   const hero = h("section", { class: "hero" + (still ? "" : " open") },
     h("div", { class: "pic" }, logo(key, 96)),
-    h("h2", {}, sub?.opening ? `${what} is opening` : words ? words.title : still ? `${what} is blocked` : `${what} is open`),
+    h("h2", {}, sub?.opening ? `${what} is opening` : ready ? `${what} is ready to open` : words ? words.title : still ? `${what} is blocked` : `${what} is open`),
     still && sub?.back && h("div", { class: "back" }, sub.back),
-    still && (words ? words.left && h("p", {}, words.left) : sub?.why && h("p", {}, sub.why)),
+    still && !ready && (words ? words.left && h("p", {}, words.left) : sub?.why && h("p", {}, sub.why)),
     still && tries > 1 && h("p", { class: "tries" }, `${tries} tries today`));
   const buyable = still && sub && !sub.overrideRejection && !sub.overrideReadyAtWall;
   // One better thing: cards due, else the next open habit (plan #25).
@@ -1787,7 +1880,9 @@ function blockPageView() {
     ? h("a", { class: "btn outline", href: state.better.href || (state.learnUrl ? `${state.learnUrl}#review` : "#"), target: "_blank", "data-key": "better" }, icon("task"), state.better.label)
     : h("button", { class: "btn outline", type: "button", "data-key": "better", onclick: () => state.better.habitId && act({ type: "focus", habitId: state.better.habitId }) }, icon("task"), state.better.label));
   const way = still && h("section", { class: "way" },
-    h("button", { class: "btn big leave", type: "button", "data-key": "leave", onclick: leaveBlockPage }, blockedApp ? "Close" : "Back"),
+    ready && h("button", { class: "btn big leave", type: "button", "data-key": `redeem:${ready.id}`, onclick: () => act({ type: "redeem", blockId: ready.id }) }, icon("lockOpen"), `Open ${min(ready.earnedMs ?? ready.unlockMs)} min`),
+    ready?.unlockCost && h("p", { class: "rule" }, ready.unlockCost),
+    h("button", { class: ready ? "btn outline" : "btn big leave", type: "button", "data-key": "leave", onclick: leaveBlockPage }, blockedApp ? "Close" : "Back"),
     better,
     buyable && h("button", { class: "quiet", type: "button", "data-key": "buy", onclick: () => buy("begin") }, `Take ${min(state.settings.grantMs)} more minutes`),
     sub?.overrideRejection === "NONE_LEFT" && h("p", { class: "rule" }, "None left to buy today"));
@@ -1823,7 +1918,7 @@ function header() {
 
 function goTo(id) {
   if (form) {
-    cancelGuard();
+    if (!leaveForm()) return;
     form = null;
     formNode = null;
   }

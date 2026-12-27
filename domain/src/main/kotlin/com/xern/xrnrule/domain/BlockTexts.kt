@@ -304,7 +304,23 @@ object BlockTexts {
     fun leading(engine: BlockEngine, world: World, blockers: List<Block>, clock: Clock, target: Target? = null): Block? =
         blockers.filter { engine.blockReason(world, it, clock, target).let { why -> why != null && why != BlockReason.HABIT } }
             .maxByOrNull { freeAtWall(engine, world, it, clock, target) ?: Long.MAX_VALUE }
-            ?: blockers.firstOrNull { it.mode == BlockMode.HABIT && it.state != BlockState.UNLOCKED }
+            ?: blockers.filter { it.mode == BlockMode.HABIT && it.state != BlockState.UNLOCKED }.let { shut ->
+                // One that can open now, and with it every other (I6), before one still asking for its habit.
+                shut.firstOrNull { b -> engine.redeemRejection(world, b.id, clock) == null && shut.all { it.id == b.id || opensAlso(world, b, it, target) } }
+                    ?: shut.firstOrNull { it.state == BlockState.ARMED }
+                    ?: shut.firstOrNull()
+            }
+
+    /** I6: whether [b]'s unlock opens [other]'s hold on [target] too. */
+    private fun opensAlso(world: World, b: Block, other: Block, target: Target?): Boolean =
+        target != null && world.opensFor(other, b, target)
+
+    /** Why an unlock was refused, for whoever pressed it. */
+    fun refusal(reason: RejectReason): String = when (reason) {
+        RejectReason.CAP_REACHED -> "There isn't enough unlock time left today."
+        RejectReason.HELD -> "It's still blocked by its hours or its limit."
+        RejectReason.NOT_EARNED -> "That unlock is gone: do its habits again."
+    }
 
     /** When a block's hours next begin, from the windows themselves: this runs on every redraw of a card. */
     fun nextHoursAtWall(block: Block, clock: Clock): Long? =

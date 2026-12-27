@@ -17,6 +17,7 @@ import com.xern.xrnrule.domain.EnforcementTier
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.HabitEntry
+import com.xern.xrnrule.domain.HabitKind
 import com.xern.xrnrule.domain.Icons
 import com.xern.xrnrule.domain.LinkedDay
 import com.xern.xrnrule.domain.Schedule
@@ -309,6 +310,10 @@ class LocalServer(
             // A break lifts blocks: it waits like any loosening (contract §2.3, I25), though no longer for being the third.
             "pause" -> return guarded({ GUARD_MS }) { store.dispatchAndGet(BlockEvent.StartPause()) }
             else -> return """{"error":"unknown event"}"""
+        }
+        // Said on the page that asked, not only in a notification.
+        if (event is BlockEvent.Redeem) {
+            store.engine.redeemRejection(store.world.value, blockId, store.clock)?.let { return error(BlockTexts.refusal(it)) }
         }
         runBlocking { store.dispatchAndGet(event) }
         return "{}"
@@ -660,6 +665,8 @@ class LocalServer(
         val requiredItems: Long,
         val combineOr: Boolean,
         val unlockMs: Long,
+        /** What the unlock earned opens: set when it was earned, so an edit since is for the next one. */
+        val earnedMs: Long? = null,
         /** I42: BOTH, PHONE or LAPTOP. A phone-only block shows how it stands on the phone. */
         val devices: String,
         val selfPaced: Boolean,
@@ -770,6 +777,10 @@ class LocalServer(
         val why: String? = null,
         /** I53: it's only pausing before it opens by itself. */
         val opening: Boolean = false,
+        /** Each blocker's reason for this app or site itself: its own minutes (I60) can hold it while the block as a whole is open. */
+        val reasons: Map<String, String> = emptyMap(),
+        /** The blocker that is earned and can open now, when it's the one the page speaks for. */
+        val ready: String? = null,
     )
 
     @Serializable
@@ -803,6 +814,8 @@ class LocalServer(
         /** Set when the phone has stopped reaching the server. */
         val phoneQuiet: String?,
         val unlockUsedMs: Long,
+        /** I9: with every open unlock at its full length, which is what the next one is measured against. */
+        val unlockCommittedMs: Long,
         val dailyCapMs: Long,
         /** I40: emergency unlocks left, on every device together; the lock dialog shows it. */
         val emergencyLeft: Int = Defaults.EMERGENCY_UNLOCKS,
@@ -855,6 +868,7 @@ class LocalServer(
         val clock = store.clock
         val blocks = world.blocks.map { b -> uiBlock(world, b) }
         val appIds = world.blocks.flatMap { it.targetDesktopApps }.toSet()
+        val subject = if (app == null && site == null) null else subject(world, app, site?.let(Sites::normalizeTarget))
         return UiState(
             nowWall = clock.nowWallMs(),
             blocks = blocks,
@@ -863,6 +877,7 @@ class LocalServer(
             breakLifts = world.blocks.any { engine.pausable(it, clock) },
             phoneQuiet = shared.phoneQuietMs()?.let(PhoneWatch::text),
             unlockUsedMs = engine.unlockUsedTodayMs(world, clock),
+            unlockCommittedMs = engine.unlockCommittedMs(world, clock),
             dailyCapMs = world.settings.dailyCapMs,
             emergencyLeft = BlockEdits.emergencyLeft(world),
             sync = shared.status.value,
@@ -893,13 +908,13 @@ class LocalServer(
                     it.loosenNextDay, world.pendingSettings?.let { p -> BlockTexts.dayTime(p.dueWall, clock) },
                 )
             },
-            subject = if (app == null && site == null) null else subject(world, app, site?.let(Sites::normalizeTarget)),
+            subject = subject,
             clockNote = (clock as? ClockGuard)?.note(),
             coming = world.pendingEdits.mapNotNull { (id, p) ->
                 p.after?.takeIf { p.before == null && world.block(id) == null }?.let { UiComing(id, it.name, BlockTexts.dayTime(p.dueWall, clock)) }
             },
             cardsLeft = outside?.cards?.left(clock.nowMonotonicMs()),
-            better = better(world, outside?.cards?.left(clock.nowMonotonicMs())),
+            better = better(world, outside?.cards?.left(clock.nowMonotonicMs()), subject?.blockers.orEmpty()),
             learnUrl = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn" },
         )
     }
@@ -928,16 +943,20 @@ class LocalServer(
         return """{"held":${ids.size},"untilWall":$until}"""
     }
 
-    /** Cards due, else the next habit that could open something on the block page. */
-    private fun better(world: World, cards: Int?): UiBetter? {
+    /**
+     * Cards due, else the next timer habit that could open something: only a timer can be started
+     * from a button (I37). Those of the blocks holding this page ([holding]) come first.
+     */
+    private fun better(world: World, cards: Int?, holding: List<String>): UiBetter? {
         if (cards != null && cards > 0) {
             val href = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn#review" }
             return UiBetter("cards", if (cards == 1) "1 card left" else "$cards cards left", href = href)
         }
         val habit = world.blocks.asSequence()
             .filter { it.mode == BlockMode.HABIT && it.inForce && world.appliesHere(it) && it.state == BlockState.ARMED }
+            .sortedBy { it.id !in holding }
             .flatMap { world.items(it.id) }
-            .mapNotNull { item -> item.habitId?.let(world::habit)?.takeIf { !item.done }?.let { item to it } }
+            .mapNotNull { item -> item.habitId?.let(world::habit)?.takeIf { !item.done && it.kind == HabitKind.TIMER }?.let { item to it } }
             .firstOrNull()
             ?: return null
         return UiBetter("habit", habit.second.name, habitId = habit.second.id)
@@ -957,6 +976,8 @@ class LocalServer(
             overrideReadyAtWall = pending?.let { it.sinceWall + world.settings.overrideWaitMs },
             back = back?.at,
             why = BlockTexts.why(store.engine, world, back, lead, store.clock),
+            reasons = blockers.mapNotNull { b -> store.engine.blockReason(world, b, store.clock, target)?.let { b.id to it.name } }.toMap(),
+            ready = lead?.id?.takeIf { back == null && store.engine.redeemRejection(world, it, store.clock) == null },
             opening = lead != null && store.engine.blockReason(world, lead, store.clock, target) == BlockReason.WAIT,
         )
     }
@@ -1001,6 +1022,7 @@ class LocalServer(
             requiredItems = if (b.trigger.type == TriggerType.CHECKLIST) b.trigger.requiredAmount else Defaults.ALL_ITEMS,
             combineOr = b.trigger.combineMode.name == "OR",
             unlockMs = b.reward.unlockDurationMs,
+            earnedMs = world.credits[b.id]?.amountMs?.takeIf { b.state == BlockState.EARNED },
             devices = b.devices.name,
             selfPaced = b.selfPaced,
             lockdownRemainingMs = engine.lockdownRemainingMs(world, b.id, clock),
