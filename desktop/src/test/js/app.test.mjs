@@ -30,7 +30,7 @@ function load(href, window = {}) {
     URLSearchParams,
     Intl,
   };
-  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v), post, formChanged, formSnapshot, blockedAt: () => blockedSite, asHeldHere });", page);
+  vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v), post, formChanged, formSnapshot, blockedAt: () => blockedSite, asHeldHere, todayTiles, withState: (v) => (state = v) });", page);
   return page;
 }
 
@@ -243,4 +243,24 @@ test("a block open as a whole says on a site's block page that the site's own mi
   assert.equal(asHeldHere(b, { reasons: { b: "HABIT" } }).headline.text, "Time's up · do the habit to open it");
   assert.equal(asHeldHere(b, { reasons: { b: "LIMIT" } }).headline.tone, "BLOCKED");
   assert.equal(asHeldHere(b, null), b);
+});
+
+test("the block page's tiles carry what's left in each app, a tick at none, and nothing for an app that isn't there", () => {
+  class Node {
+    constructor(tag) { Object.assign(this, { tag, attrs: {}, children: [], style: {} }); }
+    append(c) { this.children.push(c); }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener() {}
+  }
+  const page = load("http://127.0.0.1:47321/block?site=x.com");
+  page.Node = Node;
+  Object.assign(page.document, { createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag), createTextNode: (t) => t });
+  const tiles = (state) => {
+    page.withState(state);
+    return (page.todayTiles() || { children: [] }).children.map((a) => [a.attrs.href, a.children[0].attrs.src, a.children[1].tag === "b" ? a.children[1].children[0] : a.children[1].tag]);
+  };
+  const urls = { reviewUrl: "https://home.example/xrnlrn#review", habitsUrl: "https://home.example/xrnloop/" };
+  assert.deepEqual(tiles({ ...urls, cardsLeft: 24, habitsLeft: 0 }), [[urls.reviewUrl, "/xrnlrn.svg", "24"], [urls.habitsUrl, "/xrnloop.svg", "svg"]]);
+  assert.deepEqual(tiles({ ...urls, cardsLeft: null, habitsLeft: 3 }), [[urls.habitsUrl, "/xrnloop.svg", "3"]]);
+  assert.deepEqual(tiles({ cardsLeft: 24, habitsLeft: 3 }), [], "no server set: nowhere to go");
 });

@@ -145,6 +145,9 @@ The screen says why, when it opens, and what's left to do. The ways through:
 The wait, the sentence, the minutes and the times a day are yours to set in **Settings → Unlocks**.
 Bought minutes don't get past a lockdown, a lock, a hardcore block or a forced break.
 
+Two tiles by the way out show what's left today: cards in xrnlrn and habits in xrnloop, a tick once
+there's nothing left. Each opens its app; neither unlocks anything by itself.
+
 On the laptop a blocked app closes and a page opens in the browser saying why. A blocked site turns
 into that page, and goes back to where you were once it's open.
 

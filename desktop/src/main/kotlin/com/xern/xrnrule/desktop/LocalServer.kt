@@ -759,10 +759,6 @@ class LocalServer(
     @Serializable
     data class UiLeft(val ms: Long, val kind: String)
 
-    /** One better thing on the block page: cards due, else the next open habit. */
-    @Serializable
-    data class UiBetter(val kind: String, val label: String, val href: String? = null, val habitId: String? = null)
-
     @Serializable
     data class UiPending(val at: String, val deletes: Boolean, val turnsOff: Boolean = false)
 
@@ -867,12 +863,11 @@ class LocalServer(
         /** This daemon's version, and the checkout it was built from. */
         val version: String? = DAEMON_VERSION,
         val build: String? = DAEMON_BUILD,
-        /** Cards still to do today, when last heard. */
+        /** The block page's two tiles: cards still to do today in xrnlrn, when last heard, and habits in xrnloop. */
         val cardsLeft: Int? = null,
-        /** One better thing on the block page (cards, else a habit). */
-        val better: UiBetter? = null,
-        /** Where the learn page is, for the cards button (`#review`). */
-        val learnUrl: String? = null,
+        val habitsLeft: Int? = null,
+        /** xrnlrn's review, which its tile opens; xrnloop's opens [habitsUrl]. */
+        val reviewUrl: String? = null,
     )
 
     private fun view(app: String? = null, site: String? = null): UiState {
@@ -928,8 +923,8 @@ class LocalServer(
                 p.after?.takeIf { p.before == null && world.block(id) == null }?.let { UiComing(id, it.name, BlockTexts.dayTime(p.dueWall, clock)) }
             },
             cardsLeft = outside?.cards?.left(clock.nowMonotonicMs()),
-            better = better(world, outside?.cards?.left(clock.nowMonotonicMs()), subject?.blockers.orEmpty()),
-            learnUrl = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn" },
+            habitsLeft = engine.habitsLeft(world, clock),
+            reviewUrl = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn#review" },
         )
     }
 
@@ -955,25 +950,6 @@ class LocalServer(
         val ids = world.blocks.filter { it.inForce && world.appliesHere(it) && world.locksOnLaptop(it) }.map { it.id }
         for (id in ids) runBlocking { store.dispatchAndGet(BlockEvent.StartLockdown(id, until)) }
         return """{"held":${ids.size},"untilWall":$until}"""
-    }
-
-    /**
-     * Cards due, else the next timer habit that could open something: only a timer can be started
-     * from a button (I37). Those of the blocks holding this page ([holding]) come first.
-     */
-    private fun better(world: World, cards: Int?, holding: List<String>): UiBetter? {
-        if (cards != null && cards > 0) {
-            val href = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn#review" }
-            return UiBetter("cards", if (cards == 1) "Review 1 card" else "Review $cards cards", href = href)
-        }
-        val habit = world.blocks.asSequence()
-            .filter { it.mode == BlockMode.HABIT && it.inForce && world.appliesHere(it) && it.state == BlockState.ARMED }
-            .sortedBy { it.id !in holding }
-            .flatMap { world.items(it.id) }
-            .mapNotNull { item -> item.habitId?.let(world::habit)?.takeIf { !item.done && it.kind == HabitKind.TIMER }?.let { item to it } }
-            .firstOrNull()
-            ?: return null
-        return UiBetter("habit", habit.second.name, habitId = habit.second.id)
     }
 
     private fun subject(world: World, app: String?, site: String?): UiSubject {

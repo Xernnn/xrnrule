@@ -149,6 +149,13 @@
 /* One big white button, as Habits First's Close. */
 .way { display: grid; justify-items: center; gap: 8px; }
 .way .btn.leave { width: min(360px, 100%); min-height: 52px; background: var(--text); color: var(--bg); font-size: 16px; }
+/* What's still to do today: each app's own tile and its number. */
+.today { display: flex; justify-content: center; gap: 12px; width: min(360px, 100%); margin: 8px 0 4px; }
+.today a { flex: 0 1 50%; display: flex; align-items: center; justify-content: center; gap: 14px; height: 68px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.today img { width: 38px; height: 38px; display: block; }
+.today b { font-size: 26px; font-weight: 600; line-height: 1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.today .icon { width: 28px; height: 28px; color: var(--open); }
+@media (hover: hover) { .today a:hover { background: var(--surface-2); } }
 .quiet { border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; padding: 6px; }
 .quiet:hover { color: var(--text); }
 .rule { font-size: 13px; color: var(--muted); text-align: center; margin: 0; }

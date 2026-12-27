@@ -721,6 +721,28 @@ class BlockEngine {
         return LoopRules.lastDays(habit, computed, today, count)
     }
 
+    /**
+     * The habits still to do today, as xrnloop counts them at the top of its list ("5/8" leaves 3;
+     * held to its own cases, `day-count-cases.json`): a skip is left out, and so is a day the goal
+     * covers without it. Null with no habits at all.
+     */
+    fun habitsLeft(world: World, clock: Clock): Int? {
+        val active = world.habits.filterNot { it.archived }.ifEmpty { return null }
+        val today = world.habitDay(clock)
+        return active.count { habit ->
+            if (habit.numerical) {
+                val own = world.entry(habit.id, today)?.value ?: HabitEntry.UNKNOWN
+                val amount = habitAmount(world, habit.id, today, clock)
+                // The day's share of the goal: 70 pages a week is 10 a day.
+                val days = amount.toDouble() * habit.freqDen.coerceAtLeast(1)
+                val met = if (habit.targetType == TargetType.AT_MOST) days <= habit.goal else days >= habit.goal
+                own != HabitEntry.SKIP && !(met && (own != HabitEntry.UNKNOWN || amount > 0))
+            } else {
+                checkValue(world, habit, today).let { it == HabitEntry.UNKNOWN || it == HabitEntry.NO }
+            }
+        }
+    }
+
     /** I23: how much of its habit a habit item has on its day; a check counts as 1. */
     fun itemAmount(world: World, item: ChecklistItem, clock: Clock): Long = itemAmountOn(world, item, itemDay(world, item, clock), clock)
 

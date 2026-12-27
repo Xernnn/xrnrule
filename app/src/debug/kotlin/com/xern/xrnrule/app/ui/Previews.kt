@@ -380,6 +380,29 @@ fun OpenWaitPreview() = BlockOverlayContent(
         back = { BlockTexts.Back("Opens in 7 s", "12 min left today · 3 of 5 opens left") },
         openWaitLeftMs = { 6_300 },
         overrideRejection = com.xern.xrnrule.domain.OverrideRejection.NOT_OVERRIDABLE,
+        cardsLeft = 12,
+    ),
+    onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
+)
+
+@Preview(name = "Block screen, what's left today", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun TodayLeftPreview() = BlockOverlayContent(
+    ui = OverlayShieldPort.OverlayUi(
+        subject = "YouTube", triesToday = 3, pkg = "com.google.android.youtube", isSite = false, block = limitBlock, reason = BlockReason.LIMIT, items = emptyList(),
+        back = { BlockTexts.Back("Back at 18:00", "Blocked 9:00–18:00") },
+        overrideGrantMs = 10 * MIN, cardsLeft = 24, habitsLeft = 5,
+    ),
+    onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
+)
+
+@Preview(name = "Block screen, habits first, light", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Composable
+fun HabitsFirstPreview() = BlockOverlayContent(
+    ui = OverlayShieldPort.OverlayUi(
+        subject = "Instagram", pkg = "com.instagram.android", isSite = false, block = sampleBlocks[1], reason = BlockReason.HABIT,
+        items = listOf(com.xern.xrnrule.domain.ChecklistItem("t1", "social", "Stretch", 0), com.xern.xrnrule.domain.ChecklistItem("t2", "social", "Water the plants", 1, done = true)),
+        cardsLeft = 0, habitsLeft = 128,
     ),
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
@@ -393,6 +416,7 @@ fun EarnedPreview() = BlockOverlayContent(
         reason = BlockReason.HABIT,
         items = listOf(com.xern.xrnrule.domain.ChecklistItem("t1", "social", "Stretch", 0, done = true)),
         unlockCost = BlockTexts.unlockCost(15 * MIN, 15 * MIN, 60 * MIN),
+        cardsLeft = 0, habitsLeft = 2,
     ),
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
