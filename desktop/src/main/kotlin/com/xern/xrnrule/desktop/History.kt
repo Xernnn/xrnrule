@@ -98,6 +98,7 @@ class History(
                                     put("target", s.target)
                                     put("name", s.target.substringAfter(':').let { if (s.target.startsWith("desk:")) appName(it) else it })
                                     put("averageMs", s.averageMs)
+                                    if (s.mostMs > 0) put("mostMs", s.mostMs)
                                     put("minutes", s.limitMinutes)
                                 },
                             )

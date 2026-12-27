@@ -35,7 +35,7 @@ class SuggestedTest {
     /** [days] whole days of the same use before today. */
     private fun usage(days: Int): UsageLog {
         val use = UsageLog.Day(
-            apps = mapOf("zen" to 5 * HOUR, "browser" to HOUR, "steam" to 2 * HOUR, "editor" to 5 * 60_000L),
+            apps = mapOf("zen" to 5 * HOUR, "terminal" to 6 * HOUR, "browser" to HOUR, "steam" to 2 * HOUR, "editor" to 5 * 60_000L),
             sites = mapOf("video.example.com" to 90 * 60_000L, "forum.example.com" to 40 * 60_000L),
         )
         val file = File(dir, "usage.json")
@@ -47,7 +47,7 @@ class SuggestedTest {
         return UsageLog(file, clock)
     }
 
-    private fun suggested(days: Int = 14) = Suggested(File(dir, Suggested.FILE), usage(days), clock, isBrowser = { it == "zen" })
+    private fun suggested(days: Int = 14) = Suggested(File(dir, Suggested.FILE), usage(days), clock, isBrowser = { it == "zen" }, isTool = { it == "terminal" })
 
     @Test
     fun theAppsAndSitesWithNoRuleButNeverABrowser() {

@@ -1233,7 +1233,7 @@ private fun SuggestedCard(ui: InsightsUi, onPick: (Suggestions.Suggestion) -> Un
                 WGap(12)
                 Column(Modifier.weight(1f)) {
                     Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Muted("${formatDuration(s.averageMs)} a day")
+                    Muted(if (s.mostMs > 0) "${formatDuration(s.mostMs)} in one day" else "${formatDuration(s.averageMs)} a day")
                 }
                 TextButton(onClick = { onPick(s) }) { Text(formatDuration(s.limitMinutes * 60_000)) }
                 Icon(

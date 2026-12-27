@@ -1571,7 +1571,7 @@ function suggestionsCard() {
   const open = (x) => openForm(null, x.target.startsWith("desk:") ? { app: x.target.slice(5), minutes: x.minutes } : { site: x.target.slice(5), minutes: x.minutes });
   return h("section", { class: "card suggested" }, h("div", { class: "card-head" }, h("h3", { class: "section" }, "Suggested limits")),
     list.map((x) => row({
-      ic: logo(x.target, 30), tone: "plain", label: x.name, note: `${duration(x.averageMs)} a day`,
+      ic: logo(x.target, 30), tone: "plain", label: x.name, note: x.mostMs ? `${duration(x.mostMs)} in one day` : `${duration(x.averageMs)} a day`,
       action: [
         h("button", { class: "btn outline act", type: "button", "data-key": `suggest:${x.target}`, onclick: () => open(x) }, `${x.minutes} min`),
         ract(`dismiss:${x.target}`, "close", "Dismiss", () => dismiss(x.target)),

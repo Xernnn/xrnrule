@@ -12,13 +12,15 @@ import kotlinx.serialization.builtins.serializer
 /**
  * The laptop apps and sites Insights offers a limit on ([Suggestions]), from this laptop's own
  * screen time ([UsageLog]), and the ones turned down, in a file of the daemon's own. A browser is
- * never one: its time is its sites'.
+ * never one: its time is its sites'. Nor is a tool ([DesktopApps.isTool]): most of a day in a
+ * terminal is most of a day's work, and it stood in the way of what a limit would help with.
  */
 class Suggested(
     private val file: File,
     private val usage: UsageLog?,
     private val clock: Clock,
     private val isBrowser: (String) -> Boolean = { Foreground.isBrowser(it) },
+    private val isTool: (String) -> Boolean = { DesktopApps.isTool(it) },
 ) {
     private var dismissed: Set<String> = runCatching { json.decodeFromString(SERIALIZER, file.readText()) }.getOrDefault(emptySet())
 
@@ -26,10 +28,10 @@ class Suggested(
         val days = usage?.snapshot().orEmpty().map { (day, use) ->
             LocalDate.ofEpochDay(day) to use.apps.mapKeys { "desk:${it.key}" } + use.sites.mapKeys { "site:${it.key}" }
         }.toMap()
-        val browsers = days.values.flatMap { it.keys }.filterTo(mutableSetOf()) {
-            it.startsWith("desk:") && it.removePrefix("desk:").let { app -> app == UNKNOWN_BROWSER || isBrowser(app) }
+        val never = days.values.flatMap { it.keys }.filterTo(mutableSetOf()) {
+            it.startsWith("desk:") && it.removePrefix("desk:").let { app -> app == UNKNOWN_BROWSER || isBrowser(app) || isTool(app) }
         }
-        return Suggestions.of(days, world.blocks, clock.localDate(), synchronized(this) { dismissed }, browsers)
+        return Suggestions.of(days, world.blocks, clock.localDate(), synchronized(this) { dismissed }, never)
     }
 
     /** Not again, for [target] as a suggestion names it. */

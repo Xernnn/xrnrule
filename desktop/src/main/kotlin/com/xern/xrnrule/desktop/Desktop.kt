@@ -551,7 +551,12 @@ object DesktopApps {
         @Transient val icon: String? = null,
         /** Its entry's `Categories=` has `WebBrowser`: a browser, whatever it's called (I49). */
         @Transient val browser: Boolean = false,
+        /** They name one of [TOOLS]: work's own, whose hours say nothing about a limit. */
+        @Transient val tool: Boolean = false,
     )
+
+    /** The kinds of app (`Categories=`) no limit is suggested on: a terminal, an editor, an office suite, the system's own. */
+    private val TOOLS = setOf("TerminalEmulator", "Development", "IDE", "TextEditor", "Office", "Settings", "System")
 
     private val home = System.getProperty("user.home")
     private val dirs = listOf(
@@ -597,6 +602,7 @@ object DesktopApps {
         var icon: String? = null
         var hidden = false
         var browser = false
+        var tool = false
         var type: String? = null
         for (line in lines) {
             if (line.startsWith("[")) {
@@ -612,11 +618,14 @@ object DesktopApps {
                 "Icon" -> icon = value.takeIf { it.isNotEmpty() }
                 "NoDisplay", "Hidden" -> if (value == "true") hidden = true
                 "Type" -> type = value
-                "Categories" -> browser = value.split(';').any { it.trim() == "WebBrowser" }
+                "Categories" -> value.split(';').map { it.trim() }.let { kinds ->
+                    browser = "WebBrowser" in kinds
+                    tool = kinds.any { it in TOOLS } && "Game" !in kinds
+                }
             }
         }
         if (hidden || type != "Application" || name == null) return null
-        return App(f.name.removeSuffix(".desktop"), name, wmClass, icon, browser)
+        return App(f.name.removeSuffix(".desktop"), name, wmClass, icon, browser, tool)
     }
 
     /** The id we block by: the window's `.desktop` id, else the app whose WM class it has, else the class. */
@@ -628,6 +637,9 @@ object DesktopApps {
     }
 
     fun name(id: String): String = all().firstOrNull { it.id == id }?.name ?: id
+
+    /** Whether [id] is a tool ([App.tool]), or one of Omarchy's own windows, terminals under names of their own with no entry. */
+    fun isTool(id: String): Boolean = id.startsWith("org.omarchy.") || all().any { it.id == id && it.tool }
 
     /** The icon [id]'s entry names, or null when it has no entry or names none. */
     fun iconOf(id: String): String? = all().firstOrNull { it.id == id }?.icon
