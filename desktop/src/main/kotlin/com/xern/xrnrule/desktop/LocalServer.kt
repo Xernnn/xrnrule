@@ -950,7 +950,7 @@ class LocalServer(
     private fun better(world: World, cards: Int?, holding: List<String>): UiBetter? {
         if (cards != null && cards > 0) {
             val href = config.server.takeIf { it.isNotEmpty() }?.let { "$it/xrnlrn#review" }
-            return UiBetter("cards", if (cards == 1) "1 card left" else "$cards cards left", href = href)
+            return UiBetter("cards", if (cards == 1) "Review 1 card" else "Review $cards cards", href = href)
         }
         val habit = world.blocks.asSequence()
             .filter { it.mode == BlockMode.HABIT && it.inForce && world.appliesHere(it) && it.state == BlockState.ARMED }

@@ -501,7 +501,7 @@ private fun BetterThing(
     val cards = ui.cardsLeft
     if (cards != null && cards > 0 && ui.reviewOpenable) {
         TextButton(onClick = onOpenReview, modifier = Modifier.fillMaxWidth()) {
-            Text("$cards cards", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (cards == 1) "Review 1 card" else "Review $cards cards", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
