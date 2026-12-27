@@ -459,6 +459,9 @@ object BlockForms {
         it.copy(apps = it.apps intersect block.targetPackages, desktopApps = it.desktopApps intersect block.targetDesktopApps, sites = it.sites intersect block.targetSites)
     }.filter { it.ms > 0 && it.keys.isNotEmpty() }
 
+    /** The first website typed that isn't one. */
+    private fun unreadable(form: Form): String? = (form.sites + form.exceptSites).firstOrNull { it.isNotBlank() && Sites.normalizeTarget(it) == null }
+
     /** I44: the kinds a limit and blocked hours go on; a schedule's hours are its schedule. */
     private fun takesRules(mode: BlockMode) = mode == BlockMode.HABIT || mode == BlockMode.ALLOWANCE
 
@@ -519,6 +522,8 @@ object BlockForms {
             // which is no limit at all and which BlockEdits.loosens doesn't take for a bigger one.
             minutes(form).any { it > MAX_MINUTES } ->
                 "That's more minutes than there are in a year"
+            // Said, not dropped: the site would stay open, or leave a block it was in, without a word.
+            unreadable(form) != null -> "\"${unreadable(form)}\" isn't a website"
             !hasTargets -> "Pick an app, add a website, or block everything"
             !onItsDevices -> "Nothing here is blocked on that device: add a website, or one of its apps"
             form.name.isBlank() -> "Give the block a name"
@@ -526,6 +531,7 @@ object BlockForms {
             limited(form) && form.dailyOn && form.allowanceMin <= 0 -> "Set how many minutes a day"
             limited(form) && form.rowMin > 0 && form.rowBreakMin <= 0 -> "Set how long the break is"
             limited(form) && form.caps.orEmpty().any { it.min <= 0 && it.targets.isNotEmpty() } -> "Set how many minutes each of those gets"
+            limited(form) && form.caps.orEmpty().any { it.min > 0 && it.targets.isEmpty() } -> "Pick what those minutes are for"
             usesDays(form) && form.days.isEmpty() -> "Pick at least one day"
             usesDays(form) && badTimes(windows(form)) -> "Those times don't make sense"
             usesDays(form) && windows(form).any { (_, start, end) -> start == end } -> "Start and end time can't be the same"
