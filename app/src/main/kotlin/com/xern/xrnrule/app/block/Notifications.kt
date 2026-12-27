@@ -20,6 +20,7 @@ import com.xern.xrnrule.domain.ClockKind
 import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Lapse
 import com.xern.xrnrule.domain.World
+import com.xern.xrnrule.domain.appliesHere
 import java.time.ZoneId
 
 /**
@@ -100,7 +101,11 @@ class Notifications(private val context: Context) {
             }
 
             // Nothing in the app opens it any more (71d7112): its block screen does, so the tap goes there.
-            world.blocks.firstOrNull { it.state == BlockState.EARNED }?.let { block ->
+            // Only what can open now: not a rule that's off, or held by its hours, or past today's unlock time.
+            world.blocks.firstOrNull {
+                it.state == BlockState.EARNED && engine.isBlockingAny(world, it, clock) && engine.redeemRejection(world, it.id, clock) == null &&
+                    world.appliesHere(it)
+            }?.let { block ->
                 return Status("${block.name}: habit done", "Open it from its block screen", launch = block.targetPackages.sorted())
             }
 

@@ -562,7 +562,7 @@ class BlockEngine {
 
     /** I25: a break lifts SOFT blocks only, never a lockdown the user started on purpose or a locked block (I50). */
     fun pausable(block: Block, clock: Clock): Boolean =
-        block.enforcementTier == EnforcementTier.SOFT && block.mode != BlockMode.LOCKDOWN &&
+        block.inForce && block.enforcementTier == EnforcementTier.SOFT && block.mode != BlockMode.LOCKDOWN &&
             !BlockEdits.locked(block, clock.nowWallMs())
 
     /** I9/I28: unlock time spent today; counters from an earlier day count as zero. */
