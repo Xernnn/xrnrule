@@ -330,6 +330,7 @@ object BlockTexts {
     /** Why an unlock was refused, for whoever pressed it. */
     fun refusal(reason: RejectReason): String = when (reason) {
         RejectReason.CAP_REACHED -> "There isn't enough unlock time left today."
+        RejectReason.OPEN -> "It's open already."
         RejectReason.HELD -> "It's still blocked by its hours or its limit."
         RejectReason.NOT_EARNED -> "That unlock is gone: do its habits again."
     }

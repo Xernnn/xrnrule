@@ -87,27 +87,50 @@ class BlockEngine {
     // ---- shield projection -------------------------------------------------------------
 
     /**
-     * Sites are evaluated per configured domain, like packages (I18); a domain's exceptions are
-     * the hosts every block blocking it leaves open (I31). Blocks on everything (I70) are asked
-     * about every site at once ([Sites.ALL]), and about each named domain they cover too, and
-     * each site one of their limits has minutes of its own for (I64).
+     * Sites are evaluated per configured domain, like packages (I18), each of every block covering
+     * it: one naming it, or the site it's a page or a subdomain of (I46). A domain's exceptions are
+     * what every block blocking it leaves open ([Sites.common], I31), and what an unlock opens under it (I6): a
+     * block's unlock opens its own page for the block on the whole site too, and nothing else of it.
+     * Blocks on everything (I70) are asked about every site at once ([Sites.ALL]), and about each
+     * named domain they cover too, and each site one of their limits has minutes of its own for (I64).
      */
     fun shieldPlan(world: World, clock: Clock): ShieldPlan {
         val every = world.blocks.filter { it.everything }
-        val domains = world.blocks.flatMapTo(mutableSetOf()) { it.targetSites } + every.flatMap { b -> b.caps.flatMap { it.sites } }
+        val opened = openedParts(world)
+        val domains = world.blocks.flatMapTo(mutableSetOf()) { it.targetSites } + every.flatMap { b -> b.caps.flatMap { it.sites } } + opened
         val sites = domains
-            .associateWith { site -> blockers(world, world.blocks.filter { site in it.targetSites || it.everything && it.coversSite(site) }, clock, Target(site = site)) }
+            .associateWith { site ->
+                val wider = Sites.covering(site)
+                val covering = world.blocks.filter { b ->
+                    wider.any { it in b.targetSites } && wider.none { it in b.exceptSites } || b.everything && b.coversSite(site)
+                }
+                blockers(world, covering, clock, Target(site = site))
+            }
             .filterValues { it.isNotEmpty() }
+        val free = opened - sites.keys
         val all = if (every.isEmpty()) emptyList() else blockers(world, every, clock, Target(site = Sites.ALL))
         return ShieldPlan(
             blockedPackages = blockedPackages(world, clock),
             blockedSites = sites.keys,
             siteExceptions = sites
-                .mapValues { (_, blocks) -> blocks.map { it.exceptSites }.reduce { a, b -> a intersect b } }
+                .mapValues { (site, blocks) -> blocks.map { it.exceptSites }.reduce(Sites::common) + free.filter { Sites.matches(it, site) } }
                 .filterValues { it.isNotEmpty() },
             allSites = all.isNotEmpty(),
-            allExcept = if (all.isEmpty()) emptySet() else all.map { it.exceptSites }.reduce { a, b -> a intersect b },
+            allExcept = if (all.isEmpty()) emptySet() else all.map { it.exceptSites }.reduce(Sites::common),
         )
+    }
+
+    /**
+     * The parts of sites an open unlock may free of another block (I6), each asked about by itself:
+     * what it names and what it leaves out (which stays blocked by the rest), where they meet what
+     * the other blocks name and leave out.
+     */
+    private fun openedParts(world: World): Set<String> {
+        val open = world.blocks.filter { it.state == BlockState.UNLOCKED }.flatMapTo(mutableSetOf()) { it.targetSites + it.exceptSites }
+        if (open.isEmpty()) return emptySet()
+        val named = world.blocks.flatMapTo(mutableSetOf()) { it.targetSites + it.exceptSites }
+        fun Set<String>.met() = flatMapTo(mutableSetOf()) { part -> named.mapNotNull { Sites.overlap(part, it) } }
+        return open.met().met() // twice: a third block may cut where two meet
     }
 
     /**
@@ -444,11 +467,12 @@ class BlockEngine {
      * emergency unlock gives back what's left of them.
      */
     fun overrideRemainingMs(world: World, blockId: String, clock: Clock): Long {
-        val g = world.overrides[blockId] ?: return 0
         val block = world.block(blockId)
-        if (block?.perDevice == true && g.deviceId != world.deviceId) return 0
         if (block != null && BlockEdits.locked(block, clock.nowWallMs())) return 0
-        return (g.durationMs - (clock.nowMonotonicMs() - g.startedAtMonotonic)).coerceAtLeast(0)
+        // One in [World.overrides] is a per-device block's only if bought before it was one, or by an older xrnrule.
+        val shared = world.overrides[blockId]?.takeIf { block?.perDevice != true || it.deviceId == world.deviceId }
+        val own = world.deviceOverrides[OverrideGrant.ownKey(blockId, world.deviceId)]
+        return listOfNotNull(shared, own).maxOfOrNull { it.leftMs(clock) } ?: 0
     }
 
     /** I34: overrides of this block still to be had today, across devices. */
@@ -578,12 +602,24 @@ class BlockEngine {
             world.heldSessions.values.sumOf { it.session.durationMs } // I55: open elsewhere, so it counts
 
 
+    /**
+     * I44: whether [block] asks for its habit anywhere now, so that an unlock would open something:
+     * not outside its schedule, during a break, or while its free minutes last. A block that holds
+     * on another device only is judged by what is known of it here.
+     */
+    private fun asksAnywhere(world: World, block: Block, clock: Clock): Boolean = when {
+        !block.inForce || lifted(world, block, clock) -> false
+        world.appliesHere(block) -> asksForHabit(world, block, clock) || capTargets(world, block).any { asksForHabit(world, block, clock, it) }
+        else -> asksForHabit(world, block, clock) || scheduleActive(block, clock) && (block.perDevice || block.caps.isNotEmpty())
+    }
+
     /** Why [BlockEvent.Redeem] would be refused right now, or null if it would go through (I9, I44). */
     fun redeemRejection(world: World, blockId: String, clock: Clock): RejectReason? {
         val block = world.block(blockId)
         val credit = world.credits[blockId]
         if (block?.state != BlockState.EARNED || credit == null) return RejectReason.NOT_EARNED
         if (holds(world, block, clock)) return RejectReason.HELD // it would open nothing and spend the cap
+        if (!asksAnywhere(world, block, clock)) return RejectReason.OPEN // likewise: nothing is shut
         if (unlockCommittedMs(world, clock) + credit.amountMs > world.settings.dailyCapMs) return RejectReason.CAP_REACHED
         return null
     }
@@ -1152,7 +1188,7 @@ class BlockEngine {
     fun bankOpenMs(world: World, blockId: String, clock: Clock): Long {
         val block = world.block(blockId) ?: return 0
         if (!block.bank || block.mode != BlockMode.HABIT || block.state != BlockState.ARMED || !isWeekend(clock)) return 0
-        if (holds(world, block, clock)) return 0
+        if (holds(world, block, clock) || !asksAnywhere(world, block, clock)) return 0
         val room = world.settings.dailyCapMs - unlockCommittedMs(world, clock) // I9
         return minOf(bankLeftMs(world, block, clock), room).coerceAtLeast(0)
     }
@@ -1251,7 +1287,15 @@ class BlockEngine {
         val today = clock.epochDay()
         val log = (if (world.overrideEpochDay == today) world.overrideLog else emptyMap()) + grants.values.associate { it.key to it.durationMs }
         effects += Effect.OverrideGranted(grants.keys, settings.overrideGrantMs)
-        return world.copy(overrides = world.overrides + grants, overrideLog = log, overrideEpochDay = today, pendingOverride = null)
+        // I33: a per-device block's minutes are kept by device, or the last to buy would take the other's away.
+        val (own, common) = grants.values.partition { world.block(it.blockId)?.perDevice == true }
+        return world.copy(
+            overrides = world.overrides + common.associateBy { it.blockId },
+            deviceOverrides = world.deviceOverrides + own.associateBy { OverrideGrant.ownKey(it.blockId, it.deviceId) },
+            overrideLog = log,
+            overrideEpochDay = today,
+            pendingOverride = null,
+        )
     }
 
     /** I35: more (or less) of a habit today; a check ticks or unticks. */
@@ -1486,10 +1530,9 @@ class BlockEngine {
         if (w.pause != null && pauseRemainingMs(w, clock) == 0L) w = w.copy(pause = null) // I25
 
         // I34: bought minutes that ran out (or whose block is gone), yesterday's log, a wait left too long.
-        val liveOverrides = w.overrides.filter { (id, g) ->
-            w.block(id) != null && g.durationMs - (clock.nowMonotonicMs() - g.startedAtMonotonic) > 0
-        }
-        if (liveOverrides.size != w.overrides.size) w = w.copy(overrides = liveOverrides)
+        fun live(g: OverrideGrant) = w.block(g.blockId) != null && g.leftMs(clock) > 0
+        if (!w.overrides.values.all(::live)) w = w.copy(overrides = w.overrides.filterValues(::live))
+        if (!w.deviceOverrides.values.all(::live)) w = w.copy(deviceOverrides = w.deviceOverrides.filterValues(::live))
         if (w.overrideEpochDay != today && w.overrideLog.isNotEmpty()) w = w.copy(overrideLog = emptyMap(), overrideEpochDay = today)
         w.pendingOverride?.let { p ->
             val waited = clock.nowMonotonicMs() - p.sinceMonotonic
@@ -1551,6 +1594,13 @@ class BlockEngine {
                 }
 
                 BlockState.UNLOCKED -> {
+                    // I13: the unlock goes on past midnight, but what's used from there on is the new day's.
+                    if (dayRolled(w.progress[block.id], clock)) {
+                        w = w.copy(
+                            progress = w.progress + (block.id to freshProgressKeepingUse(w.progress[block.id], block.id, clock)),
+                            carry = carryFrom(w, block, clock),
+                        )
+                    }
                     val s = w.sessions[block.id]
                     if (s == null) {
                         returnToArmed(w, block, clock)
@@ -1766,8 +1816,8 @@ class BlockEngine {
         val pause = shared.pause?.let { p ->
             world.pause?.takeIf { it.copy(startedAtMonotonic = 0) == p } ?: p.copy(startedAtMonotonic = anchor(p.startedAtWall))
         }
-        val overrides = shared.overrides.filterKeys { it in blockIds }.mapValues { (id, g) ->
-            world.overrides[id]?.takeIf { it.copy(startedAtMonotonic = 0) == g } ?: g.copy(startedAtMonotonic = anchor(g.startedAtWall))
+        fun Map<String, OverrideGrant>.anchored(mine: Map<String, OverrideGrant>) = filterValues { it.blockId in blockIds }.mapValues { (key, g) ->
+            mine[key]?.takeIf { it.copy(startedAtMonotonic = 0) == g } ?: g.copy(startedAtMonotonic = anchor(g.startedAtWall))
         }
 
         val progress = world.progress.filterKeys { it in blockIds }
@@ -1837,7 +1887,8 @@ class BlockEngine {
             checklist = checklist.filterValues { it.isNotEmpty() },
             lockdowns = lockdowns,
             pause = pause,
-            overrides = overrides,
+            overrides = shared.overrides.anchored(world.overrides),
+            deviceOverrides = shared.deviceOverrides.anchored(world.deviceOverrides),
             overrideEpochDay = if (takeOverrides) shared.overrideEpochDay else world.overrideEpochDay,
             overrideLog = if (takeOverrides) shared.overrideLog else world.overrideLog,
             emergencyLog = world.emergencyLog + shared.emergencyLog,
@@ -1992,7 +2043,7 @@ class BlockEngine {
             val wallElapsed = (nowWall - p.startedAtWall).coerceAtLeast(0)
             p.copy(startedAtMonotonic = nowMono - wallElapsed)
         }
-        val overrides = world.overrides.mapValues { (_, g) ->
+        fun Map<String, OverrideGrant>.anchored() = mapValues { (_, g) ->
             g.copy(startedAtMonotonic = nowMono - (nowWall - g.startedAtWall).coerceAtLeast(0))
         }
         val pending = world.pendingOverride?.let { p ->
@@ -2008,7 +2059,7 @@ class BlockEngine {
                 finishing = emptyMap(),
                 openRuns = world.openRuns.filterValues { it.waitUntilMonotonic == null }, // I53: a wait counts on the monotonic clock
                 credits = credits, sessions = sessions, lockdowns = lockdowns, pause = pause, progress = progress,
-                overrides = overrides, pendingOverride = pending, focus = focus,
+                overrides = world.overrides.anchored(), deviceOverrides = world.deviceOverrides.anchored(), pendingOverride = pending, focus = focus,
             ),
             clock,
             effects,

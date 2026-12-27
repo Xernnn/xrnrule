@@ -741,6 +741,10 @@ private fun HabitBody(
                 StatusPill("Done · it can open once it's no longer blocked")
                 Gap(6)
             }
+            RejectReason.OPEN -> {
+                StatusPill("Done · nothing to open yet")
+                Gap(6)
+            }
             RejectReason.CAP_REACHED -> {
                 StatusPill(
                     capReachedText(store.engine.unlockCommittedMs(world, store.clock), world.settings.dailyCapMs, world.credits[block.id]?.amountMs ?: block.reward.unlockDurationMs),

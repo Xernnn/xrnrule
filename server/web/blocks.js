@@ -287,9 +287,12 @@ function rowBreakUntil(doc, block) {
 
 /** When minutes bought past this block (I34) run out, or 0; none count while it's locked (I50). */
 function bought(doc, block, wall) {
-  const g = doc.overrides?.[block.id];
-  if (!g || isLocked(block, wall)) return 0;
-  return wall < g.startedAtWall + g.durationMs ? g.startedAtWall + g.durationMs : 0;
+  if (isLocked(block, wall)) return 0;
+  // I33: a per-device block's are kept by device; open on one of them reads as open here.
+  const own = Object.values(doc.deviceOverrides ?? {}).filter((g) => g?.blockId === block.id);
+  const ends = [doc.overrides?.[block.id], ...own].map((g) => (g ? g.startedAtWall + g.durationMs : 0));
+  const end = Math.max(...ends);
+  return wall < end ? end : 0;
 }
 
 /**

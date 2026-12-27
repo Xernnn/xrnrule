@@ -98,7 +98,8 @@ data class ShieldPlan(
             blockedSites.any { domain -> Sites.matches(host, domain) && siteExceptions[domain].orEmpty().none { Sites.matches(host, it) } }
 }
 
-enum class RejectReason { NOT_EARNED, CAP_REACHED, HELD }
+/** Why an earned unlock can't be opened: [HELD] by its hours or its limit, or [OPEN], with nothing shut for it to open (I44). */
+enum class RejectReason { NOT_EARNED, CAP_REACHED, HELD, OPEN }
 
 /** Why minutes can't be bought past a block (I34). */
 enum class OverrideRejection {

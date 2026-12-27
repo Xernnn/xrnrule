@@ -101,6 +101,33 @@ object Sites {
         return path == want || path.startsWith("$want/")
     }
 
+    /**
+     * Every target that [matches] [location]: its host and those it is under, each with no path and
+     * with each part of its path. To look up in a set, where asking [matches] of every target is slow.
+     */
+    fun covering(location: String): List<String> {
+        val host = hostOf(location)
+        val path = location.drop(host.length)
+        val hosts = generateSequence(host) { it.substringAfter('.', "").ifEmpty { null } }
+        val paths = listOf("") + path.indices.filter { it > 0 && path[it] == '/' }.map { path.take(it) } + listOfNotNull(path.ifEmpty { null })
+        return hosts.flatMap { h -> paths.map { h + it } }.toList()
+    }
+
+    /** What both [a] and [b] cover, as one target: `m.video.example` and `video.example/shorts` meet in `m.video.example/shorts`. Null for nothing. */
+    fun overlap(a: String, b: String): String? {
+        val (hostA, hostB) = hostOf(a) to hostOf(b)
+        val host = if (matches(hostA, hostB)) hostA else if (matches(hostB, hostA)) hostB else return null
+        val (pathA, pathB) = a.drop(hostA.length) to b.drop(hostB.length)
+        val path = if (matches(host + pathA, host + pathB)) pathA else if (matches(host + pathB, host + pathA)) pathB else return null
+        return host + path
+    }
+
+    /** What both [a] and [b] cover, as targets: every [overlap] between them, but those another covers. */
+    fun common(a: Set<String>, b: Set<String>): Set<String> {
+        val both = a.flatMapTo(mutableSetOf()) { x -> b.mapNotNull { overlap(x, it) } }
+        return both.filterTo(mutableSetOf()) { x -> both.none { it != x && matches(x, it) } }
+    }
+
     private const val MAX_PATH = 200
 
     /**

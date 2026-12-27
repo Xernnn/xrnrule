@@ -567,6 +567,7 @@ function habitBody(b) {
   if (b.state === "EARNED") {
     if (b.redeemRejection === "CAP_REACHED") out.push(h("div", { class: "pill" }, `${min(state.unlockCommittedMs)} of today's ${min(state.dailyCapMs)} min of unlocks used · this one is ${min(b.earnedMs ?? b.unlockMs)}`));
     else if (b.redeemRejection === "HELD") out.push(h("div", { class: "pill" }, "Done · opens once it's no longer blocked")); // I44: opening now would open nothing
+    else if (b.redeemRejection === "OPEN") out.push(h("div", { class: "pill" }, "Done · nothing to open yet")); // I44: likewise
   }
   const armed = b.state === "ARMED";
   const rows = b.items.map((i) => {
@@ -620,14 +621,10 @@ function sideAction(b) {
     const open = h("button", { class: "btn primary act", type: "button", "data-key": `redeem:${b.id}`, title: `Open for ${min(b.earnedMs ?? b.unlockMs)} min`, onclick: () => act({ type: "redeem", blockId: b.id }) },
       icon("lockOpen"), `Open ${min(b.earnedMs ?? b.unlockMs)} min`);
     // I74: Save beside Open when the block banks for the weekend.
-    if (b.bank && b.bankSaveMs > 0) {
-      return h("div", { class: "acts" },
-        open,
-        h("button", { class: "btn outline act", type: "button", "data-key": `save:${b.id}`, title: `Save ${min(b.bankSaveMs)} min for the weekend`, onclick: () => act({ type: "saveCredit", blockId: b.id }) },
-          icon("moreTime"), `Save ${min(b.bankSaveMs)} min`));
-    }
-    return open;
+    return b.bank && b.bankSaveMs > 0 ? h("div", { class: "acts" }, open, saveButton(b)) : open;
   }
+  // Nothing is shut for it to open (I44), but it can still be kept.
+  if (b.mode === "HABIT" && b.redeemRejection === "OPEN" && b.bank && b.bankSaveMs > 0) return saveButton(b);
   // I74: Open what was saved, on Saturday or Sunday.
   if (b.mode === "HABIT" && b.bank && b.bankOpenMs > 0) {
     return h("button", { class: "btn primary act", type: "button", "data-key": `bank:${b.id}`, title: `Open ${min(b.bankOpenMs)} min from what you saved`, onclick: () => act({ type: "openBank", blockId: b.id }) },
@@ -643,6 +640,11 @@ function sideAction(b) {
   }
   return null;
 }
+
+/** I74: saves the block's earned unlock for the weekend. */
+const saveButton = (b) =>
+  h("button", { class: "btn outline act", type: "button", "data-key": `save:${b.id}`, title: `Save ${min(b.bankSaveMs)} min for the weekend`, onclick: () => act({ type: "saveCredit", blockId: b.id }) },
+    icon("moreTime"), `Save ${min(b.bankSaveMs)} min`);
 
 const WATCH_DAYS = 7;
 

@@ -805,6 +805,13 @@ data class OverrideGrant(
 ) {
     /** Names this grant on every device, for the [World.overrideLog] (I34). */
     val key: String get() = "$blockId@$startedAtWall"
+
+    fun leftMs(clock: Clock): Long = (durationMs - (clock.nowMonotonicMs() - startedAtMonotonic)).coerceAtLeast(0)
+
+    companion object {
+        /** Where [World.deviceOverrides] keeps what [deviceId] bought past [blockId]. */
+        fun ownKey(blockId: String, deviceId: String): String = "$blockId@$deviceId"
+    }
 }
 
 /** An override waiting out its delay on this device (I34); never shared. */
@@ -903,6 +910,8 @@ data class World(
     val runs: Map<String, RunUse> = emptyMap(),
     /** Minutes bought past blocks, by block (I34). */
     val overrides: Map<String, OverrideGrant> = emptyMap(),
+    /** I33: minutes bought past [Block.perDevice] blocks, each device's its own, by [OverrideGrant.ownKey]. */
+    val deviceOverrides: Map<String, OverrideGrant> = emptyMap(),
     /** Overrides bought on [overrideEpochDay], keyed by [OverrideGrant.key] (I34). */
     val overrideLog: Map<String, Long> = emptyMap(),
     val overrideEpochDay: Long = 0,
