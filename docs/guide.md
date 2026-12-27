@@ -227,7 +227,8 @@ Pick today, 7, 30 or 90 days, and one device or all.
 - **Screen time:** per app and site, on each device.
 - **With a rule** and **Before · after:** whether a block changed anything.
 - **By block:** tries, minutes and clean days in a row.
-- **Suggested limits:** what takes the most time without a rule.
+- **Suggested limits:** what takes the most time without a rule, and what took an hour or more on one
+  day of the last week. Never a browser, a terminal or an editor.
 - **Changes:** every time a rule was changed, on either device.
 
 Screen time goes to your own server and nowhere else.
@@ -255,7 +256,7 @@ week** bring it down.
 | "Not paired" | **Pair**, as in [part 9](#9-phone-and-laptop-together) |
 | A browser keeps closing | Its extension is off, not allowed there, or missing |
 | A limit is used up sooner than expected | The other device counts too, and so does sound from a tab behind |
-| The habit is done but it won't open | Blocked hours or a limit are holding it, or today's unlock time is used up. The card says which |
+| The habit is done but it won't open | Blocked hours or a limit are holding it, or today's unlock time is used up (until 04:00 the evening before still counts). The card says which |
 | A change didn't apply | It is waiting for the morning, or the block is locked |
 
 The exact rules, each with its tests, are in [domain-contract.md](domain-contract.md) (Vietnamese).
