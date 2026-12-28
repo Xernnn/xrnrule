@@ -40,6 +40,12 @@ interface AppUpdates {
     fun start()
 }
 
+/**
+ * Whether a download signed by [theirs] may go over an app signed by [mine]. With nobody named, no:
+ * a signer that couldn't be read says nothing about whose build it is.
+ */
+internal fun sameSigner(theirs: Set<Any>, mine: Set<Any>): Boolean = theirs.isNotEmpty() && theirs == mine
+
 object NoopAppUpdates : AppUpdates {
     override val isSupported = false
     override val installedVersion = ""
