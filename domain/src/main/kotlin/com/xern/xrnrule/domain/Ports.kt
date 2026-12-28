@@ -240,10 +240,23 @@ fun World.withoutBookkeeping(): World = copy(
 )
 
 /**
- * This world without the marks time is counted from. They move every tick, with nothing in use too,
- * and a start sets each of them anew whatever was saved (I8), so a save of nothing else is no use.
+ * What of this world a start would miss: all but what it sets anew whatever was saved (I8), which
+ * is the marks time is counted from (they move every tick, with nothing in use too) and what plays
+ * or rings, and an app or a site in front that no block has anything to do with, the same to the
+ * engine as another such. A save of nothing else is no use.
  */
-fun World.withoutMarks(): World = copy(
-    progress = progress.mapValues { (_, p) -> p.copy(lastUpdated = 0) },
-    sessions = sessions.mapValues { (_, s) -> s.copy(markMonotonic = null) },
-)
+fun World.worthSaving(): World {
+    val met = blocks.any { b ->
+        foregroundPkg?.let { it in appTargets(b) || it in b.trigger.habitPackages } == true || foregroundSite?.let(b::coversSite) == true
+    }
+    return copy(
+        progress = progress.mapValues { (_, p) -> p.copy(lastUpdated = 0) },
+        sessions = sessions.mapValues { (_, s) -> s.copy(markMonotonic = null) },
+        foregroundPkg = foregroundPkg.takeIf { met },
+        foregroundSite = foregroundSite.takeIf { met },
+        foregroundChannels = if (met) foregroundChannels else emptySet(),
+        video = null,
+        backgroundSites = emptySet(),
+        callPkg = null,
+    )
+}

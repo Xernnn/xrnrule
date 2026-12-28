@@ -7,7 +7,7 @@ import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.PersistPort
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.withoutBookkeeping
-import com.xern.xrnrule.domain.withoutMarks
+import com.xern.xrnrule.domain.worthSaving
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -127,8 +127,8 @@ class FilePersistPort(private val file: File, private val sharedBase: File? = nu
  * second, all day. Anything else — a state change, a credit, the applied shield (so I7 still
  * holds: a new shield plan is always saved first) — is written at once; timer-only changes at
  * most every [maxDelayMs], and on [flush]. A process death loses at most that much accrual. With
- * nothing counted in use only the marks move ([withoutMarks]), and nothing is written at all: that
- * was the same file again every 30 s, for as long as the screen was on.
+ * nothing counted in use nothing moves that a start would miss ([worthSaving]), and nothing is
+ * written: that was the same file again every 30 s, for as long as the screen was on.
  */
 class ThrottledPersist(
     private val inner: PersistPort,
@@ -162,7 +162,7 @@ class ThrottledPersist(
     @Synchronized
     fun flush() {
         val world = pending ?: return
-        if (world.withoutMarks() == saved?.withoutMarks()) {
+        if (world.worthSaving() == saved?.worthSaving()) {
             savedAtMono = clock.nowMonotonicMs()
             pending = null
         } else {
