@@ -37,6 +37,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -177,19 +178,42 @@ const val LATE_LOGIN_CHECK_MS = 5_000L
 /**
  * Wall time is the system clock; "monotonic" is CLOCK_BOOTTIME from `/proc/uptime`, which,
  * like Android's `elapsedRealtime`, keeps counting while the laptop sleeps, so a lid closed on
- * an unlock doesn't stretch it.
+ * an unlock doesn't stretch it. The file is kept open: every look at the time is a read of it.
  */
 class DesktopClock : Clock {
-    private val uptime = File("/proc/uptime")
+    private var uptime: RandomAccessFile? = null
+    private val buffer = ByteArray(64)
 
+    @Synchronized
     override fun nowMonotonicMs(): Long = try {
-        (uptime.readText().substringBefore(' ').toDouble() * 1000).toLong()
+        val file = uptime ?: RandomAccessFile("/proc/uptime", "r").also { uptime = it }
+        file.seek(0) // the kernel writes it afresh for each read from the start
+        val length = file.read(buffer)
+        (String(buffer, 0, length, Charsets.US_ASCII).substringBefore(' ').toDouble() * 1000).toLong()
     } catch (_: Exception) {
+        runCatching { uptime?.close() }
+        uptime = null
         System.nanoTime() / 1_000_000
     }
 
     override fun nowWallMs(): Long = System.currentTimeMillis()
     override fun zone(): ZoneId = ZoneId.systemDefault()
+}
+
+/**
+ * [clock] read once, for all of one question or one event. The engine asks for the time at every
+ * rule, some hundred times for one answer, and each of those was a read of [DesktopClock]'s file
+ * and a look for a jump ([ClockGuard]). This one reading is booked as any other: a clock moved by
+ * hand is caught by it. Never kept: the next question reads the clock again.
+ */
+class Moment(clock: Clock) : Clock {
+    private val mono = clock.nowMonotonicMs()
+    private val wall = clock.nowWallMs()
+    private val zone = clock.zone()
+
+    override fun nowMonotonicMs(): Long = mono
+    override fun nowWallMs(): Long = wall
+    override fun zone(): ZoneId = zone
 }
 
 val json = Json {
@@ -534,8 +558,9 @@ class Store(
 
     /** As [dispatchAndGet], with the effects too: the caller wants to know how it went. */
     suspend fun dispatchOutcome(event: BlockEvent): Outcome = mutex.withLock {
-        val outcome = engine.reduce(_world.value, event, clock)
-        applyOutcome(outcome, persist, shield, telemetry, clock.nowWallMs())
+        val now = Moment(clock)
+        val outcome = engine.reduce(_world.value, event, now)
+        applyOutcome(outcome, persist, shield, telemetry, now.nowWallMs())
         _world.value = outcome.world
         outcome.effects.forEach { _effects.tryEmit(it) }
         outcome
@@ -550,7 +575,7 @@ class Store(
         val before = _world.value
         val now = clock.nowWallMs()
         val edited = BlockEdits.stamped(before, transform(before), now)
-        val plan = engine.shieldPlan(edited, clock)
+        val plan = engine.shieldPlan(edited, Moment(clock))
         val next = edited.copy(appliedShield = plan)
         persist.save(next)
         shield.apply(plan)

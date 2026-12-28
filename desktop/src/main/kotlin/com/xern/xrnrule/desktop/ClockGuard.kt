@@ -181,8 +181,12 @@ class ClockGuard(
         /** How often [check] notes the time seen; staler only makes the floor after a boot lower. */
         const val SEEN_EVERY_MS = 10 * 60_000L
 
-        /** The kernel's id for this boot, a new one at every boot. */
-        fun linuxBootId(): String? = runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        @Volatile
+        private var thisBoot: String? = null
+
+        /** The kernel's id for this boot, a new one at every boot: read once, since none outlives this process's. */
+        fun linuxBootId(): String? = thisBoot
+            ?: runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }?.also { thisBoot = it }
 
         /** Whether NTP keeps the clock now. Setting it by hand clears this until NTP sets it again. */
         fun ntpSynchronized(): Boolean = timedatectl("NTPSynchronized") == "yes"

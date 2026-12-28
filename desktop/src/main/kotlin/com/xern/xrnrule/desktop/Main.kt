@@ -160,12 +160,12 @@ fun main() = runBlocking {
         val world = store.world.value
         if (needsTicking(world)) store.dispatch(BlockEvent.Tick)
         if (!foreground.locked) {
-            for (lapse in lapses.due(world, clock)) { // I1
+            for (lapse in lapses.due(world, Moment(clock))) { // I1
                 if (world.block(lapse.blockId)?.let(world::locksOnLaptop) != true) continue
                 notifier.notify(lapse.title, "${lapse.text(clock)}.")
             }
         }
-        if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world, clock)) {
+        if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world, Moment(clock))) {
             foreground.browsers.toClose(now)?.let { app ->
                 // I49: a browser that can't block sites, or the extension turned off in this one.
                 withContext(Dispatchers.IO) { windows.closeWindowsOf(setOf(app)) }
