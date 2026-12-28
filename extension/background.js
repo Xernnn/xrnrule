@@ -371,13 +371,31 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
 // ---- the site in front ---------------------------------------------------------------------
 
 /**
+ * Whether this is the laptop, where only the focused page speaks for the site in front. The phone's
+ * app counts every page in sight as in front, focused or not, so there each one goes on telling it;
+ * likewise until the browser has said where it runs.
+ */
+let laptop = false;
+chrome.runtime.getPlatformInfo?.().then(({ os }) => { laptop = !!os && os !== "android"; }, () => {});
+
+/** The tab whose page last said it is in front. */
+let frontTab = null;
+
+/**
  * Tells xrnrule which site is in front ([host] null: none, or a page that isn't a website) and
  * returns its answer: blocked or not, and what runs out first. [standIn]: our block page,
  * standing in for the site it blocks, so a timer habit counts while you wait there. [inPrivate]:
  * the page is in a private window, which xrnrule blocks like any other but leaves out of the
- * time it keeps per site (docs/laptop-screen-time.md).
+ * time it keeps per site (docs/laptop-screen-time.md). [tabId]: the tab it's in.
+ *
+ * On the laptop a page behind, in another tab than the one in front, only asks. xrnrule takes an
+ * unfocused beat on the site in front for that page having lost focus: with two windows side by
+ * side on one site, the one behind ended the other's time at every beat, and most of it never
+ * counted toward a limit.
  */
-async function beat(host, focused, standIn = false, playing = false, inPrivate = false, extras = {}) {
+async function beat(host, focused, standIn = false, playing = false, inPrivate = false, extras = {}, tabId = null) {
+  const behind = laptop && !focused && !standIn && !playing && tabId != null && frontTab != null && tabId !== frontTab;
+  if (focused && tabId != null) frontTab = tabId;
   if (!(await showAccess())) return { ...(await unanswered(host)), access: false };
   try {
     const body = { host, focused, standIn, playing, inPrivate, incognito, version: chrome.runtime.getManifest().version };
@@ -386,7 +404,7 @@ async function beat(host, focused, standIn = false, playing = false, inPrivate =
       if (extras.channels !== undefined) body.channels = extras.channels;
       if (extras.video !== undefined) body.video = extras.video;
     }
-    const verdict = await call("/ext/heartbeat", body);
+    const verdict = behind ? await call(`/ext/check?host=${encodeURIComponent(host ?? "")}`) : await call("/ext/heartbeat", body);
     badge(true);
     const rules = await cachedRules();
     if (!rules || rules.v !== verdict.rules) refreshRules();
@@ -485,7 +503,7 @@ async function beatActive() {
   // xrnrule's own pages (its block page stands in for a site) speak for themselves.
   if (onEngine(tab?.url, await engineUrl())) return;
   const host = tab ? locationOf(tab.url || "") : null;
-  const verdict = await beat(host, focused, false, false, !!tab?.incognito);
+  const verdict = await beat(host, focused, false, false, !!tab?.incognito, {}, tab?.id);
   if (verdict.blocked && tab && host) await pauseThenMove(tab.id);
 }
 
@@ -530,7 +548,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const extras = {};
         if (msg.channels !== undefined) extras.channels = msg.channels;
         if (msg.video !== undefined) extras.video = msg.video;
-        const verdict = await beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito, extras);
+        const verdict = await beat(msg.host ?? null, !!msg.focused, !!msg.standIn && (sender?.frameId ?? 0) === 0, !!msg.playing, !!sender?.tab?.incognito, extras, sender?.tab?.id);
         if (msg.focused && (sender?.frameId ?? 0) === 0) offerIcon(verdict, sender?.tab);
         return verdict;
       })().then(reply);

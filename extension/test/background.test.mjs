@@ -643,3 +643,82 @@ test("a drawn logo (SVG) is drawn where there's a page to do it, else the site's
   assert.deepEqual(quetta.fetched, ["https://manga.example/icon.svg", "https://manga.example/favicon.ico"]);
   assert.equal(quetta.sent().length, 1);
 });
+
+/**
+ * background.js on [os], with xrnrule answering as it does: [ruled] hosts have a rule, the others
+ * none, under rule list [state].v. Pages speak through say(tab, host, focused).
+ */
+async function browserOn(os, { ruled = [], state = { v: "1" } } = {}) {
+  const messages = [];
+  const calls = [];
+  const clock = { now: 1_800_000_000_000 };
+  const stored = {};
+  const sandbox = {
+    URL, console, AbortController, setTimeout, clearTimeout,
+    Date: class extends Date { static now() { return clock.now; } },
+    fetch: async (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      if (state.down) throw new Error("connection refused");
+      if (pathname === "/ext/rules") return { ok: true, json: async () => ({ v: state.v, blocked: [], watched: [] }) };
+      const beat = init?.body ? JSON.parse(init.body) : null;
+      const host = beat ? beat.host : searchParams.get("host");
+      calls.push(beat ? `beat ${host} ${beat.focused ? "in front" : beat.playing ? "playing" : "behind"}` : `check ${host}`);
+      const rule = ruled.includes(host);
+      return { ok: true, json: async () => ({ site: host, blocked: false, page: null, left: null, label: rule ? "Videos" : null, showClock: true, rules: state.v, icon: false }) };
+    },
+  };
+  sandbox.self = sandbox;
+  sandbox.chrome = fakeChrome({
+    "chrome.runtime.getURL": (p) => `chrome-extension://test/${p}`,
+    "chrome.runtime.getManifest": () => ({ version: "0" }),
+    "chrome.runtime.getPlatformInfo": async () => ({ os }),
+    "chrome.runtime.onMessage.addListener": (fn) => { messages.push(fn); },
+    "chrome.storage.local.get": async (keys) => pick(stored, keys),
+    "chrome.storage.local.set": async (values) => { Object.assign(stored, values); },
+    "chrome.storage.local.remove": async (key) => { delete stored[key]; },
+  });
+  vm.runInNewContext(read("shared.js"), sandbox);
+  vm.runInNewContext(read("background.js"), sandbox);
+  await sandbox.refreshRules();
+  await settle();
+  const say = (tab, host, focused, playing = false) => new Promise((resolve) => messages[0](
+    { type: "beat", host, focused, playing }, { id: "test", tab: { id: tab }, frameId: 0, url: `https://${host}/` }, resolve,
+  ));
+  /** What xrnrule heard since the last look. */
+  const heard = () => calls.splice(0);
+  return { say, heard, clock, state, stored, sandbox };
+}
+
+test("a second window on the same site doesn't take the one in front out of it, so its time counts", async () => {
+  // Two YouTube videos side by side: "youtube.com/watch" both. xrnrule takes an unfocused beat on
+  // the site in front for that page having lost focus, so the page behind stopped the count 2.5 s
+  // in every 2.5 s: of 30 s in front, 5 counted toward the limit.
+  const b = await browserOn("linux", { ruled: ["youtube.com/watch"] });
+  await b.say(1, "youtube.com/watch", true);
+  await b.say(2, "youtube.com/watch", false);
+  assert.deepEqual(b.heard(), ["beat youtube.com/watch in front", "check youtube.com/watch"], "the page behind only asks");
+  // The page in front losing focus says so, as ever: its time stops there.
+  await b.say(1, "youtube.com/watch", false);
+  assert.deepEqual(b.heard(), ["beat youtube.com/watch behind"]);
+  // Focus on the other one: now that is the one that speaks.
+  await b.say(2, "youtube.com/watch", true);
+  await b.say(1, "youtube.com/watch", false);
+  assert.deepEqual(b.heard(), ["beat youtube.com/watch in front", "check youtube.com/watch"]);
+  // Playing behind is use of its own (I47).
+  await b.say(1, "youtube.com/watch", false, true);
+  assert.deepEqual(b.heard(), ["beat youtube.com/watch playing"]);
+});
+
+test("on the phone every page in sight speaks for the site in front, focused or not", async () => {
+  // The app counts them so: a page has no focus there while the address bar or a sheet has it.
+  const b = await browserOn("android");
+  await b.say(1, "example.com", true);
+  await b.say(2, "example.org", false);
+  await b.say(2, "example.org", false);
+  assert.deepEqual(b.heard(), ["beat example.com in front", "beat example.org behind", "beat example.org behind"]);
+  // Nor in a browser that doesn't say where it runs.
+  const unknown = await browserOn(undefined);
+  await unknown.say(1, "example.com", true);
+  await unknown.say(2, "example.org", false);
+  assert.deepEqual(unknown.heard(), ["beat example.com in front", "beat example.org behind"]);
+});
