@@ -112,6 +112,8 @@ class LocalServer(
         server.createContext("/") { ex ->
             try {
                 handle(ex)
+            } catch (_: TooLong) {
+                send(ex, 413, """{"error":"too long"}""")
             } catch (e: Exception) {
                 send(ex, 500, """{"error":${json.encodeToString(String.serializer(), e.message ?: e.toString())}}""")
             } finally {
@@ -1129,7 +1131,14 @@ class LocalServer(
         ex.responseBody.use { it.write(bytes) }
     }
 
-    private fun body(ex: HttpExchange): String = ex.requestBody.use { it.readBytes().decodeToString() }
+    /** What was sent, up to [MAX_BODY]: any program here can send, and more than the heap holds ran the daemon out of memory. */
+    private fun body(ex: HttpExchange): String {
+        val bytes = ex.requestBody.use { it.readNBytes(MAX_BODY + 1) }
+        if (bytes.size > MAX_BODY) throw TooLong()
+        return bytes.decodeToString()
+    }
+
+    private class TooLong : Exception()
 
     /**
      * A website's own icon ([SiteIconCache]); 404 until the laptop has it. Only for a site a block
@@ -1202,6 +1211,9 @@ class LocalServer(
 
     companion object {
         const val GUARD_MS = Defaults.LOOSEN_WAIT_MS
+
+        /** The most a call may send. The longest, a tab's logo or a block's form, is some 60 KB. */
+        const val MAX_BODY = 1_000_000
 
         /** A call to the extension's door that isn't the extension's (I56). */
         private const val NOT_PAIRED = """{"error":"not paired"}"""

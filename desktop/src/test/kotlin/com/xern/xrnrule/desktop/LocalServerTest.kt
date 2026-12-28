@@ -234,6 +234,18 @@ class LocalServerTest {
     }
 
     @Test
+    fun aCallLongerThanAnyTheDaemonTakesIsRefusedNotReadWhole() {
+        // Any program here can call the local port. The whole of what it sent was read first, and
+        // more than the heap holds (96 MB) ran the daemon out of memory.
+        val d = Daemon()
+        val form = { n: Int -> """{"op":"none","phrase":"${"x".repeat(n)}"}""" }
+        assertEquals(200, d.post("/api/override", form(500_000)))
+        assertEquals(413, d.post("/api/override", form(LocalServer.MAX_BODY)))
+        assertEquals("its door for the extension too", 413, d.post("/ext/heartbeat", form(LocalServer.MAX_BODY)))
+        assertEquals(200, d.get("/api/state"))
+    }
+
+    @Test
     fun aQuestionLooksAtTheClockAFewTimesNotAtEveryRule() {
         // Each look reads a file of the kernel's (DesktopClock) and checks for a clock set by hand
         // (ClockGuard). The engine looks at every rule, some hundred times for one answer: with a
