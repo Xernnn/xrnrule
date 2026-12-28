@@ -120,7 +120,7 @@ class SharedSync(
 
     fun start() {
         scope.launch {
-            store.world
+            store.settled // what withoutUse leaves out moves too often to look at
                 .map { SharedState.of(it).withoutUse() }
                 .distinctUntilChanged()
                 .collect { shared ->

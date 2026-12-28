@@ -1,5 +1,6 @@
 package com.xern.xrnrule.app.data
 
+import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.Icons
 import com.xern.xrnrule.domain.SiteIcons
 import com.xern.xrnrule.domain.World
@@ -67,7 +68,7 @@ class IconUpload(
     fun start(syncStatus: StateFlow<SharedSyncStatus?>) {
         scope.launch(Dispatchers.IO) {
             for (p in passes) {
-                val named = named(world.value)
+                val named = named(world.value.blocks)
                 val last = lastPassWall
                 val began = now()
                 if (last != null && began - last in 0 until PASS_MS && named == lastNamed) continue
@@ -81,7 +82,7 @@ class IconUpload(
             }
         }
         scope.launch { syncStatus.collect { if (it?.ok == true) passes.trySend(Unit) } }
-        scope.launch { world.map(::named).distinctUntilChanged().collect { passes.trySend(Unit) } }
+        scope.launch { world.map { it.blocks }.distinctUntilChanged().map(::named).distinctUntilChanged().collect { passes.trySend(Unit) } }
     }
 
     /** One round: read the server's list, send what it lacks. How many went. Blocking. */
@@ -109,7 +110,7 @@ class IconUpload(
             val png = render.site(host) ?: continue
             if (send(to, key, png, null, replace = false)) sending++
         }
-        val named = named(world.value)
+        val named = named(world.value.blocks)
         if (sent.keys.retainAll(named) || sending > 0) save()
         return sending
     }
@@ -187,8 +188,8 @@ class IconUpload(
         private val SENT = MapSerializer(String.serializer(), Icons.Sent.serializer())
 
         /** The keys of what [world]'s blocks name that this phone can have a logo of. */
-        fun named(world: World): Set<String> =
-            world.blocks.flatMap { it.targetPackages }.mapNotNull(Icons::app).toSet() +
-                Icons.sitesNamed(world.blocks).filter(SiteIcons::fetchable).mapNotNull(Icons::site)
+        fun named(blocks: List<Block>): Set<String> =
+            blocks.flatMap { it.targetPackages }.mapNotNull(Icons::app).toSet() +
+                Icons.sitesNamed(blocks).filter(SiteIcons::fetchable).mapNotNull(Icons::site)
     }
 }

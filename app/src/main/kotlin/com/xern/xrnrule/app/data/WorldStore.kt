@@ -11,13 +11,17 @@ import com.xern.xrnrule.domain.ShieldPort
 import com.xern.xrnrule.domain.Telemetry
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.applyOutcome
+import com.xern.xrnrule.domain.withoutBookkeeping
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,6 +43,15 @@ class WorldStore(
 
     private val _world = MutableStateFlow(persist.loadWorld())
     val world: StateFlow<World> = _world.asStateFlow()
+
+    /**
+     * [world], moving on only when more in it changed than what every second does by itself
+     * ([withoutBookkeeping]). For what follows the rules, the habits and the unlocks (sync, the
+     * habit app's links): each worked out its part of the world again every second, the years of
+     * habit entries counted through too, to find nothing new.
+     */
+    val settled: StateFlow<World> = world.distinctUntilChangedBy { it.withoutBookkeeping() }
+        .stateIn(scope, SharingStarted.Lazily, _world.value)
 
     private val mutex = Mutex()
 
