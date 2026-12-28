@@ -6,14 +6,23 @@ import com.xern.xrnrule.domain.Trigger
 import com.xern.xrnrule.domain.TriggerType
 import com.xern.xrnrule.domain.TriggerUnit
 import com.xern.xrnrule.domain.World
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Which site is in front: by the extension's word, and by the served block page's (I56). */
 class SightingsTest {
+    @Volatile
     private var now = 1_000_000L
     private val sightings = Sightings { now }
     private val front get() = sightings.current.value?.host
@@ -130,5 +139,24 @@ class SightingsTest {
         assertFalse(free.blocked || free.leave)
         assertEquals("video.example/watch", front)
         assertFalse(ExtensionServer.standIn(sightings, test.store.engine, test.world, test.clock, null).blocked)
+    }
+
+    @Test
+    fun nothingIsLookedAtWhileThereIsNothingToForget() {
+        // Once a second, all day and night, the screen off too.
+        val looks = AtomicInteger()
+        val quiet = Sightings { now.also { looks.incrementAndGet() } }
+        val scope = CoroutineScope(Dispatchers.Default)
+        try {
+            scope.launch { quiet.expireInTime() }
+            looks.set(0)
+            Thread.sleep(1_200)
+            assertEquals(0, looks.get())
+            quiet.report("video.example", standIn = false)
+            now += 7_000
+            runBlocking { withTimeout(5_000) { quiet.current.first { it == null } } }
+        } finally {
+            scope.cancel()
+        }
     }
 }

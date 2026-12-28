@@ -12,7 +12,6 @@ import com.xern.xrnrule.domain.Icons
 import com.xern.xrnrule.domain.Sites
 import com.xern.xrnrule.domain.World
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -96,12 +95,7 @@ class ExtensionServer(
         if (started) return
         started = true
         thread(name = "extension-server", isDaemon = true) { serve() }
-        scope.launch {
-            while (true) {
-                SiteSightings.expire()
-                delay(1_000)
-            }
-        }
+        scope.launch { SiteSightings.expireInTime() }
     }
 
     private fun serve() {

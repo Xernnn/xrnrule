@@ -8,9 +8,12 @@ import android.net.Uri
 import android.os.SystemClock
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.Sites
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 /**
  * When the extension last said a website is in front (`elapsedRealtime`): how the blocker service
@@ -281,7 +284,19 @@ open class Sightings(private val now: () -> Long) {
         nowElapsed - lastHeardElapsed >= EXTENSION_SILENCE_MS ||
             (lastReportWasSite && nowElapsed - reportedAtElapsed >= SITE_SILENCE_MS)
 
-    /** Called every second by [ExtensionServer]. */
+    /**
+     * [expire] every second while there is something to forget, and nothing till then: it used to
+     * look all day and night, the screen off too.
+     */
+    suspend fun expireInTime() {
+        while (true) {
+            combine(_current, _video, _playing) { page, video, sites -> page != null || video != null || sites.isNotEmpty() }.first { it }
+            delay(1_000)
+            expire()
+        }
+    }
+
+    /** Forgets what hasn't been said again for [SiteSightings.FRESH_MS]. */
     fun expire() {
         val at = now()
         if (_current.value != null && at - reportedAtElapsed > SiteSightings.FRESH_MS) _current.value = null
