@@ -17,6 +17,13 @@
   const OWN_PAGE = chrome.runtime.getURL("block.html");
 
   let stopped = false;
+  // The newest copy in a page is the one that stays: at an update Firefox puts the script into the
+  // open pages by itself, and background.js does too, for Chromium, which leaves that to it.
+  self.xrnruleStop?.();
+  self.xrnruleStop = () => {
+    stopped = true;
+    teardown();
+  };
   let deadline = null;
   /** The last answer, when it came, and time in front since (for kinds that run down with use). */
   let base = null;
@@ -60,6 +67,7 @@
   let leaving = false;
   try {
     chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+      if (stopped) return;
       if (msg?.type === "audible") {
         tabSounding = !!msg.audible;
         beat();
