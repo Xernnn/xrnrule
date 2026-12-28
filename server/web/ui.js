@@ -19,6 +19,17 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+/**
+ * Draws [root]'s contents anew, and gives the keyboard back to the control it was on: the new one
+ * with the same data-key. One that was only clicked, with no ring around it, is let go.
+ */
+export function keepFocus(root, draw) {
+  const was = document.activeElement;
+  const key = was && root.contains(was) && was.matches(":focus-visible") ? was.dataset.key : null;
+  draw();
+  if (key) root.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 
 /** An SVG element. */

@@ -107,3 +107,32 @@ test("a linked habit has the habits' own mark, not a tick: the page can't know w
   const ring = (label) => rowOf(label).all((e) => e.tag === "input")[0].attributes["aria-label"];
   assert.deepEqual([ring("Wash up"), ring("Read")], ["Not done", "Done"]);
 });
+
+test("the half-minute redraw leaves the keyboard where it was", async () => {
+  const button = (text) => app.all((e) => e.tag === "button" && e.text === text)[0];
+  const pressed = async (el) => {
+    el.focus();
+    el.listeners.click();
+    await settled();
+  };
+  const on = (text) => assert.equal(document.activeElement?.text, text);
+
+  await pressed(button("Insights"));
+  on("Insights");
+  const before = document.activeElement;
+  await halfMinute();
+  on("Insights");
+  assert.notEqual(document.activeElement, before, "the one on the page now, not the one that went");
+
+  // Insights is drawn anew at each choice on it, and whenever its figures change.
+  await pressed(button("30 days"));
+  on("30 days");
+  const day = app.all((e) => e.className === "hday-head")[0];
+  await pressed(day);
+  assert.equal(document.activeElement.attributes["aria-expanded"], "false", "the day that was closed, to open it again");
+
+  // Nothing had the keyboard, so nothing takes it.
+  document.activeElement = null;
+  await halfMinute();
+  assert.equal(document.activeElement, null);
+});
