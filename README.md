@@ -403,7 +403,8 @@ bump it in a commit first. It needs `~/.config/xrnrule/release.json`:
   leads on only to one on that same address: that app could show a page of its own in the blocked
   tab, but never send it to another site.
 - **The sync server** (behind Tailscale Funnel, HTTPS) wants the login for every byte of data.
-  Ten wrong passwords (or device tokens) from one address in 15 minutes lock that address out; the address is the
+  Ten different wrong passwords (or device tokens) from one address in 15 minutes lock that address
+  out, but for the devices already signed in there; the address is the
   one Funnel saw, not a header the caller could forge. Uploads are capped at 8 MB, unpacked or
   not.
 - **The web pages** (this status page and the xrnloop habits page, on a host shared with

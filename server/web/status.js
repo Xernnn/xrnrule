@@ -7,7 +7,7 @@
 // of what blocks cover come from this server too (/icons, which the phone and the laptop fill).
 
 import { blockStatus, minutes, timeFmt, today, sharedZone, rulesOf, useToday, limitToday, limitNotes, capsToday, inForce, isOn, isLocked, windows, dayTime, bankLeft } from "./blocks.js";
-import { h, icon, coverText, kindNames, checkIn, daySpans, dayStrip, limitTone, row, tag, joinTag, statePill, cluster, blockLogos, logo, iconSource } from "./ui.js";
+import { h, icon, keepFocus, coverText, kindNames, checkIn, daySpans, dayStrip, limitTone, row, tag, joinTag, statePill, cluster, blockLogos, logo, iconSource } from "./ui.js";
 import { normalizeBlocks, mergeShared, renderInsights, dayByBlock, dayLine, clockAt } from "./insights.js";
 
 const KEY_SIGNED_IN = "xrn.signedIn"; // a hint only: whether to try the cookie or show the form
@@ -201,6 +201,8 @@ const TONE = { blocked: "blocked", open: "open", earned: "earned", idle: "idle" 
 /** A done ring, to look at: this page changes nothing. */
 const doneRing = (done) => h("input", { type: "checkbox", class: "tick", checked: done, disabled: true, tabindex: -1, "aria-label": done ? "Done" : "Not done" });
 
+const habitTile = () => h("img", { class: "logo s20", src: "xrnloop.svg", alt: "" });
+
 /**
  * A block's card, as Habits First's and the phone's, to look at: the icons of what it covers and
  * its name, how it stands in grey words after a coloured dot, its day so far; at the right, its
@@ -236,12 +238,13 @@ function blockCard(block, items, now, day) {
   if (mode === "HABIT" && on) {
     const t = block.trigger ?? {};
     const parts = [];
-    // A linked habit's progress is the habit server's, not in the shared state: its name only.
+    // A linked habit's progress is the habit server's, not in the shared state: its name only,
+    // beside the habits' own tile, as a tick would say it's done.
     if (t.type !== "TIMER") {
       for (const i of items) {
         const every = i.habitId && i.unitAmount > 0 ? ` · every ${Math.round(i.unitAmount / 1000)}` : "";
         parts.push(i.habitId
-          ? row({ ic: "task", label: i.text + (i.linkedDay === "YESTERDAY" ? " (yesterday)" : "") + every })
+          ? row({ ic: habitTile(), label: i.text + (i.linkedDay === "YESTERDAY" ? " (yesterday)" : "") + every })
           : row({ ic: i.tag ? "nfc" : "task", tone: "plain", label: i.text, dim: i.done, action: doneRing(!!i.done) }));
       }
     }
@@ -407,14 +410,14 @@ let shell = null; // { bar, main }
 
 function header() {
   return h("header", { class: "bar" }, h("div", { class: "wrap" },
-    h("a", { class: "mark", href: "./", title: "xrnrule" }, h("img", { src: "icon.svg", alt: "xrnrule" })),
+    h("a", { class: "mark", href: "./", title: "xrnrule", "data-key": "home" }, h("img", { src: "icon.svg", alt: "xrnrule" })),
     h("nav", { class: "tabs" }, [["blocks", "Blocks", "shield"], ["insights", "Insights", "chart"]].map(([id, label, ic]) =>
-      h("button", { type: "button", class: tab === id ? "on" : "", "aria-current": tab === id ? "page" : null, onclick: () => goTo(id) }, icon(ic), h("span", {}, label)))),
+      h("button", { type: "button", class: tab === id ? "on" : "", "data-key": `tab:${id}`, "aria-current": tab === id ? "page" : null, onclick: () => goTo(id) }, icon(ic), h("span", {}, label)))),
     h("span", { class: "spacer" }),
     h("span", { class: `sync${online ? "" : " off"}`, title: updated.at ? `Updated ${whenFmt.format(new Date(updated.at))}${updated.by ? ` · ${updated.by}` : ""}` : "Not synced" },
       !online && icon("cloudOff"), h("span", {}, online ? "Live" : "Offline")),
-    h("a", { class: "app-link", href: "../xrnloop/", title: "xrnloop" }, h("img", { src: "xrnloop.svg", alt: "xrnloop" })),
-    h("button", { class: "icon-btn", type: "button", title: "Sign out", "aria-label": "Sign out", onclick: () => signOut("") }, icon("logout"))));
+    h("a", { class: "app-link", href: "../xrnloop/", title: "xrnloop", "data-key": "xrnloop" }, h("img", { src: "xrnloop.svg", alt: "xrnloop" })),
+    h("button", { class: "icon-btn", type: "button", "data-key": "signout", title: "Sign out", "aria-label": "Sign out", onclick: () => signOut("") }, icon("logout"))));
 }
 
 function goTo(id) {
@@ -433,7 +436,7 @@ function render() {
     shell = { bar: h("div"), main: h("main", { class: "wrap" }) };
     app.replaceChildren(shell.bar, shell.main);
   }
-  shell.bar.replaceChildren(header());
+  keepFocus(shell.bar, () => shell.bar.replaceChildren(header()));
   const view = tab === "insights" ? insightsView() : blocksView();
   if (shell.main.firstChild !== view || shell.main.childNodes.length !== 1) {
     const y = window.scrollY;

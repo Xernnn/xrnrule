@@ -12,7 +12,7 @@
 // block that only watches let through (I63), and counts as no blocked try. The rules are the
 // phone's (app/.../ui/InsightsModel.kt), so both show the same figures.
 
-import { h, s, icon, deviceIcon, deviceOf, duration, toneAt, toneDot, OTHER_TONE, limitTone, meter, blockLogos, cluster, logo, siteKey, targetKey, limitOn, ruleChange } from "./ui.js";
+import { h, s, icon, keepFocus, deviceIcon, deviceOf, duration, toneAt, toneDot, OTHER_TONE, limitTone, meter, blockLogos, cluster, logo, siteKey, targetKey, limitOn, ruleChange } from "./ui.js";
 
 export const RANGES = { today: 1, week: 7, month: 30, quarter: 90 };
 /** How far back the devices' logs, their screen time and the server's record of both go. */
@@ -667,7 +667,7 @@ function clockIn(zone) {
 
 function seg(options, value, onPick, cls = "") {
   return h("div", { class: `seg ${cls}`.trim(), role: "group" }, options.map(([v, label]) =>
-    h("button", { type: "button", class: v === value ? "on" : "", "aria-pressed": String(v === value), onclick: () => onPick(v) }, label)));
+    h("button", { type: "button", class: v === value ? "on" : "", "data-key": `show:${v}`, "aria-pressed": String(v === value), onclick: () => onPick(v) }, label)));
 }
 
 /** A block's tone and name by its id; what no block covers is grey "Other". */
@@ -768,9 +768,9 @@ function barsChart(data) {
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
   };
-  for (const b of bars) {
+  for (const [i, b] of bars.entries()) {
     const label = [`${when(b)} · ${b.total}`, ...b.parts.map((p) => `${nameOf(data, p.block)} ${p.n}`)].join(", ");
-    const col = h("div", { class: `bcol${isNow(b) ? " now" : ""}${later(b) ? " later" : ""}`, tabindex: later(b) ? null : "0", "aria-label": label },
+    const col = h("div", { class: `bcol${isNow(b) ? " now" : ""}${later(b) ? " later" : ""}`, tabindex: later(b) ? null : "0", "data-key": `bar:${i}`, "aria-label": label },
       b.total > 0 && h("div", { class: "bstack", style: { height: `${(b.total / max) * 100}%` } },
         b.parts.map((p) => h("i", { style: { flex: `${p.n} 0 0px`, "--tone": toneOf(data, p.block) } }))));
     if (!later(b)) {
@@ -844,7 +844,7 @@ function byBlock(data, actions, view) {
       const name = [cluster(p.logos, 30), h("span", { class: "bname" }, p.name)];
       return h("div", { class: `${cls}${limit ? " has-limit" : ""}` },
         view.block ? h("span", { class: "bb-name" }, name)
-          : h("button", { type: "button", class: "bb-name", title: p.name, onclick: () => actions.pickBlock(p.id) }, name),
+          : h("button", { type: "button", class: "bb-name", "data-key": `block:${p.id}`, title: p.name, onclick: () => actions.pickBlock(p.id) }, name),
         h("span", { class: "bb-tries" }, view.range !== "today" && spark(p.spark, p.tone), fig("f-tries", String(p.tries), p.tries === 1 ? "try" : "tries", p.tries === 0)),
         fig("f-unlocks", String(p.unlocks), p.unlocks === 1 ? "unlock" : "unlocks", p.unlocks === 0),
         fig("f-open", duration(p.unlockedMs), "open", p.unlockedMs < 60_000),
@@ -879,7 +879,7 @@ function topList(data, view, actions) {
               t.laptop > 0 && h("span", { title: "Laptop" }, deviceIcon("laptop"), String(t.laptop))),
             h("b", {}, String(t.n))),
           h("span", { class: "rank-bar" }, h("i", { style: { width: `${(t.n / max) * 100}%` } })))))),
-    rest > 0 && h("button", { type: "button", class: "show-more", onclick: () => actions.moreTop?.() }, `Show ${rest} more`),
+    rest > 0 && h("button", { type: "button", class: "show-more", "data-key": "moretop", onclick: () => actions.moreTop?.() }, `Show ${rest} more`),
   ];
 }
 
@@ -918,7 +918,7 @@ function screenCard(data, view, actions) {
     h("div", { class: "st-lists" },
       h("div", {}, h("h4", { class: "st-head" }, "Apps"), st.apps.length ? list(st.apps, false) : h("p", { class: "empty" }, "None")),
       h("div", {}, h("h4", { class: "st-head" }, "Sites"), st.sites.length ? list(st.sites, true) : h("p", { class: "empty" }, "None"))),
-    rest > 0 && !view.screenAll && h("button", { type: "button", class: "show-more", onclick: () => actions.moreScreen?.() }, `Show ${rest} more`),
+    rest > 0 && !view.screenAll && h("button", { type: "button", class: "show-more", "data-key": "morescreen", onclick: () => actions.moreScreen?.() }, `Show ${rest} more`),
   ];
 }
 
@@ -986,7 +986,7 @@ function historyList(data, view, actions, zone) {
     days.map((d, i) => {
       const open = isOpen(d, i);
       return h("div", { class: `hday${open ? " open" : ""}` },
-        h("button", { type: "button", class: "hday-head", "aria-expanded": String(open), onclick: () => actions.toggleDay(d.day, !open) },
+        h("button", { type: "button", class: "hday-head", "data-key": `day:${d.day}`, "aria-expanded": String(open), onclick: () => actions.toggleDay(d.day, !open) },
           icon(open ? "chevronDown" : "chevronRight", "chev"),
           h("b", {}, dayTitle(d.day, data.today)),
           triesStrip(d, data, most),
@@ -1004,7 +1004,7 @@ function historyList(data, view, actions, zone) {
             h("span", { class: "hblock" }, shown.map((id) => named(data, id)), r.t === "rule" && !shown.length && r.name && h("span", { class: "bname" }, r.name)));
         })));
     }),
-    data.timeline.length > view.historyDays && h("button", { type: "button", class: "btn more", onclick: actions.more }, "More"),
+    data.timeline.length > view.historyDays && h("button", { type: "button", class: "btn more", "data-key": "more", onclick: actions.more }, "More"),
   ];
 }
 
@@ -1018,12 +1018,12 @@ export function renderInsights(root, input, view, actions) {
   const data = compute(input, view);
   const picked = view.block && data.byId.get(view.block);
   const peak = data.peak;
-  root.replaceChildren(
+  keepFocus(root, () => root.replaceChildren(
     h("div", { class: "ins-controls" },
       seg([["today", "Today"], ["week", "7 days"], ["month", "30 days"], ["quarter", "90 days"]], view.range, actions.setRange),
       seg([["all", "All"], ["phone", "Phone"], ["laptop", "Laptop"]], view.device, actions.setDevice, "devices"),
       picked && h("span", { class: "picked" }, cluster(picked.logos, 24), h("span", {}, picked.name),
-        h("button", { type: "button", class: "icon-btn small", title: "Every block", "aria-label": "Every block", onclick: () => actions.pickBlock(null) }, icon("close")))),
+        h("button", { type: "button", class: "icon-btn small", "data-key": "everyblock", title: "Every block", "aria-label": "Every block", onclick: () => actions.pickBlock(null) }, icon("close")))),
     headline(data, picked),
     h("div", { class: "ins-grid" },
       h("section", { class: "card tops" }, cardHead("Most tried"),
@@ -1038,7 +1038,7 @@ export function renderInsights(root, input, view, actions) {
       ruleSplitCard(data),
       beforeAfterCard(data),
       pickupsCard(data)),
-    h("section", { class: "card history" }, cardHead("History"), historyList(data, view, actions, input.zone)));
+    h("section", { class: "card history" }, cardHead("History"), historyList(data, view, actions, input.zone))));
 }
 
 /** #31: time with a rule vs without. */
