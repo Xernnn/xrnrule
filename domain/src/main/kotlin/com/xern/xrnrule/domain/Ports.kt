@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * Ports the domain defines and `:app` implements. See `docs/domain-contract.md` §4.
@@ -28,7 +29,32 @@ internal class FixedClock(private val wall: Long, private val zone: ZoneId) : Cl
     override fun zone() = zone
 }
 
-fun Clock.localDate(): LocalDate = Instant.ofEpochMilli(nowWallMs()).atZone(zone()).toLocalDate()
+/**
+ * [clock] read once, for all of one event ([BlockEngine.reduce]) or one plan. Every rule of every
+ * block asks for the time, the date and the day's start, and each answer worked the date out again.
+ * Never kept past the one question: the next reads the clock again.
+ */
+internal class ClockReading(clock: Clock) : Clock {
+    private val mono = clock.nowMonotonicMs()
+    private val wall = clock.nowWallMs()
+    private val zone = clock.zone()
+
+    val local: ZonedDateTime = Instant.ofEpochMilli(wall).atZone(zone)
+    val date: LocalDate = local.toLocalDate()
+    val dayStartMs: Long = date.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    override fun nowMonotonicMs() = mono
+    override fun nowWallMs() = wall
+    override fun zone() = zone
+
+    companion object {
+        fun of(clock: Clock): ClockReading = clock as? ClockReading ?: ClockReading(clock)
+    }
+}
+
+fun Clock.localDateTime(): ZonedDateTime = if (this is ClockReading) local else Instant.ofEpochMilli(nowWallMs()).atZone(zone())
+
+fun Clock.localDate(): LocalDate = if (this is ClockReading) date else localDateTime().toLocalDate()
 
 fun Clock.epochDay(): Long = localDate().toEpochDay()
 
@@ -48,7 +74,7 @@ fun Clock.habitEpochDayAt(wall: Long, startHour: Int): Long {
 }
 
 fun Clock.startOfLocalDayMs(): Long =
-    localDate().atStartOfDay(zone()).toInstant().toEpochMilli()
+    if (this is ClockReading) dayStartMs else localDate().atStartOfDay(zone()).toInstant().toEpochMilli()
 
 interface PersistPort {
     fun loadWorld(): World
