@@ -14,7 +14,7 @@
 // page, with shared.js listed before it in the manifest's background.scripts, and has no importScripts.
 if (typeof importScripts === "function" && !self.Xrn) importScripts("shared.js");
 
-const { DEFAULT_PORT, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, BLOCK_PAUSE_MS, TAB_ICON_MS, TAB_ICON_PX, TAB_ICON_BYTES, hostOf, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
+const { DEFAULT_PORT, HEARTBEAT_MS, SITE_ORIGINS, FAIL_CLOSED_MS, CALL_TIMEOUT_MS, BLOCK_PAUSE_MS, TAB_ICON_MS, TAB_ICON_PX, TAB_ICON_BYTES, hostOf, locationOf, redirectRules, failClosed, blockedBy, onEngine, enginePage, pairKeyIn, signature, blockUrl } = self.Xrn;
 const OWN_PAGE = chrome.runtime.getURL("block.html");
 /** Our redirect rules' ids. Each rewrite removes the whole range first. */
 const DNR_BASE = 1000;
@@ -381,6 +381,33 @@ chrome.runtime.getPlatformInfo?.().then(({ os }) => { laptop = !!os && os !== "a
 /** The tab whose page last said it is in front. */
 let frontTab = null;
 
+/** By location: xrnrule's answer about a page behind that no rule is about, under the list [rulesCache]. */
+const unruled = new Map();
+/** When xrnrule was last asked about any page. */
+let askedAt = 0;
+/** One question to xrnrule does for all the pages behind this long: under a beat, so each beat has one. */
+const ASKED_MS = HEARTBEAT_MS - 500;
+
+/**
+ * What a page behind hears without xrnrule being asked again, or null: that no rule is about it. A
+ * big screen has a dozen such pages in sight, and each asked every 2.5 s, all day. A new rule is
+ * heard of as soon as before: one question still goes at every beat, whoever's, its answer names
+ * the rule list, and a new list moves the tabs it blocks ([moveBlockedTabs]).
+ */
+function answeredBefore(host) {
+  const since = Date.now() - askedAt;
+  if (reachable !== true || since < 0 || since >= ASKED_MS) return null;
+  const said = unruled.get(host);
+  return said && said.rules === rulesCache?.v ? said : null;
+}
+
+/** Keeps [verdict] for [answeredBefore] if no block names [host]: nothing about it can change but by the list. */
+function keepAnswer(host, verdict) {
+  if (unruled.size >= 200) unruled.clear();
+  if (!verdict.blocked && !verdict.label && !verdict.left && !verdict.icon) unruled.set(host, verdict);
+  else unruled.delete(host);
+}
+
 /**
  * Tells xrnrule which site is in front ([host] null: none, or a page that isn't a website) and
  * returns its answer: blocked or not, and what runs out first. [standIn]: our block page,
@@ -396,6 +423,9 @@ let frontTab = null;
 async function beat(host, focused, standIn = false, playing = false, inPrivate = false, extras = {}, tabId = null) {
   const behind = laptop && !focused && !standIn && !playing && tabId != null && frontTab != null && tabId !== frontTab;
   if (focused && tabId != null) frontTab = tabId;
+  const known = behind ? answeredBefore(host) : null;
+  if (known) return known;
+  askedAt = Date.now();
   if (!(await showAccess())) return { ...(await unanswered(host)), access: false };
   try {
     const body = { host, focused, standIn, playing, inPrivate, incognito, version: chrome.runtime.getManifest().version };
@@ -406,6 +436,7 @@ async function beat(host, focused, standIn = false, playing = false, inPrivate =
     }
     const verdict = behind ? await call(`/ext/check?host=${encodeURIComponent(host ?? "")}`) : await call("/ext/heartbeat", body);
     badge(true);
+    if (behind) keepAnswer(host, verdict);
     const rules = await cachedRules();
     if (!rules || rules.v !== verdict.rules) refreshRules();
     return verdict;

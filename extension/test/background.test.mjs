@@ -722,3 +722,54 @@ test("on the phone every page in sight speaks for the site in front, focused or 
   await unknown.say(2, "example.org", false);
   assert.deepEqual(unknown.heard(), ["beat example.com in front", "beat example.org behind"]);
 });
+
+test("pages behind on sites with no rule don't each ask xrnrule every 2.5 s; one question at a time does for all", async () => {
+  // Fourteen pages in sight on a big screen, none with a rule: 12 calls a second all day, 7 ms of
+  // xrnrule's time each, for fourteen times the answer "no rule".
+  const b = await browserOn("linux", { ruled: ["youtube.com/watch"] });
+  const behind = Array.from({ length: 14 }, (_, i) => `site${i}.example`);
+  const round = async () => {
+    await b.say(1, "example.com", true);
+    for (const [i, host] of behind.entries()) assert.equal((await b.say(10 + i, host, false)).blocked, false);
+  };
+  await round(); // each asked once: xrnrule says there's no rule
+  assert.equal(b.heard().length, 15);
+  for (let i = 0; i < 4; i++) {
+    b.clock.now += b.sandbox.Xrn.HEARTBEAT_MS;
+    await round();
+    assert.deepEqual(b.heard(), ["beat example.com in front"], "the page in front speaks every time");
+  }
+
+  // One with a rule is asked about every time: what's left of it runs on.
+  await b.say(30, "youtube.com/watch", false);
+  await b.say(30, "youtube.com/watch", false);
+  assert.deepEqual(b.heard(), ["check youtube.com/watch", "check youtube.com/watch"]);
+
+  // With no page in front, one of those behind asks at each beat, so a new rule is heard of as soon as ever.
+  for (let i = 0; i < 3; i++) {
+    b.clock.now += b.sandbox.Xrn.HEARTBEAT_MS - 400; // timers run a little early or late
+    for (const [j, host] of behind.entries()) await b.say(10 + j, host, false);
+    assert.equal(b.heard().length, 1);
+  }
+
+  // The rules change: what was said under the old ones is no answer any more.
+  b.state.v = "2";
+  b.clock.now += b.sandbox.Xrn.HEARTBEAT_MS;
+  await b.say(1, "example.com", true);
+  await settle();
+  await settle();
+  b.heard();
+  await b.say(10, behind[0], false);
+  assert.deepEqual(b.heard(), [`check ${behind[0]}`]);
+});
+
+test("a page behind doesn't pass for answered while xrnrule is gone", async () => {
+  const b = await browserOn("linux");
+  await b.say(1, "example.com", true);
+  await b.say(2, "example.org", false);
+  assert.equal((await b.say(2, "example.org", false)).offline, undefined);
+  b.state.down = true;
+  await b.say(1, "example.com", true);
+  assert.equal((await b.say(2, "example.org", false)).offline, true, "it hears that xrnrule is gone, at once");
+  assert.ok(b.stored.offlineSince, "and the silence is counted (I48)");
+});
