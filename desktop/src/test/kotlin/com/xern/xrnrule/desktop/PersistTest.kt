@@ -2,13 +2,16 @@ package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEngine
+import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.BlockLock
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.EarnedCredit
 import com.xern.xrnrule.domain.Reward
 import com.xern.xrnrule.domain.UnlockSession
 import com.xern.xrnrule.domain.Clock
+import com.xern.xrnrule.domain.DeviceKind
 import com.xern.xrnrule.domain.EnforcementTier
+import com.xern.xrnrule.domain.HabitProgress
 import com.xern.xrnrule.domain.Settings
 import com.xern.xrnrule.domain.SharedState
 import com.xern.xrnrule.domain.Trigger
@@ -212,6 +215,79 @@ class PersistTest {
             assertTrue("$failed", failed is WriteFailed)
             assertEquals("new", file.readText())
             assertEquals(listOf("clock.json"), dir.list()!!.toList())
+        } finally {
+            dir.setWritable(true)
+            dir.deleteRecursively()
+        }
+    }
+
+    /** A clock the test moves. */
+    private class Hands(var mono: Long = 5_000_000) : Clock {
+        override fun nowMonotonicMs() = mono
+        override fun nowWallMs() = 1_800_000_000_000L + mono
+        override fun zone(): ZoneId = ZoneId.of("UTC")
+    }
+
+    @Test
+    fun whatIsHeldBackOutlastsAFlushThatCantWriteIt() {
+        // The daemon flushes as the screen locks, on its one loop: the failure ended that loop, and
+        // with it every tick, while the local server went on telling the extension that all was well.
+        val dir = Files.createTempDirectory("xrnrule-flush").toFile()
+        try {
+            val clock = Hands()
+            val file = File(dir, "world.json")
+            val persist = FilePersist(file, clock)
+            fun used(ms: Long) = World(deviceId = "laptop-1", progress = mapOf("b" to HabitProgress("b", windowStart = 0, lastUpdated = ms, limitUsedMs = ms)))
+            persist.save(used(1))
+            val ticked = used(1_001)
+            clock.mono += 1_000
+            persist.save(ticked) // only bookkeeping: held back
+            dir.setWritable(false)
+            persist.flush()
+            dir.setWritable(true)
+            assertEquals(used(1).progress, FilePersist(file, clock).loadWorld().progress)
+            persist.flush()
+            assertEquals(ticked.progress, FilePersist(file, clock).loadWorld().progress)
+        } finally {
+            dir.setWritable(true)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aLimitRunsOutWithADataFolderThatCantBeWritten() {
+        // A full disk, or `chmod a-w` on the folder: every event failed at its save, so the world
+        // stood still, and a site's limit kept what it had left for as long as the folder stayed so.
+        val dir = Files.createTempDirectory("xrnrule-full").toFile()
+        try {
+            val clock = Hands()
+            val limit = Block(
+                "b", "B", targetSites = setOf("youtube.com"), trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
+                mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 10 * 60_000,
+            )
+            val lockdown = Block(
+                "l", "L", targetSites = setOf("example.com"), trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
+                mode = BlockMode.LOCKDOWN, lockdownMs = 60_000,
+            )
+            val persist = FilePersist(File(dir, "world.json"), clock)
+            persist.save(World(blocks = listOf(limit, lockdown), deviceId = "laptop-1", deviceKind = DeviceKind.LAPTOP))
+            val store = Store(BlockEngine(), persist, clock, CoroutineScope(Dispatchers.Unconfined))
+            runBlocking { store.dispatchAndGet(BlockEvent.BootOrColdStart) }
+            dir.setWritable(false)
+            fun see(event: BlockEvent) = runCatching { runBlocking { store.dispatchAndGet(event) } }
+            see(BlockEvent.ForegroundChanged("zen", "youtube.com"))
+            repeat(11 * 60) {
+                clock.mono += 1_000
+                see(BlockEvent.Tick)
+            }
+            assertTrue("used up", store.world.value.appliedShield.siteBlocked("youtube.com"))
+            // What somebody asks for is refused, not done and forgotten at the next start.
+            assertTrue(see(BlockEvent.StartLockdown("l")).exceptionOrNull() is WriteFailed)
+            // Room again: the next tick saves it all.
+            dir.setWritable(true)
+            clock.mono += 1_000
+            see(BlockEvent.Tick)
+            assertTrue(FilePersist(File(dir, "world.json"), clock).loadWorld().appliedShield.siteBlocked("youtube.com"))
         } finally {
             dir.setWritable(true)
             dir.deleteRecursively()

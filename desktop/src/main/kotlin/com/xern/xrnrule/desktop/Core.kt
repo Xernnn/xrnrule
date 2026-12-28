@@ -300,9 +300,14 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
         write(world)
     }
 
+    /** What is held back, written now. A write that fails is only said: what it held goes with the next save. */
     @Synchronized
     fun flush() {
-        pending?.let(::write)
+        try {
+            pending?.let(::write)
+        } catch (e: WriteFailed) {
+            System.err.println("xrnrule-desktop: ${e.message}")
+        }
     }
 
     private fun write(world: World) {
@@ -556,11 +561,37 @@ class Store(
         feed()
     }
 
+    /**
+     * [persist] for what this laptop sees for itself (time passing, an app or a site coming in
+     * front): that counts whether or not it can be saved. With the disk full, or the data folder
+     * made read-only, the world stood still instead: every limit stopped at what it had left, and
+     * the extension went on hearing so. What a person asks for still has to be saved to happen, or
+     * a restart would give an unlock already used back.
+     */
+    private val saveIfPossible = object : PersistPort {
+        private var failing = false
+
+        override fun loadWorld() = persist.loadWorld()
+        override fun save(world: World) {
+            val failed = runCatching { persist.save(world) }.exceptionOrNull()
+            if (failed != null && failed !is WriteFailed) throw failed
+            if (failed != null && !failing) System.err.println("xrnrule-desktop: ${failed.message}; counting on without it")
+            failing = failed != null
+        }
+    }
+
+    private fun seenHere(event: BlockEvent): Boolean = when (event) {
+        is BlockEvent.Tick, is BlockEvent.BootOrColdStart, is BlockEvent.ForegroundChanged,
+        is BlockEvent.BackgroundChanged, is BlockEvent.VideoChanged,
+        -> true
+        else -> false
+    }
+
     /** As [dispatchAndGet], with the effects too: the caller wants to know how it went. */
     suspend fun dispatchOutcome(event: BlockEvent): Outcome = mutex.withLock {
         val now = Moment(clock)
         val outcome = engine.reduce(_world.value, event, now)
-        applyOutcome(outcome, persist, shield, telemetry, now.nowWallMs())
+        applyOutcome(outcome, if (seenHere(event)) saveIfPossible else persist, shield, telemetry, now.nowWallMs())
         _world.value = outcome.world
         outcome.effects.forEach { _effects.tryEmit(it) }
         outcome

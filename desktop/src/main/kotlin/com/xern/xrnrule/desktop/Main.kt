@@ -18,6 +18,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +32,39 @@ import kotlin.system.exitProcess
  * xrnrule on the laptop: the same engine as the phone, enforcing the same shared blocks on
  * desktop apps (KWin or Hyprland) and websites (the browser extension). See `desktop/README.md`.
  */
-fun main() = runBlocking {
+fun main() {
+    try {
+        runBlocking { daemon() }
+    } catch (e: Throwable) {
+        e.printStackTrace()
+    }
+    // Never half running: the local server's thread would keep the process, and go on telling the
+    // extension that all is well, with nothing counting behind it. systemd starts it again.
+    exitProcess(1)
+}
+
+/**
+ * [second] once a second, for good. One that fails is said, and the next comes as ever: a file that
+ * couldn't be written as the screen locked ended the counting for as long as the daemon ran.
+ */
+internal suspend fun everySecond(pauseMs: Long = 1_000, second: suspend (Int) -> Unit) {
+    var seconds = 0
+    var said: String? = null
+    while (true) {
+        try {
+            second(seconds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if ("$e" != said) System.err.println("xrnrule-desktop: ${e.stackTraceToString()}")
+            said = "$e" // not again every second
+        }
+        seconds++
+        delay(pauseMs)
+    }
+}
+
+private suspend fun daemon() {
     val config = Config.load()
     config.dataDir.mkdirs()
     // The habit history, blocks and event log are this user's alone: owner-only, like ~/.ssh.
@@ -130,13 +163,12 @@ fun main() = runBlocking {
     // The tick: ~1 s while anything time-based is live; screen lock means nothing in use; a gap
     // (the laptop slept) re-anchors timers rather than crediting the sleep to whatever was in front.
     var lastMono = clock.nowMonotonicMs()
-    var seconds = 0
     var extensionAlerted = false
     var syncFailingSince: Long? = null
     var syncAlerted = false
     var phoneAlerted = false
     val lapses = LapseNotices(BlockEngine())
-    while (true) {
+    everySecond { seconds ->
         val now = clock.nowMonotonicMs()
         if (now - lastMono > 10_000) {
             withContext(Dispatchers.IO) { clock.check() } // the clock may have been set while it slept
@@ -208,8 +240,6 @@ fun main() = runBlocking {
             if (quiet != null && !phoneAlerted) notifier.notify("The phone has gone quiet", PhoneWatch.text(quiet))
             phoneAlerted = quiet != null
         }
-        seconds++
-        delay(1_000)
     }
 }
 
