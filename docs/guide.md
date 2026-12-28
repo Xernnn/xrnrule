@@ -1,6 +1,6 @@
 # How xrnrule works
 
-A tour of the whole app as it is in phone 0.16.1, laptop 0.17.1 and browser extension 2.6.0. Names in
+A tour of the whole app as it is in phone 0.16.2, laptop 0.17.2 and browser extension 2.6.0. Names in
 **bold** are what the screens say. The blocks in the examples are made up.
 
 1. [The idea](#1-the-idea)
@@ -133,7 +133,10 @@ A call always gets through: a blocked app that is ringing or in a call stays ope
 
 <img src="screenshots/phone-block-screen.png" width="260" alt="The phone's block screen">
 
-The screen says why, when it opens, and what's left to do. The ways through:
+The screen says why, when it opens, and what's left to do. A block held by time is drawn: today's 24
+hours with a mark at now (red holds it, grey is blocked, green is open), the days of the week it has
+hours on, so many minutes in a row and the break after them, the day's limit, and the phone and the
+laptop, joined by a line when they count together. The ways through:
 
 | Way | Works on | Cost |
 |---|---|---|

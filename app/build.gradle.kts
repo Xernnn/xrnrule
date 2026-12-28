@@ -32,8 +32,8 @@ android {
         targetSdk = 36
         // The phone and the self-update channel go by versionCode alone; the name is for people.
         // scripts/release.mjs may raise the code past what the server has, and leaves the name.
-        versionCode = 47
-        versionName = "0.16.1"
+        versionCode = 48
+        versionName = "0.16.2"
     }
 
     buildFeatures {

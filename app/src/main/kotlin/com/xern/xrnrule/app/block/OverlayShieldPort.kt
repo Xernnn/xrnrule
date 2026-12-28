@@ -38,6 +38,7 @@ import com.xern.xrnrule.app.data.SharedSync
 import com.xern.xrnrule.app.data.WorldStore
 import com.xern.xrnrule.app.ui.AppLinks
 import com.xern.xrnrule.app.ui.BlockOverlayContent
+import com.xern.xrnrule.app.ui.HeldPicture
 import com.xern.xrnrule.app.ui.GoalInfo
 import com.xern.xrnrule.app.ui.goalInfo
 import com.xern.xrnrule.app.web.ExtensionWebsiteMonitor
@@ -213,6 +214,7 @@ class OverlayShieldPort(
                 ?.joinToString(" or ") { appLabel(it) },
             back = block?.let { held -> { BlockTexts.back(engine, world, held, clock, target) } },
             openWaitLeftMs = block?.let { held -> { engine.openWaitRemainingMs(world, held.id, clock) } },
+            picture = block?.let { held -> { HeldPicture.of(engine, world, held, clock, target) } },
             timerMs = block?.let { world.progress[it.id]?.accumulatedMs } ?: 0,
             timerRunning = block?.let { world.progress[it.id]?.timerRunning } == true,
             redeemRejection = block?.takeIf { it.state == BlockState.EARNED }?.let { engine.redeemRejection(world, it.id, clock) },
@@ -480,6 +482,8 @@ class OverlayShieldPort(
         val back: (() -> BlockTexts.Back?)? = null,
         /** [BlockReason.WAIT]: what's left of the pause before the open (I53), for its ring. */
         val openWaitLeftMs: (() -> Long)? = null,
+        /** Held by time: its rules as [HeldCard] draws them, asked each second too. */
+        val picture: (() -> HeldPicture?)? = null,
         /** TIMER / COMBINED: time counted so far, and whether the timer is running. */
         val timerMs: Long = 0,
         val timerRunning: Boolean = false,

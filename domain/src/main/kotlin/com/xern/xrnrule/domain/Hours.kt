@@ -44,6 +44,27 @@ object Hours {
         return if (now in began until ends) began to ends else null
     }
 
+    /**
+     * The stretches of ISO weekday [day] that [schedule] holds, as minutes of that day from..to,
+     * merged and in order (I20, I30): a window past midnight runs into the next day. The pages'
+     * `daySpans` (server/web/ui.js) is the same.
+     */
+    fun day(schedule: Schedule, day: Int): List<Pair<Int, Int>> {
+        val before = if (day == 1) 7 else day - 1
+        val spans = (listOf(schedule.activeDays to schedule.activeWindow) + schedule.moreWindows.map { it.days to it.window }).flatMap { (days, w) ->
+            val start = w?.startMinuteOfDay ?: 0
+            val end = w?.endMinuteOfDay ?: DAY_MIN
+            listOfNotNull(
+                (start to if (start < end) end else DAY_MIN).takeIf { day in days && start != end },
+                (0 to end).takeIf { before in days && start > end && end > 0 },
+            )
+        }.sortedBy { it.first }
+        return spans.fold(emptyList()) { merged, (from, to) ->
+            val last = merged.lastOrNull()
+            if (last != null && from <= last.second) merged.dropLast(1) + (last.first to maxOf(last.second, to)) else merged + (from to to)
+        }
+    }
+
     /** The minutes of a week, from Monday's first, that [schedule] holds (I20, I30). */
     fun week(schedule: Schedule): Set<Int> {
         val out = HashSet<Int>()

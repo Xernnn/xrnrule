@@ -212,6 +212,13 @@ fun BlockOverlayContent(
                                 textAlign = TextAlign.Center,
                             )
                         }
+                        // While the sentence is typed or a wait runs, that's the page's one thing.
+                        if (strict && overrideLeft == null && openWaitLeft == null) {
+                            ui?.picture?.invoke()?.let {
+                                Gap(26)
+                                HeldCard(it)
+                            }
+                        }
                         Gap(28)
                         if (ui != null && strict) {
                             Column(Modifier.fillMaxWidth()) { OverrideSection(ui, overrideLeft, onClaimOverride, onCancelOverride) }
