@@ -174,6 +174,8 @@ class ExtensionServer(
             } catch (_: RuntimeException) {
                 // A request we can't make sense of. Nothing may escape this thread: an uncaught
                 // exception on any thread takes the whole app, and every block with it, down.
+            } catch (_: StackOverflowError) {
+                // One nested, or repeated, deeper than reading it has room for: the same.
             }
         }
     }
