@@ -201,6 +201,8 @@ const TONE = { blocked: "blocked", open: "open", earned: "earned", idle: "idle" 
 /** A done ring, to look at: this page changes nothing. */
 const doneRing = (done) => h("input", { type: "checkbox", class: "tick", checked: done, disabled: true, tabindex: -1, "aria-label": done ? "Done" : "Not done" });
 
+const habitTile = () => h("img", { class: "logo s20", src: "xrnloop.svg", alt: "" });
+
 /**
  * A block's card, as Habits First's and the phone's, to look at: the icons of what it covers and
  * its name, how it stands in grey words after a coloured dot, its day so far; at the right, its
@@ -236,12 +238,13 @@ function blockCard(block, items, now, day) {
   if (mode === "HABIT" && on) {
     const t = block.trigger ?? {};
     const parts = [];
-    // A linked habit's progress is the habit server's, not in the shared state: its name only.
+    // A linked habit's progress is the habit server's, not in the shared state: its name only,
+    // beside the habits' own tile, as a tick would say it's done.
     if (t.type !== "TIMER") {
       for (const i of items) {
         const every = i.habitId && i.unitAmount > 0 ? ` · every ${Math.round(i.unitAmount / 1000)}` : "";
         parts.push(i.habitId
-          ? row({ ic: "task", label: i.text + (i.linkedDay === "YESTERDAY" ? " (yesterday)" : "") + every })
+          ? row({ ic: habitTile(), label: i.text + (i.linkedDay === "YESTERDAY" ? " (yesterday)" : "") + every })
           : row({ ic: i.tag ? "nfc" : "task", tone: "plain", label: i.text, dim: i.done, action: doneRing(!!i.done) }));
       }
     }
