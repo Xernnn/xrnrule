@@ -82,7 +82,7 @@ object ExtensionPairing {
 
     /** A new key to hand to a browser: the one waiting before it is dropped, as are keys past [MAX_KEYS]. */
     fun issue(state: State, nowWall: Long, random: SecureRandom = SecureRandom()): Pair<State, Key> {
-        fun hex(bytes: Int) = ByteArray(bytes).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+        fun hex(bytes: Int) = hex(ByteArray(bytes).also(random::nextBytes))
         val key = Key(hex(8), hex(32), nowWall)
         val used = state.keys.filter { it.usedAtWall != null }.sortedByDescending { it.usedAtWall }.take(MAX_KEYS - 1)
         return state.copy(keys = used + key) to key
@@ -94,7 +94,12 @@ object ExtensionPairing {
     /** The mac of one call: HMAC-SHA256 under [secret] of [id], [ts], [method], [target] and [body], a line each. */
     fun mac(secret: String, id: String, ts: Long, method: String, target: String, body: String): String {
         val hmac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256")) }
-        return hmac.doFinal("$id\n$ts\n$method\n$target\n$body".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        return hex(hmac.doFinal("$id\n$ts\n$method\n$target\n$body".toByteArray(Charsets.UTF_8)))
+    }
+
+    /** Two digits a byte, put down one by one: every call of a page is signed, and a format for each byte cost more than the mac. */
+    private fun hex(bytes: ByteArray): String = buildString(bytes.size * 2) {
+        for (b in bytes) append(Character.forDigit(b.toInt() shr 4 and 0xf, 16)).append(Character.forDigit(b.toInt() and 0xf, 16))
     }
 
     /** What the extension sends as [HEADER] (extension/shared.js `signature`, the same). */
