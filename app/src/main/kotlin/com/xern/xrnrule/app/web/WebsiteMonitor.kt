@@ -119,9 +119,12 @@ data class Sighting(val host: String, val timed: Boolean = true, val channels: S
  * 2.5 s; a page that stops (closed, the browser sent to the background) is forgotten after
  * [FRESH_MS], so a site doesn't linger in front of a different screen.
  */
-object SiteSightings {
+object SiteSightings : Sightings(SystemClock::elapsedRealtime) {
     const val FRESH_MS = 6_000L
+}
 
+/** [SiteSightings], on any clock ([now], as `elapsedRealtime`), so it can be tested without a phone. */
+open class Sightings(private val now: () -> Long) {
     private val _current = MutableStateFlow<Sighting?>(null)
     val current: StateFlow<Sighting?> = _current.asStateFlow()
 
@@ -148,7 +151,7 @@ object SiteSightings {
      * fresh process gives the extension the usual time to check in before calling it silent.
      */
     @Volatile
-    var lastHeardElapsed: Long = SystemClock.elapsedRealtime()
+    var lastHeardElapsed: Long = now()
         private set
 
     /** Whether the extension has called this process at all. */
@@ -169,13 +172,30 @@ object SiteSightings {
     val voice = ExtensionVoice()
 
     fun heard() {
-        lastHeardElapsed = SystemClock.elapsedRealtime()
+        lastHeardElapsed = now()
         everHeard = true
+    }
+
+    /** The page the extension itself last said is in front, and when: what the served block page can't speak over ([standIn]). */
+    @Volatile
+    private var signedPage: Pair<String, Long>? = null
+
+    /**
+     * The extension asked for the rules. It does so as the served block page opens, which it says
+     * nothing of itself: the page it named before may be gone, so that word no longer holds
+     * [standIn] back. (It also asks once a minute with the page still there; the page's next
+     * report, within 2.5 s, holds it back again.)
+     */
+    fun rulesAsked() {
+        signedPage = null
     }
 
     /** The site you chose to leave on the block screen, and until when it stays out of front (`elapsedRealtime`). */
     @Volatile
-    private var leaving: Pair<String, Long>? = null
+    private var leaving: Leaving? = null
+
+    /** [latest]: however long its tab takes, [site] can be in front again from then. */
+    private class Leaving(val site: String, val until: Long, val latest: Long)
 
     /**
      * The block screen's "Leave this site": the screen goes at once, and the extension's
@@ -183,7 +203,8 @@ object SiteSightings {
      * You stay in the browser, instead of being sent home with the blocked tab still in front.
      */
     fun leave(site: String) {
-        leaving = site to SystemClock.elapsedRealtime() + LEAVE_FIRST_MS
+        val at = now()
+        leaving = Leaving(site, at + LEAVE_FIRST_MS, at + LEAVE_WHOLE_MS)
         _current.value = null
         _video.value = null
     }
@@ -191,32 +212,53 @@ object SiteSightings {
     /**
      * The extension's report: [host] in front, or null for a page that isn't a website.
      * [standIn]: from its block page, standing in for [host]. [inPrivate]: a page in a private tab
-     * (extension 2.3.12 on). [fromExtension] false: the block page this app serves, which any app
-     * can stand in for (it has no key, I56): it keeps its site in front, but never says the
-     * extension is there; that only the extension's own signed calls say ([heard]). [channels]
-     * and [video]: what the page in front says it belongs to and plays ([PageFacts]). Returns
-     * whether that page should leave (see [leave]).
+     * (extension 2.3.12 on). [channels] and [video]: what the page in front says it belongs to and
+     * plays ([PageFacts]). Returns whether that page should leave (see [leave]).
      */
     fun report(
         host: String?,
         standIn: Boolean,
         inPrivate: Boolean = false,
-        fromExtension: Boolean = true,
         channels: Set<String> = emptySet(),
         video: PageVideo? = null,
     ): Boolean {
-        if (fromExtension) heard()
-        val now = SystemClock.elapsedRealtime()
-        reportedAtElapsed = now
+        heard()
+        val at = now()
+        voice.report(site = host != null, standIn = standIn, atElapsed = at)
+        signedPage = host?.let { it to at }
+        return front(host, standIn, timed = !standIn && !inPrivate, channels, video, at)
+    }
+
+    /**
+     * The block page this app serves, standing in for [site] every second (`/block/beat`). It has no
+     * key, so any app on the phone can say the same (I56). It may only keep a site in front that is
+     * [blocked] now, and not over the page the extension itself named in the last [SIGNED_MS]:
+     * naming another site used to take the one being read out of front, and its minutes stopped
+     * counting. Nor does it say the extension is there; only the extension's own signed calls do
+     * ([heard]). Returns whether the page should leave (see [leave]).
+     */
+    fun standIn(site: String?, blocked: Boolean): Boolean {
+        if (site == null || !blocked) return false
+        val at = now()
+        val named = signedPage?.takeIf { (page, since) -> at - since < SIGNED_MS && !sameSite(page, site) }
+        if (named != null && !isLeft(site, at)) return false
+        return front(site, standIn = true, timed = false, emptySet(), null, at)
+    }
+
+    private fun sameSite(a: String, b: String): Boolean =
+        Sites.hostOf(a).let { x -> Sites.hostOf(b).let { y -> Sites.matches(x, y) || Sites.matches(y, x) } }
+
+    /** You chose to leave [site] a moment ago ([leave]). */
+    private fun isLeft(site: String, at: Long): Boolean =
+        leaving?.let { Sites.hostOf(it.site) == Sites.hostOf(site) && at < it.until } == true
+
+    private fun front(host: String?, standIn: Boolean, timed: Boolean, channels: Set<String>, video: PageVideo?, at: Long): Boolean {
+        reportedAtElapsed = at
         lastReportWasSite = host != null
-        if (fromExtension) voice.report(site = host != null, standIn = standIn, atElapsed = now)
-        val left = leaving?.takeIf { (site, until) ->
-            host != null && Sites.hostOf(site) == Sites.hostOf(host) && now < until
-        }
-        if (left == null) {
-            _current.value = host?.let { Sighting(it, timed = !standIn && !inPrivate, channels = channels) }
+        if (host == null || !isLeft(host, at)) {
+            _current.value = host?.let { Sighting(it, timed, channels) }
             if (host != null && video != null) {
-                _video.value = VideoSeen(host, video.key, now + video.leftMs, now)
+                _video.value = VideoSeen(host, video.key, at + video.leftMs, at)
             } else if (_video.value?.host != host) {
                 _video.value = null
             }
@@ -226,7 +268,7 @@ object SiteSightings {
         // leave starts the wait again, so a step back onto another one for the site leaves too.
         _current.value = null
         _video.value = null
-        if (standIn) leaving = left.first to now + LEAVE_MS
+        if (standIn) leaving = leaving?.let { Leaving(it.site, minOf(at + LEAVE_MS, it.latest), it.latest) }
         return standIn
     }
 
@@ -239,19 +281,29 @@ object SiteSightings {
         nowElapsed - lastHeardElapsed >= EXTENSION_SILENCE_MS ||
             (lastReportWasSite && nowElapsed - reportedAtElapsed >= SITE_SILENCE_MS)
 
-    private const val SITE_SILENCE_MS = 15_000L
-    /** How long a site you left stays out of front while its tab steps off it. */
-    private const val LEAVE_MS = 4_000L
-    /** The same from the press: the page may still be greyed out, its block page yet to report. */
-    private const val LEAVE_FIRST_MS = 9_000L
-    private const val EXTENSION_SILENCE_MS = 90_000L
-
     /** Called every second by [ExtensionServer]. */
     fun expire() {
-        val now = SystemClock.elapsedRealtime()
-        if (_current.value != null && now - reportedAtElapsed > FRESH_MS) _current.value = null
-        if (_video.value?.let { now - it.atElapsed > FRESH_MS } == true) _video.value = null
-        if (playingAt.values.removeIf { now - it > FRESH_MS }) _playing.value = playingAt.keys.toSet()
+        val at = now()
+        if (_current.value != null && at - reportedAtElapsed > SiteSightings.FRESH_MS) _current.value = null
+        if (_video.value?.let { at - it.atElapsed > SiteSightings.FRESH_MS } == true) _video.value = null
+        if (playingAt.values.removeIf { at - it > SiteSightings.FRESH_MS }) _playing.value = playingAt.keys.toSet()
+    }
+
+    private companion object {
+        const val SITE_SILENCE_MS = 15_000L
+
+        /** How long the extension's word on the page in front holds against [standIn]: a page says so every 2.5 s. */
+        const val SIGNED_MS = 3_000L
+
+        /** How long a site you left stays out of front while its tab steps off it. */
+        const val LEAVE_MS = 4_000L
+
+        /** The same from the press: the page may still be greyed out, its block page yet to report. */
+        const val LEAVE_FIRST_MS = 9_000L
+
+        /** And at most, however many block pages it steps back onto. */
+        const val LEAVE_WHOLE_MS = 30_000L
+        const val EXTENSION_SILENCE_MS = 90_000L
     }
 }
 

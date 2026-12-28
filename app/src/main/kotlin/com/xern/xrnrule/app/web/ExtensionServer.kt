@@ -4,10 +4,13 @@ import android.content.res.AssetManager
 import android.os.SystemClock
 import com.xern.xrnrule.app.data.SiteIconCache
 import com.xern.xrnrule.app.data.WorldStore
+import com.xern.xrnrule.domain.BlockEngine
+import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Icons
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.World
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,7 +46,8 @@ import kotlin.concurrent.thread
  * on the phone can still call it, so the extension's door (`/ext/…`) takes only calls signed with
  * the key this app handed to the extension's browser ([PhonePairing], I56): another app is told
  * nothing and counts for nothing there. The served block page reports on a door of its own
- * (`/block/beat`), standing in for its site and never for the extension. Nothing anyone sends may
+ * (`/block/beat`), standing in for its site while that is blocked and never for the extension
+ * ([Sightings.standIn]). Nothing anyone sends may
  * crash the app (see [handle]), and the extension only follows a block page on this address, so
  * an app that took the port while xrnrule was down couldn't send blocked sites anywhere else.
  */
@@ -221,8 +225,7 @@ class ExtensionServer(
             method == "POST" && path == "/block/beat" -> {
                 val beat = runCatching { json.decodeFromString(Heartbeat.serializer(), body) }.getOrNull()
                     ?: return Reply(400, "bad heartbeat")
-                val leave = SiteSightings.report(beat.host?.let(Sites::normalizeTarget), standIn = true, fromExtension = false)
-                Reply(200, encode(verdict(beat.host).copy(leave = leave)))
+                Reply(200, encode(standIn(SiteSightings, store.engine, store.world.value, store.clock, beat.host)))
             }
             // The extension trying the key it found in the pairing link: only one this app handed out will do.
             method == "GET" && path == "/ext/pair" ->
@@ -230,8 +233,10 @@ class ExtensionServer(
             // Where the pairing link lands; the extension takes the key from the address and moves on.
             method == "GET" && path == "/pair" -> Reply(200, "xrnrule")
             method == "GET" && path == "/ext/check" -> Reply(200, encode(verdict(query["host"])))
-            method == "GET" && path == "/ext/rules" ->
+            method == "GET" && path == "/ext/rules" -> {
+                SiteSightings.rulesAsked()
                 Reply(200, json.encodeToString(ExtensionApi.SiteRules.serializer(), ExtensionApi.rules(store.world.value, BLOCK_PAGE)))
+            }
             method == "GET" && path in PAGE_FILES -> PAGE_FILES.getValue(path).let { (file, type) -> asset(file, type) }
             else -> Reply(404, "not found")
         }
@@ -295,6 +300,17 @@ class ExtensionServer(
          */
         internal fun caller(method: String, target: String, headers: Map<String, String>, body: String, pairing: PhonePairing): ExtensionPairing.Caller? =
             if (!target.startsWith("/ext/")) null else pairing.check(headers[ExtensionPairing.HEADER.lowercase()], method, target, body)
+
+        /**
+         * What the served block page, standing in for [host], is answered. Any app can ask the same
+         * (I56), so the answer is only what that page goes by: whether the site is blocked, and
+         * whether to leave. Which block, until when and why is on the block screen over the page.
+         */
+        internal fun standIn(sightings: Sightings, engine: BlockEngine, world: World, clock: Clock, host: String?): ExtensionApi.SiteVerdict {
+            val site = host?.let(Sites::normalizeTarget)
+            val blocked = site != null && engine.shieldPlan(world, clock).siteBlocked(site)
+            return ExtensionApi.SiteVerdict(site, blocked, page = BLOCK_PAGE, leave = sightings.standIn(site, blocked))
+        }
 
         private const val NOT_PAIRED = """{"error":"not paired"}"""
 
