@@ -2039,12 +2039,22 @@ function render() {
   showOff();
 }
 
+/** Seconds between looks while nobody can see the page: for its title, and a blocked site that has opened. */
+const HIDDEN_EVERY = 30;
+let hiddenFor = 0;
+const inSight = () => document.visibilityState === "visible";
+
 refresh();
 setInterval(() => {
-  refresh();
+  hiddenFor = inSight() ? 0 : hiddenFor + 1;
+  if (hiddenFor % HIDDEN_EVERY === 0) refresh();
   tickGuard();
 }, 1000);
-setInterval(heartbeat, 2000);
+document.addEventListener("visibilitychange", () => {
+  heartbeat();
+  if (inSight()) refresh();
+});
+setInterval(() => inSight() && heartbeat(), 2000);
 heartbeat();
 window.addEventListener("focus", heartbeat);
 window.addEventListener("blur", heartbeat);

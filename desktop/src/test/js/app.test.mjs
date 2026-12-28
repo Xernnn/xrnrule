@@ -15,7 +15,7 @@ function source() {
   return [read("../../../../server/web/ui.js"), read("../../../../server/web/insights.js"), read("../../main/resources/web/app.js")].join("\n;\n");
 }
 
-function load(href, window = {}) {
+function load(href, window = {}, over = {}) {
   const url = new URL(href);
   const noop = () => {};
   const page = {
@@ -29,6 +29,7 @@ function load(href, window = {}) {
     URL,
     URLSearchParams,
     Intl,
+    ...over,
   };
   vm.runInNewContext(source() + "\n;globalThis.backHere = backHere; globalThis.held = () => pressing; globalThis.joinTag = joinTag; globalThis.unlockWords = unlockWords; globalThis.iconSrc = iconSrc; globalThis.lockChoices = lockChoices; Object.assign(globalThis, { newFrom, blockingFirst, limitHow, locksUntil, phoneAppList, setRule, formMode, editing: (v) => (form = v), post, formChanged, formSnapshot, blockedAt: () => blockedSite, asHeldHere, todayTiles, heldCard, withState: (v) => (state = v) });", page);
   return page;
@@ -298,4 +299,34 @@ test("a block held by time is drawn: its day, its week, so long in a row and so 
   assert.equal(all(resting, "rest")[0].children[0].style.width, "60%");
   // Held by a focus event: no hours or minutes of its own to draw.
   assert.equal(page.heldCard({ ...b, hoursText: null, hoursDays: null, hasLimit: false }, "").className, "rule");
+});
+
+test("a page out of sight asks the daemon now and then, and at once when it's shown again", () => {
+  // Every open copy of the page, a tab left on the block page above all, had the daemon work the
+  // whole state out every second, whether anybody could see it or not.
+  const asked = [];
+  const intervals = [];
+  const shown = [];
+  const document = {
+    addEventListener: (type, fn) => type === "visibilitychange" && shown.push(fn),
+    getElementById: () => null, hasFocus: () => false, visibilityState: "visible", documentElement: { dataset: {} },
+  };
+  load("http://127.0.0.1:47321/block?site=reddit.com", {}, {
+    document,
+    fetch: (url) => { asked.push(String(url).split("?")[0]); return new Promise(() => {}); },
+    setInterval: (fn, ms) => intervals.push({ fn, ms }),
+  });
+  const seconds = (n) => { for (let i = 1; i <= n; i++) for (const t of intervals) if (i % (t.ms / 1000) === 0) t.fn(); };
+  const states = () => asked.splice(0).filter((path) => path === "/api/state").length;
+  states();
+  seconds(60);
+  assert.equal(states(), 60, "in sight: every second");
+  document.visibilityState = "hidden";
+  for (const fn of shown) fn();
+  assert.deepEqual(asked.splice(0), ["/api/heartbeat"], "it says once that it is no longer in front");
+  seconds(60);
+  assert.deepEqual(asked.splice(0), ["/api/state", "/api/state"], "out of sight: twice a minute, and nothing else");
+  document.visibilityState = "visible";
+  for (const fn of shown) fn();
+  assert.equal(states(), 1, "shown again: at once");
 });
