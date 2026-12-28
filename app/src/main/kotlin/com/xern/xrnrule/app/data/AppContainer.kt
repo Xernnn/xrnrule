@@ -17,7 +17,9 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 
 /** Process-wide singletons. Created once in [com.xern.xrnrule.app.XrnruleApp]. */
 class AppContainer(context: Context) {
@@ -45,7 +47,8 @@ class AppContainer(context: Context) {
     /** Websites come from the xrnrule extension in the phone's browser, through [extensionServer]. */
     val websites = ExtensionWebsiteMonitor(context, wall = { clock.nowWallMs() })
 
-    val siteUsage = SiteUsageLog(File(context.filesDir, "site_usage.json"), clock)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val siteUsage = SiteUsageLog(File(context.filesDir, "site_usage.json"), clock, writer = Dispatchers.IO.limitedParallelism(1).asExecutor())
 
     /** When the block screen covered which app, for screen time. */
     val shieldSpans = ShieldSpans(File(context.filesDir, "shield_spans.tsv"))

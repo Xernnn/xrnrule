@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.Executor
 
 /**
  * Time spent on each website, per local day. Android keeps no per-site history we can read,
@@ -18,8 +19,12 @@ import java.time.Instant
  * Fed by the blocker service with the effective foreground site (null when the browser isn't in
  * front or the screen is off). Durations come from the monotonic clock and are attributed to
  * days by wall time, split at local midnight. Statistics only — not part of the engine's World.
+ *
+ * The file goes out when the browser leaves the front and every 30 s before that ([flush]), on
+ * [writer]: written where a site was heard of, on the main thread and before the engine heard of
+ * it, each page of another site held its block screen up for as long as the phone's storage took.
  */
-class SiteUsageLog(private val file: File, private val clock: Clock) {
+class SiteUsageLog(private val file: File, private val clock: Clock, private val writer: Executor) {
 
     @Serializable
     private data class Stored(val days: Map<Long, Map<String, Long>> = emptyMap())
@@ -33,20 +38,32 @@ class SiteUsageLog(private val file: File, private val clock: Clock) {
     private var openHost: String? = null
     private var openSinceMono = 0L
 
+    /** Booked since the file was last written. */
+    private var unsaved = false
+
     @Synchronized
     fun onSite(host: String?) {
         close()
         openHost = host?.let(Sites::usageHost)
         openSinceMono = clock.nowMonotonicMs()
+        if (host == null) write()
     }
 
     /** Book the running interval so far, so Insights stays current and process death loses little. */
     @Synchronized
     fun flush() {
-        val host = openHost ?: return
-        close()
-        openHost = host
-        openSinceMono = clock.nowMonotonicMs()
+        openHost?.let { host ->
+            close()
+            openHost = host
+            openSinceMono = clock.nowMonotonicMs()
+        }
+        write()
+    }
+
+    private fun write() {
+        if (!unsaved) return
+        unsaved = false
+        writer.execute { save(_days.value) }
     }
 
     private fun close() {
@@ -56,19 +73,18 @@ class SiteUsageLog(private val file: File, private val clock: Clock) {
         if (duration <= 0) return
         val end = clock.nowWallMs()
         var cursor = end - duration
-        val days = _days.value.mapValues { it.value.toMutableMap() }.toMutableMap()
+        val days = _days.value.toMutableMap()
         while (cursor < end) {
             val date = Instant.ofEpochMilli(cursor).atZone(clock.zone()).toLocalDate()
             val nextMidnight = date.plusDays(1).atStartOfDay(clock.zone()).toInstant().toEpochMilli()
             val sliceEnd = minOf(end, nextMidnight)
-            val day = days.getOrPut(date.toEpochDay()) { mutableMapOf() }
-            day.merge(host, sliceEnd - cursor, Long::plus)
+            val day = days[date.toEpochDay()].orEmpty()
+            days[date.toEpochDay()] = day + (host to (day[host] ?: 0) + sliceEnd - cursor)
             cursor = sliceEnd
         }
         val oldest = Instant.ofEpochMilli(end).atZone(clock.zone()).toLocalDate().toEpochDay() - KEEP_DAYS
-        val pruned = days.filterKeys { it > oldest }
-        _days.value = pruned
-        save(pruned)
+        _days.value = days.filterKeys { it > oldest }
+        unsaved = true
     }
 
     private fun load(): Map<Long, Map<String, Long>> = runCatching {
