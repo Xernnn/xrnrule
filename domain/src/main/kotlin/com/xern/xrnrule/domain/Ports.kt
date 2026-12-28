@@ -212,3 +212,12 @@ fun World.withoutBookkeeping(): World = copy(
     // I32: a row's use moves every tick too; the break it starts must save at once, so it stays.
     runs = runs.mapValues { (_, r) -> r.copy(ms = 0, lastActiveWall = 0) },
 )
+
+/**
+ * This world without the marks time is counted from. They move every tick, with nothing in use too,
+ * and a start sets each of them anew whatever was saved (I8), so a save of nothing else is no use.
+ */
+fun World.withoutMarks(): World = copy(
+    progress = progress.mapValues { (_, p) -> p.copy(lastUpdated = 0) },
+    sessions = sessions.mapValues { (_, s) -> s.copy(markMonotonic = null) },
+)
