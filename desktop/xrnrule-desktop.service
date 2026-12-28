@@ -7,6 +7,8 @@ PartOf=graphical-session.target
 ExecStart=%h/.local/share/xrnrule-desktop/bin/xrnrule-desktop
 Restart=always
 RestartSec=3
+# Two pools of native memory are enough here; glibc makes up to eight for every core, and keeps them.
+Environment=MALLOC_ARENA_MAX=2
 # The JVM answers a stop's SIGTERM with 143 after its shutdown hook has saved the state.
 SuccessExitStatus=143
 
