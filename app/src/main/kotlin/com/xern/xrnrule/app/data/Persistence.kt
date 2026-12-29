@@ -7,6 +7,7 @@ import com.xern.xrnrule.domain.HabitEntry
 import com.xern.xrnrule.domain.PersistPort
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.withoutBookkeeping
+import com.xern.xrnrule.domain.worthSaving
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -125,7 +126,9 @@ class FilePersistPort(private val file: File, private val sharedBase: File? = nu
  * [com.xern.xrnrule.domain.HabitProgress] markers, so saving each one rewrote the file every
  * second, all day. Anything else — a state change, a credit, the applied shield (so I7 still
  * holds: a new shield plan is always saved first) — is written at once; timer-only changes at
- * most every [maxDelayMs], and on [flush]. A process death loses at most that much accrual.
+ * most every [maxDelayMs], and on [flush]. A process death loses at most that much accrual. With
+ * nothing counted in use nothing moves that a start would miss ([worthSaving]), and nothing is
+ * written: that was the same file again every 30 s, for as long as the screen was on.
  */
 class ThrottledPersist(
     private val inner: PersistPort,
@@ -134,35 +137,47 @@ class ThrottledPersist(
 ) : PersistPort {
 
     private var saved: World? = null
+
+    /** [saved] as the next save is compared with it. */
+    private var savedRest: World? = null
+
+    /** When [saved] was written, or found to need no writing. */
     private var savedAtMono = 0L
     private var pending: World? = null
 
     @Synchronized
-    override fun loadWorld(): World = inner.loadWorld().also {
-        saved = it
-        savedAtMono = clock.nowMonotonicMs()
-    }
+    override fun loadWorld(): World = inner.loadWorld().also(::keep)
 
     @Synchronized
     override fun save(world: World) {
-        val last = saved
-        val bookkeepingOnly = last != null && world.withoutBookkeeping() == last.withoutBookkeeping()
-        if (bookkeepingOnly && clock.nowMonotonicMs() - savedAtMono < maxDelayMs) {
-            pending = world
+        if (world.withoutBookkeeping() != savedRest) {
+            write(world)
             return
         }
-        write(world)
+        pending = world
+        if (clock.nowMonotonicMs() - savedAtMono >= maxDelayMs) flush()
     }
 
-    /** Writes a held-back save now (screen off, service stopping). */
+    /** Writes a held-back save now (screen off, service stopping), if there is anything in it. */
     @Synchronized
     fun flush() {
-        pending?.let(::write)
+        val world = pending ?: return
+        if (world.worthSaving() == saved?.worthSaving()) {
+            savedAtMono = clock.nowMonotonicMs()
+            pending = null
+        } else {
+            write(world)
+        }
     }
 
     private fun write(world: World) {
         inner.save(world)
+        keep(world)
+    }
+
+    private fun keep(world: World) {
         saved = world
+        savedRest = world.withoutBookkeeping()
         savedAtMono = clock.nowMonotonicMs()
         pending = null
     }

@@ -21,6 +21,15 @@ class SitesTest {
     }
 
     @Test
+    fun anAddressMadeOfSchemesIsRefusedNotACrash() {
+        // As long as a request to the engine may be. It overflowed the stack, an error the servers
+        // on 127.0.0.1 don't catch as they do a bad request.
+        assertNull(Sites.normalize("a:".repeat(32_000) + "//video.example"))
+        assertNull(Sites.normalizeTarget("a:".repeat(32_000)))
+        assertEquals("video.example/watch", Sites.normalizeTarget("view-source:https://video.example/watch"))
+    }
+
+    @Test
     fun localhostIsASiteLike127001() {
         // The extension counts and blocks pages on other local ports; 127.0.0.1 could be a
         // target, but "localhost", one word, was refused like a search.

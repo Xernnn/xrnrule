@@ -65,7 +65,7 @@ class HabitSync(
 
     fun start() {
         scope.launch {
-            store.world
+            store.settled
                 .map { w -> w.habits.count { it.dirty } + w.habitTombstones.size + w.habitEntries.values.count { it.dirty } }
                 .distinctUntilChanged()
                 .collect { dirty -> if (dirty > 0) request(CHANGE_DEBOUNCE_MS) }

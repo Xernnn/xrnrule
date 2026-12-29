@@ -132,9 +132,11 @@ object Sites {
 
     /**
      * "https://" in front, "view-source:https://" too. Only in front: a "://" further in belongs
-     * to the path or the query, and what follows it isn't the page's host.
+     * to the path or the query, and what follows it isn't the page's host. At most eight of them: a
+     * browser puts one in front of another once, and tens of thousands in a row, which any program
+     * can send, ran out of stack.
      */
-    private val SCHEME = Regex("^(?:[a-z][a-z0-9+.-]*:)+//", RegexOption.IGNORE_CASE)
+    private val SCHEME = Regex("^(?:[a-z][a-z0-9+.-]*:){1,8}//", RegexOption.IGNORE_CASE)
 
     /**
      * The override phrase as compared (I34): no accents (a Vietnamese keyboard may add them), no
