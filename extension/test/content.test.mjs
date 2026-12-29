@@ -217,3 +217,28 @@ test("a page that has gone on to an allowed address during its pause stays there
   await settle();
   assert.deepEqual(p.replaced, []);
 });
+
+test("put into a page twice, only the newest copy speaks", async () => {
+  // An update puts the script into the pages already open: background.js does (Chromium leaves them
+  // to it), and Firefox does so by itself too. Each such page then had two copies, and sent every
+  // beat, and drew every clock and warning, twice, until it was loaded again.
+  const p = page("https://example.com/", () => ({ site: "example.com", blocked: false, left: { kind: "LIMIT", ms: 600_000 }, showClock: true }));
+  await settle();
+  // page() ran the first copy; this is the second, in the same world.
+  vm.runInContext(read("shared.js"), p.sandbox);
+  vm.runInContext(read("content.js"), p.sandbox);
+  await settle();
+  p.sent.length = 0;
+  const beats = p.intervals.filter((t) => t.ms === p.sandbox.Xrn.HEARTBEAT_MS);
+  assert.equal(beats.length, 2);
+  for (const t of beats) t.fn();
+  await settle();
+  assert.equal(p.sent.length, 1, "one beat, not two");
+  // Nor does the older copy answer for the page: the tab greys once, from the one that's left.
+  const drawn = p.created.filter((n) => n.id === "xrnrule-host").length;
+  p.fromBackground({ type: "audible", audible: true });
+  p.fromBackground({ type: "pauseBeforeBlock", ms: 3000 });
+  await settle();
+  assert.equal(p.timeouts.filter((t) => t.ms === 3000).length, 1);
+  assert.equal(p.created.filter((n) => n.id === "xrnrule-host").length, drawn);
+});

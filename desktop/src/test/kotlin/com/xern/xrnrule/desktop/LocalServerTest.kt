@@ -54,6 +54,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The daemon's door on `127.0.0.1`, over HTTP as the extension and any web page reach it: what
@@ -64,9 +65,12 @@ class LocalServerTest {
 
     /** [base]: the wall clock at mono 0, after the pairing grace's end (I56) unless a test says. */
     private class TestClock(var mono: Long = 1_000_000, val base: Long = 1_800_000_000_000) : Clock {
-        override fun nowMonotonicMs() = mono
-        override fun nowWallMs() = base + mono
-        override fun zone(): ZoneId = ZoneId.of("UTC")
+        /** How often it was looked at. */
+        val looks = AtomicInteger()
+
+        override fun nowMonotonicMs() = mono.also { looks.incrementAndGet() }
+        override fun nowWallMs() = (base + mono).also { looks.incrementAndGet() }
+        override fun zone(): ZoneId = ZoneId.of("UTC").also { looks.incrementAndGet() }
     }
 
     private val dir = Files.createTempDirectory("xrnrule-local").toFile()
@@ -227,6 +231,45 @@ class LocalServerTest {
             assertEquals(200, d.get("/ext/rules"))
             assertNull(d.foreground.browsers.toClose(d.clock.mono))
         }
+    }
+
+    @Test
+    fun aCallLongerThanAnyTheDaemonTakesIsRefusedNotReadWhole() {
+        // Any program here can call the local port. The whole of what it sent was read first, and
+        // more than the heap holds (96 MB) ran the daemon out of memory.
+        val d = Daemon()
+        val form = { n: Int -> """{"op":"none","phrase":"${"x".repeat(n)}"}""" }
+        assertEquals(200, d.post("/api/override", form(500_000)))
+        assertEquals(413, d.post("/api/override", form(LocalServer.MAX_BODY)))
+        assertEquals("its door for the extension too", 413, d.post("/ext/heartbeat", form(LocalServer.MAX_BODY)))
+        assertEquals(200, d.get("/api/state"))
+    }
+
+    @Test
+    fun aQuestionLooksAtTheClockAFewTimesNotAtEveryRule() {
+        // Each look reads a file of the kernel's (DesktopClock) and checks for a clock set by hand
+        // (ClockGuard). The engine looks at every rule, some hundred times for one answer: with a
+        // dozen pages asking every 2.5 s, that was most of what the daemon did all day.
+        val timer = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS)
+        val hours = Schedule((1..7).toSet(), TimeWindow(22 * 60, 7 * 60))
+        val d = Daemon(
+            List(4) { Block("limit$it", "Limit $it", targetSites = setOf("limit$it.example"), mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 30 * 60_000, trigger = timer) } +
+                List(4) { Block("hours$it", "Hours $it", targetSites = setOf("hours$it.example"), mode = BlockMode.SCHEDULE, schedule = hours, windDownMs = 600_000, trigger = timer) },
+        )
+        fun looksOf(what: () -> Int): Int {
+            d.clock.looks.set(0)
+            assertEquals(200, what())
+            return d.clock.looks.get()
+        }
+        val beat = looksOf { d.post("/ext/heartbeat", """{"host":"limit1.example","focused":false}""") }
+        assertTrue("a beat: $beat looks", beat <= 12)
+        val bar = looksOf { d.get("/api/front") }
+        assertTrue("the bar: $bar looks", bar <= 12)
+        val page = looksOf { d.get("/api/state") }
+        assertTrue("the page: $page looks", page <= 30)
+        d.clock.looks.set(0)
+        runBlocking { d.store.dispatchAndGet(BlockEvent.Tick) }
+        assertTrue("a tick: ${d.clock.looks.get()} looks", d.clock.looks.get() <= 6)
     }
 
     private fun await(what: String, ok: () -> Boolean) {

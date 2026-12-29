@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeCli } from '../xrnrule.mjs'
@@ -31,59 +31,82 @@ test('front is empty when nothing is counting', async () => {
   assert.equal((await cli.front()).text, '')
 })
 
-test('focus holds blocks, silences notices, then restores the previous DND', async () => {
-  const runtime = await mkdtemp(join(tmpdir(), 'xrnrule-cli-'))
-  const shell = []
-  const posts = []
-  let restoreFn = null
-  let clock = 1_000_000
-  const cli = makeCli({
-    runtimeDir: runtime,
-    now: () => clock,
-    sleep: async () => {},
-    deferRestore: (fn) => { restoreFn = fn },
+/**
+ * A desktop for the focus command: omarchy-shell's Do Not Disturb, systemd's timers (kept, run when
+ * the test says), and the daemon on 127.0.0.1, which refuses a write without X-Xrnrule.
+ */
+async function desk({ dnd = 'off', fails = '' } = {}) {
+  const at = { dnd, clock: 1_800_000_000_000, timers: [], holds: [] }
+  const runtimeDir = await mkdtemp(join(tmpdir(), 'xrnrule-cli-'))
+  const deps = {
+    runtimeDir,
+    now: () => at.clock,
     run: async (cmd, args) => {
-      shell.push([cmd, ...args])
-      if (args[1] === 'isDnd') return 'off\n'
-      if (args[1] === 'setDnd') return args[2] + '\n'
-      throw new Error('unexpected ' + args.join(' '))
+      if (cmd === fails) throw new Error(`${cmd} exited 1`)
+      if (cmd === 'systemd-run') { at.timers.push(args); return '' }
+      assert.deepEqual([cmd, args[0]], ['omarchy-shell', 'notifications'])
+      if (args[1] === 'setDnd') at.dnd = args[2]
+      return at.dnd + '\n'
     },
     fetch: async (url, init) => {
-      if (init?.method === 'POST') {
-        posts.push(JSON.parse(init.body))
-        return { ok: true, json: async () => ({ held: 2, untilWall: clock + 50 * 60_000 }) }
-      }
-      throw new Error(url)
+      assert.equal(init?.method, 'POST')
+      if (!init.headers['X-Xrnrule']) return { ok: false, status: 403 }
+      const { minutes } = JSON.parse(init.body)
+      at.holds.push(minutes)
+      return { ok: true, json: async () => ({ held: 2, untilWall: at.clock + minutes * 60_000 }) }
     },
-  })
+  }
+  return { at, runtimeDir, cli: makeCli(deps), deps }
+}
+
+test('focus holds the blocks and silences notices; its timer puts Do Not Disturb back as it was', async () => {
+  // The call went without X-Xrnrule, which the daemon refuses every write without: the command
+  // never held anything. And the wait to put Do Not Disturb back died with the command.
+  const { at, cli } = await desk()
   const r = await cli.focus(50)
-  assert.deepEqual(posts, [{ minutes: 50 }])
+  assert.deepEqual(at.holds, [50])
   assert.equal(r.held, 2)
-  assert.equal(r.was, 'off')
-  assert.deepEqual(shell.slice(0, 2), [
-    ['omarchy-shell', 'notifications', 'isDnd'],
-    ['omarchy-shell', 'notifications', 'setDnd', 'on'],
-  ])
-  const saved = JSON.parse(await readFile(join(runtime, 'xrnrule-dnd'), 'utf8'))
-  assert.equal(saved.was, 'off')
-  assert.ok(restoreFn)
-  await restoreFn()
-  assert.deepEqual(shell.at(-1), ['omarchy-shell', 'notifications', 'setDnd', 'off'])
+  assert.equal(at.dnd, 'on')
+  assert.equal(at.timers.length, 1)
+  const timer = at.timers[0]
+  assert.ok(timer.includes('--user'))
+  assert.ok(timer.includes(`--on-calendar=@${(at.clock + 50 * 60_000) / 1000}`), 'by the wall clock, as the hold is, so a sleep in between changes nothing')
+  assert.equal(timer.at(-1), 'unsilence')
+  at.clock += 50 * 60_000
+  await cli.unsilence()
+  assert.equal(at.dnd, 'off')
+  // Run again (an earlier timer, or by hand), it leaves what you set since alone.
+  at.dnd = 'on'
+  await cli.unsilence()
+  assert.equal(at.dnd, 'on')
 })
 
-test('focus restores the previous DND when the lockdown call fails', async () => {
-  const runtime = await mkdtemp(join(tmpdir(), 'xrnrule-cli-'))
-  const shell = []
-  const cli = makeCli({
-    runtimeDir: runtime,
-    deferRestore: () => {},
-    run: async (_c, args) => {
-      shell.push(args.slice())
-      if (args[1] === 'isDnd') return 'on\n'
-      return (args[2] || '') + '\n'
-    },
-    fetch: async () => ({ ok: false, status: 500 }),
-  })
+test('a second focus while the first holds restores what was before the first', async () => {
+  const { at, cli } = await desk({ dnd: 'off' })
+  await cli.focus(50)
+  at.clock += 40 * 60_000
+  await cli.focus(50)
+  at.clock += 10 * 60_000
+  await cli.unsilence() // the first one's timer
+  assert.equal(at.dnd, 'on', 'the second still holds')
+  at.clock += 40 * 60_000
+  await cli.unsilence()
+  assert.equal(at.dnd, 'off')
+})
+
+test('with no timer to put it back, notices are not silenced; the blocks hold all the same', async () => {
+  const { at, cli } = await desk({ fails: 'systemd-run' })
+  assert.equal((await cli.focus(50)).held, 2)
+  assert.equal(at.dnd, 'off')
+})
+
+test('focus leaves Do Not Disturb as it was when the daemon does not answer', async () => {
+  const { at, deps } = await desk({ dnd: 'off' })
+  const cli = makeCli({ ...deps, fetch: async () => ({ ok: false, status: 500 }) })
   await assert.rejects(() => cli.focus(10), /500/)
-  assert.deepEqual(shell.at(-1), ['notifications', 'setDnd', 'on'])
+  assert.equal(at.dnd, 'off')
+  at.clock += 10 * 60_000
+  at.dnd = 'on'
+  await cli.unsilence()
+  assert.equal(at.dnd, 'on', 'nothing left to restore')
 })

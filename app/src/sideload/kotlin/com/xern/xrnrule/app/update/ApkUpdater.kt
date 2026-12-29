@@ -235,9 +235,8 @@ class ApkUpdater(context: Context, private val sync: SyncSettings) : AppUpdates 
         val theirs = signers(archive)
         @Suppress("DEPRECATION")
         val mine = signers(pm.getPackageInfo(context.packageName, SIGNATURE_FLAGS))
-        if (theirs.isNotEmpty() && theirs != mine) {
-            return "Version ${release.label} is signed with another key, so Android won't install it over this one."
-        }
+        if (theirs.isEmpty()) return "Version ${release.label} doesn't say whose key signed it."
+        if (!sameSigner(theirs, mine)) return "Version ${release.label} is signed with another key, so Android won't install it over this one."
         return null
     }
 

@@ -63,6 +63,8 @@ import com.xern.xrnrule.app.nfc.TagReader
 import com.xern.xrnrule.app.ui.theme.XrnruleTheme
 import com.xern.xrnrule.domain.BlockDraft
 import com.xern.xrnrule.domain.BlockEvent
+import com.xern.xrnrule.domain.HabitKind
+import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.epochDay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +73,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
 
 /**
  * The app's one activity. A [FragmentActivity] because [BiometricPrompt] needs one: while
@@ -258,7 +261,7 @@ private fun XrnruleScreens(container: AppContainer) {
     LaunchedEffect(focusLink) {
         focusLink?.let { id ->
             AppLinks.focus.value = null
-            nav.navigate("focus/$id") { launchSingleTop = true }
+            focusRoute(store.world.value, id)?.let { nav.navigate(it) { launchSingleTop = true } }
         }
     }
     // A link to a block: the Blocks tab, which scrolls to it once past the lock.
@@ -318,7 +321,7 @@ private fun XrnruleScreens(container: AppContainer) {
     }
     val openFocus: (String, Boolean) -> Unit = { id, start ->
         if (start) store.dispatch(BlockEvent.StartFocus(id))
-        nav.navigate("focus/$id") { launchSingleTop = true }
+        focusRoute(store.world.value, id)?.let { nav.navigate(it) { launchSingleTop = true } }
     }
 
     Scaffold(
@@ -367,7 +370,7 @@ private fun XrnruleScreens(container: AppContainer) {
                     world,
                     store,
                     guard = hardcoreGuard,
-                    onOpenBlock = { nav.navigate("block/$it") },
+                    onOpenBlock = { nav.navigate("block/${routePart(it)}") },
                     onCreateBlock = { nav.navigate("createBlock") },
                     onFocus = openFocus,
                     updateReady = updateReady,
@@ -425,6 +428,17 @@ private fun NavController.leave(entry: NavBackStackEntry) {
     if (currentBackStackEntry?.id == entry.id) popBackStack()
 }
 
+/**
+ * The route to habit [id]'s focus timer, or null when there is no such timer here. A link names the
+ * id, and any app or web page can send one ([AppLinks]): put in the route as it came, an id with a
+ * slash fits no route, and the navigator threw, which took the blocker in this process down too.
+ */
+internal fun focusRoute(world: World, id: String): String? =
+    world.habit(id)?.takeIf { it.kind == HabitKind.TIMER }?.let { "focus/${routePart(it.id)}" }
+
+/** [value] as one part of a route, whatever is in it; the navigator reads it back as it was. */
+internal fun routePart(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
 /** Links into a screen of the app from outside it: the block screen, the notification. */
 object AppLinks {
     private const val EXTRA_FOCUS = "com.xern.xrnrule.app.FOCUS"
@@ -470,7 +484,12 @@ object AppLinks {
             .putExtra(EXTRA_BREAK, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
+    /** Whatever another app put in [intent], reading it may not throw: the blocker runs in this process. */
     fun handle(intent: Intent?) {
+        runCatching { read(intent) }
+    }
+
+    private fun read(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_BREAK, false) == true) takeBreak.value = true
         intent?.getStringExtra(EXTRA_FOCUS)?.let { focus.value = it }
         if (intent?.getBooleanExtra(EXTRA_UPDATES, false) == true) updates.value = true

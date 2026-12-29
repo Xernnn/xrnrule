@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -24,13 +23,7 @@ BarWidget {
   implicitHeight: button.implicitHeight
   visible: status === "ok" && Model.barText(front) !== ""
 
-  function refresh() {
-    if (!fetch.running) {
-      fetch.command = ["curl", "-sS", "--proto", "=http", "-m", "2", "--max-filesize", String(Model.MAX_BODY),
-        "-A", "omarchy-xrnrule-bar", "-w", "\n%{http_code}", "http://127.0.0.1:" + root.port + "/api/front"]
-      fetch.running = true
-    }
-  }
+  function refresh() { fetch.ask(port) }
 
   function heard(r) {
     if (r.kind === "ok") {
@@ -46,10 +39,9 @@ BarWidget {
     }
   }
 
-  Process {
+  Front {
     id: fetch
-    stdout: StdioCollector { id: answer; waitForEnd: true }
-    onExited: function(exitCode) { Qt.callLater(function() { root.heard(Model.read(answer.text, exitCode)) }) }
+    onAnswered: function(text, exitCode) { root.heard(Model.read(text, exitCode)) }
   }
 
   Timer {

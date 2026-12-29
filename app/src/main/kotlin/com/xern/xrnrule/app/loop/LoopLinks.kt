@@ -156,7 +156,7 @@ object LoopLinks {
     fun start(app: XrnruleApp) {
         val store = app.container.store
         scope.launch {
-            store.world.map { rows(it) }.distinctUntilChanged().collect {
+            store.settled.map { rows(it) }.distinctUntilChanged().collect {
                 for (loop in LoopContract.APPS) {
                     app.sendBroadcast(Intent(loop.linksChanged).setPackage(loop.packageName), LoopContract.PERMISSION)
                 }

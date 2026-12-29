@@ -105,7 +105,13 @@ class TagActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
-        val tag = intent?.let { IntentCompat.getParcelableExtra(it, NfcAdapter.EXTRA_TAG, Tag::class.java) } ?: return
-        TagReader.read(this, tag)
+        tagIn(intent)?.let { TagReader.read(this, it) }
     }
 }
+
+/**
+ * The tag [intent] brings, or null. Any app can open [TagActivity], and one that puts something of its
+ * own in the tag's place made reading it throw, which took the blocker in this process down too.
+ */
+internal fun tagIn(intent: Intent?): Tag? =
+    runCatching { intent?.let { IntentCompat.getParcelableExtra(it, NfcAdapter.EXTRA_TAG, Tag::class.java) } }.getOrNull()

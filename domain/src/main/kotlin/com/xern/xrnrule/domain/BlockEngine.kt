@@ -1,6 +1,7 @@
 package com.xern.xrnrule.domain
 
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The state machine from `docs/domain-contract.md` §2. Pure and deterministic: [reduce] takes
@@ -18,9 +19,14 @@ class BlockEngine {
 
         /** How many days a habit row shows as squares ([habitDays]). */
         const val HABIT_DAYS = 14
+
+        /** Far more sites than anyone's blocks name: past it [widerOf] starts over. */
+        private const val MAX_WIDER = 2_000
     }
 
-    fun reduce(world: World, event: BlockEvent, clock: Clock): Outcome {
+    fun reduce(world: World, event: BlockEvent, clock: Clock): Outcome = reduceAt(world, event, ClockReading.of(clock))
+
+    private fun reduceAt(world: World, event: BlockEvent, clock: ClockReading): Outcome {
         val effects = mutableListOf<Effect>()
 
         var w = when (event) {
@@ -94,17 +100,20 @@ class BlockEngine {
      * Blocks on everything (I70) are asked about every site at once ([Sites.ALL]), and about each
      * named domain they cover too, and each site one of their limits has minutes of its own for (I64).
      */
-    fun shieldPlan(world: World, clock: Clock): ShieldPlan {
+    fun shieldPlan(world: World, clock: Clock): ShieldPlan = planAt(world, ClockReading.of(clock))
+
+    private fun planAt(world: World, clock: ClockReading): ShieldPlan {
         val every = world.blocks.filter { it.everything }
         val opened = openedParts(world)
         val domains = world.blocks.flatMapTo(mutableSetOf()) { it.targetSites } + every.flatMap { b -> b.caps.flatMap { it.sites } } + opened
+        val asked = Asked(world, clock)
         val sites = domains
             .associateWith { site ->
-                val wider = Sites.covering(site)
+                val wider = widerOf(site)
                 val covering = world.blocks.filter { b ->
                     wider.any { it in b.targetSites } && wider.none { it in b.exceptSites } || b.everything && b.coversSite(site)
                 }
-                blockers(world, covering, clock, Target(site = site))
+                asked.blockers(covering, Target(site = site))
             }
             .filterValues { it.isNotEmpty() }
         val free = opened - sites.keys
@@ -118,6 +127,14 @@ class BlockEngine {
             allSites = all.isNotEmpty(),
             allExcept = if (all.isEmpty()) emptySet() else all.map { it.exceptSites }.reduce(Sites::common),
         )
+    }
+
+    /** [Sites.covering] of the sites the blocks name: the same few every second. */
+    private val wider = ConcurrentHashMap<String, List<String>>()
+
+    private fun widerOf(site: String): List<String> {
+        if (wider.size > MAX_WIDER) wider.clear()
+        return wider.getOrPut(site) { Sites.covering(site) }
     }
 
     /**
@@ -136,7 +153,7 @@ class BlockEngine {
     /**
      * Blocked apps: this device's own, phone packages or laptop apps (I29). An app a block on
      * everything covers (I70), and nothing names, is blocked or not by which blocks cover it alone,
-     * so the phone's hundred-odd such apps are asked about once for each set of them.
+     * so the phone's hundred-odd such apps are asked about once for each set of them ([Asked]).
      */
     fun blockedPackages(world: World, clock: Clock): Set<String> {
         // I53: a laptop app's windows get closed, so a wait on the block's site must not reach it.
@@ -146,13 +163,28 @@ class BlockEngine {
         val named = if (!every) emptySet() else apps.blocks.flatMapTo(HashSet()) { b ->
             apps.appTargets(b.copy(everything = false)) + b.caps.flatMap { it.apps + it.desktopApps }
         }
-        val asked = HashMap<List<String>, Boolean>()
+        val asked = Asked(apps, clock)
         return targets.flatMapTo(mutableSetOf()) { it.second }.filterTo(mutableSetOf()) { pkg ->
             if (pkg == world.callPkg) return@filterTo false // I68
             val covering = targets.mapNotNull { (b, of) -> b.takeIf { pkg in of } }
-            fun blocked() = blockers(apps, covering, clock, Target(pkg = pkg)).isNotEmpty()
-            if (!every || pkg in named) blocked() else asked.getOrPut(covering.map { it.id }) { blocked() }
+            asked.blockers(covering, Target(pkg = pkg), alike = every && pkg !in named).isNotEmpty()
         }
+    }
+
+    /**
+     * [blockers] of many targets at one moment. What a block holds, it mostly holds from all its
+     * targets alike, and most of them are covered by the same blocks: each such set is asked about
+     * once, not once for every app and site in it, each second and at every answer to a page. A
+     * target is asked about by itself where it matters which it is: under a cap, for its own
+     * minutes (I64), and under an open unlock, which opens what both blocks name (I6); unless it's
+     * [alike], said by the caller to be named by none of them.
+     */
+    private inner class Asked(private val world: World, private val clock: Clock) {
+        private val held = HashMap<List<String>, List<Block>>()
+
+        fun blockers(covering: List<Block>, target: Target, alike: Boolean = false): List<Block> =
+            if (!alike && covering.any { it.caps.isNotEmpty() || it.state == BlockState.UNLOCKED }) blockers(world, covering, clock, target)
+            else held.getOrPut(covering.map { it.id }) { blockers(world, covering, clock, target) }
     }
 
     /** I18: target domains currently blocked, evaluated per configured domain like packages. */
@@ -2162,7 +2194,7 @@ class BlockEngine {
     fun scheduleActive(block: Block, clock: Clock): Boolean = active(block.schedule, clock)
 
     private fun active(s: Schedule, clock: Clock): Boolean {
-        val zdt = Instant.ofEpochMilli(clock.nowWallMs()).atZone(clock.zone())
+        val zdt = clock.localDateTime()
         return windowActive(s.activeDays, s.activeWindow, zdt) ||
             s.moreWindows.any { windowActive(it.days, it.window, zdt) }
     }
