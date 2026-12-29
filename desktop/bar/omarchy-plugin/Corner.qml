@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import "RuleModel.js" as Model
@@ -27,12 +26,7 @@ Item {
   readonly property var monitor: Hyprland.focusedMonitor
   readonly property var spot: Model.corner(win, monitor, pill.implicitWidth, pill.implicitHeight)
 
-  function refresh() {
-    if (fetch.running) return
-    fetch.command = ["curl", "-sS", "--proto", "=http", "-m", "2", "--max-filesize", String(Model.MAX_BODY),
-      "-A", "omarchy-xrnrule-corner", "-w", "\n%{http_code}", "http://127.0.0.1:" + port + "/api/front"]
-    fetch.running = true
-  }
+  function refresh() { fetch.ask(port) }
 
   function heard(r) {
     if (r.kind === "ok") {
@@ -45,10 +39,9 @@ Item {
     }
   }
 
-  Process {
+  Front {
     id: fetch
-    stdout: StdioCollector { id: answer; waitForEnd: true }
-    onExited: function(exitCode) { Qt.callLater(function() { root.heard(Model.read(answer.text, exitCode)) }) }
+    onAnswered: function(text, exitCode) { root.heard(Model.read(text, exitCode)) }
   }
 
   Timer {
