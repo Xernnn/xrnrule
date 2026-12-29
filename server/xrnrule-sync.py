@@ -2023,7 +2023,8 @@ class Handler(BaseHTTPRequestHandler):
             body = gzip.compress(body, 6)
             headers = {**(headers or {}), "Content-Encoding": "gzip"}
         self.send_response(code)
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (headers or {}):  # the page's own files are kept (static)
+            self.send_header("Cache-Control", "no-store")
         for k, v in SECURITY_HEADERS.items():
             if k not in (headers or {}):  # an icon's answer has a policy of its own
                 self.send_header(k, v)
@@ -2402,7 +2403,12 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(file)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
             ctype += "; charset=utf-8"
-        self.send(200, data, ctype)
+        # The same for everyone, so the browser may keep them. It asks each time whether its copy is
+        # still the one here, but for the font, which never changes under its name.
+        etag = icon_hash(data)
+        kept = "private, max-age=86400" if file.endswith(".woff2") else "no-cache"
+        code = 304 if etag_version(self.headers.get("If-None-Match")) == etag else 200
+        self.send(code, data if code == 200 else b"", ctype, {"ETag": f'"{etag}"', "Cache-Control": kept})
 
 
 class Server(ThreadingHTTPServer):

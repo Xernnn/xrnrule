@@ -27,7 +27,9 @@ application {
     applicationName = "xrnrule-desktop"
     mainClass.set("com.xern.xrnrule.desktop.MainKt")
     // A small, always-on daemon: keep the heap and the JIT modest.
-    applicationDefaultJvmArgs = listOf("-Xmx96m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k")
+    // The heap starts small and grows to what is used: started at the JVM's own guess (a 64th of the
+    // machine's memory, so the whole 96 MB here) it kept all of it.
+    applicationDefaultJvmArgs = listOf("-Xmx96m", "-Xms16m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k")
 }
 
 // The laptop's own version: the page's Settings and the sync servers (X-Version) get it. The repo's

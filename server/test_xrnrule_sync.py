@@ -452,6 +452,35 @@ class SyncServerTest(unittest.TestCase):
             self.assertEqual("nosniff", r.headers["X-Content-Type-Options"])
             self.assertEqual("no-referrer", r.headers["Referrer-Policy"])
 
+    def test_the_pages_files_are_not_sent_again_when_the_browser_has_them(self):
+        """Every opening of the page took its scripts, styles and font whole: 170 KB as sent."""
+        script, font = (os.path.join(srv.args.web, name) for name in ("some.js", "Font.woff2"))
+        with open(script, "w") as f:
+            f.write("go();" * 1000)
+        with open(font, "wb") as f:
+            f.write(b"wOF2" + bytes(5000))
+        try:
+            status, body, h = self.call("GET", "/xrnrule/some.js")
+            self.assertEqual((200, "go();" * 1000), (status, body))
+            self.assertEqual("no-cache", h["Cache-Control"], "asked about each time, so a deploy shows at once")
+            kept = {"If-None-Match": h["ETag"]}
+            status, body, h = self.call("GET", "/some.js", headers=kept)
+            self.assertEqual((304, ""), (status, body))
+            self.assertEqual("nosniff", h["X-Content-Type-Options"])
+            # As Go's proxies (Funnel's) mark one they have compressed.
+            self.assertEqual(304, self.call("GET", "/some.js", headers={"If-None-Match": "W/" + kept["If-None-Match"]})[0])
+            with open(script, "a") as f:
+                f.write("more();")
+            status, body, _ = self.call("GET", "/some.js", headers=kept)
+            self.assertEqual(200, status)
+            self.assertTrue(body.endswith("more();"))
+            self.assertEqual("private, max-age=86400", self.call("GET", "/Font.woff2")[2]["Cache-Control"])
+            self.assertEqual("no-store", self.call("GET", "/state")[2]["Cache-Control"], "nobody's data is kept")
+            self.assertEqual("no-store", self.call("GET", "/none.js")[2]["Cache-Control"])
+        finally:
+            os.remove(script)
+            os.remove(font)
+
     def test_the_content_policy_allows_index_html_inline_scripts_by_hash(self):
         with tempfile.TemporaryDirectory() as web:
             with open(os.path.join(web, "index.html"), "w") as f:

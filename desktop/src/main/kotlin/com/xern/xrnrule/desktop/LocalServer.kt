@@ -10,6 +10,7 @@ import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockReason
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.BlockTexts
+import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.DayLimitForm
 import com.xern.xrnrule.domain.Defaults
 import com.xern.xrnrule.domain.Effect
@@ -111,6 +112,8 @@ class LocalServer(
         server.createContext("/") { ex ->
             try {
                 handle(ex)
+            } catch (_: TooLong) {
+                send(ex, 413, """{"error":"too long"}""")
             } catch (e: Exception) {
                 send(ex, 500, """{"error":${json.encodeToString(String.serializer(), e.message ?: e.toString())}}""")
             } finally {
@@ -230,7 +233,7 @@ class LocalServer(
     private val blockPage get() = "${config.localUrl}/block"
 
     private fun siteVerdict(host: String?): String {
-        val verdict = ExtensionApi.verdict(store.engine, store.world.value, host, store.clock, blockPage)
+        val verdict = ExtensionApi.verdict(store.engine, store.world.value, host, Moment(store.clock), blockPage)
         val icon = !verdict.blocked && Icons.siteAt(host, store.world.value.blocks)?.let(siteIcons::lacks) == true
         return json.encodeToString(ExtensionApi.SiteVerdict.serializer(), verdict.copy(icon = icon))
     }
@@ -873,10 +876,10 @@ class LocalServer(
     private fun view(app: String? = null, site: String? = null): UiState {
         val world = store.world.value
         val engine = store.engine
-        val clock = store.clock
-        val blocks = world.blocks.map { b -> uiBlock(world, b) }
+        val clock = Moment(store.clock)
+        val blocks = world.blocks.map { b -> uiBlock(world, b, clock) }
         val appIds = world.blocks.flatMap { it.targetDesktopApps }.toSet()
-        val subject = if (app == null && site == null) null else subject(world, app, site?.let(Sites::normalizeTarget))
+        val subject = if (app == null && site == null) null else subject(world, app, site?.let(Sites::normalizeTarget), clock)
         return UiState(
             nowWall = clock.nowWallMs(),
             blocks = blocks,
@@ -918,7 +921,7 @@ class LocalServer(
                 )
             },
             subject = subject,
-            clockNote = (clock as? ClockGuard)?.note(),
+            clockNote = (store.clock as? ClockGuard)?.note(),
             coming = world.pendingEdits.mapNotNull { (id, p) ->
                 p.after?.takeIf { p.before == null && world.block(id) == null }?.let { UiComing(id, it.name, BlockTexts.dayTime(p.dueWall, clock)) }
             },
@@ -931,7 +934,7 @@ class LocalServer(
     /** Time left on the app or site in front (the bar's feed). */
     private fun front(): String {
         val (app, site) = foreground.sent ?: (null to null)
-        val left = store.engine.timeLeft(store.world.value, app, site, store.clock)
+        val left = store.engine.timeLeft(store.world.value, app, site, Moment(store.clock))
         val label = left?.blockId?.let { store.world.value.block(it)?.name }
         return json.encodeToString(
             UiFront.serializer(),
@@ -952,31 +955,30 @@ class LocalServer(
         return """{"held":${ids.size},"untilWall":$until}"""
     }
 
-    private fun subject(world: World, app: String?, site: String?): UiSubject {
+    private fun subject(world: World, app: String?, site: String?, clock: Clock): UiSubject {
         val target = Target(pkg = app, site = site)
-        val blockers = store.engine.blockersOf(world, app, site, store.clock)
+        val blockers = store.engine.blockersOf(world, app, site, clock)
         val ids = blockers.map { it.id }.toSet()
         val pending = world.pendingOverride?.takeIf { it.blockIds == ids }
-        val lead = BlockTexts.leading(store.engine, world, blockers, store.clock, target)
-        val back = lead?.let { BlockTexts.back(store.engine, world, it, store.clock, target) }
+        val lead = BlockTexts.leading(store.engine, world, blockers, clock, target)
+        val back = lead?.let { BlockTexts.back(store.engine, world, it, clock, target) }
         return UiSubject(
             blocked = blockers.isNotEmpty(),
             blockers = ids.toList(),
-            overrideRejection = if (blockers.isEmpty()) null else store.engine.overrideRejection(world, blockers, store.clock)?.name,
+            overrideRejection = if (blockers.isEmpty()) null else store.engine.overrideRejection(world, blockers, clock)?.name,
             overrideReadyAtWall = pending?.let { it.sinceWall + world.settings.overrideWaitMs },
             back = back?.at,
-            why = BlockTexts.why(store.engine, world, back, lead, store.clock),
-            reasons = blockers.mapNotNull { b -> store.engine.blockReason(world, b, store.clock, target)?.let { b.id to it.name } }.toMap(),
-            ready = lead?.id?.takeIf { back == null && store.engine.redeemRejection(world, it, store.clock) == null },
-            opening = lead != null && store.engine.blockReason(world, lead, store.clock, target) == BlockReason.WAIT,
+            why = BlockTexts.why(store.engine, world, back, lead, clock),
+            reasons = blockers.mapNotNull { b -> store.engine.blockReason(world, b, clock, target)?.let { b.id to it.name } }.toMap(),
+            ready = lead?.id?.takeIf { back == null && store.engine.redeemRejection(world, it, clock) == null },
+            opening = lead != null && store.engine.blockReason(world, lead, clock, target) == BlockReason.WAIT,
         )
     }
 
-    private fun uiBlock(here: World, b: Block): UiBlock {
+    private fun uiBlock(here: World, b: Block, clock: Clock = Moment(store.clock)): UiBlock {
         // A phone-only block shows how it stands on the phone, not "not blocking" (I42).
         val world = if (here.appliesHere(b)) here else here.copy(deviceKind = null)
         val engine = store.engine
-        val clock = store.clock
         val progress = world.progress[b.id]
         val w = b.schedule.activeWindow
         val days = b.schedule.activeDays
@@ -1129,7 +1131,14 @@ class LocalServer(
         ex.responseBody.use { it.write(bytes) }
     }
 
-    private fun body(ex: HttpExchange): String = ex.requestBody.use { it.readBytes().decodeToString() }
+    /** What was sent, up to [MAX_BODY]: any program here can send, and more than the heap holds ran the daemon out of memory. */
+    private fun body(ex: HttpExchange): String {
+        val bytes = ex.requestBody.use { it.readNBytes(MAX_BODY + 1) }
+        if (bytes.size > MAX_BODY) throw TooLong()
+        return bytes.decodeToString()
+    }
+
+    private class TooLong : Exception()
 
     /**
      * A website's own icon ([SiteIconCache]); 404 until the laptop has it. Only for a site a block
@@ -1202,6 +1211,9 @@ class LocalServer(
 
     companion object {
         const val GUARD_MS = Defaults.LOOSEN_WAIT_MS
+
+        /** The most a call may send. The longest, a tab's logo or a block's form, is some 60 KB. */
+        const val MAX_BODY = 1_000_000
 
         /** A call to the extension's door that isn't the extension's (I56). */
         private const val NOT_PAIRED = """{"error":"not paired"}"""

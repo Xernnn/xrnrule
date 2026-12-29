@@ -281,4 +281,42 @@ class ClockGuardTest {
         assertEquals(brisbane, clock.zone())
         assertEquals(brisbane, guard().zone())
     }
+
+    @Test
+    fun theLaptopsOwnClockReadsTheTimeSinceBootAtEveryLook() {
+        // /proc/uptime is kept open between looks: each one still reads it anew, from any thread.
+        fun uptime() = (File("/proc/uptime").readText().substringBefore(' ').toDouble() * 1000).toLong()
+        val clock = DesktopClock()
+        repeat(3) {
+            val before = uptime()
+            val seen = clock.nowMonotonicMs()
+            assertTrue("$before..${uptime()}: $seen", seen in before..uptime())
+            Thread.sleep(30)
+        }
+        val wrong = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        List(4) {
+            kotlin.concurrent.thread {
+                var last = 0L
+                repeat(500) {
+                    val now = clock.nowMonotonicMs()
+                    if (now < last || now > uptime()) wrong += "$now after $last"
+                    last = now
+                }
+            }
+        }.forEach { it.join() }
+        assertEquals(emptyList<String>(), wrong.toList())
+    }
+
+    @Test
+    fun aMomentStaysWhereItWasTakenAndIsBookedAsAnyLook() {
+        val clock = guard()
+        val before = clock.nowWallMs()
+        setByHand(day)
+        val moment = Moment(clock)
+        assertEquals("the clock set ahead by hand is caught by it", before, moment.nowWallMs())
+        assertEquals(day, clock.skewMs)
+        laptop.pass(60_000)
+        assertEquals(before, moment.nowWallMs())
+        assertEquals("the next one is later", before + 60_000, Moment(clock).nowWallMs())
+    }
 }
