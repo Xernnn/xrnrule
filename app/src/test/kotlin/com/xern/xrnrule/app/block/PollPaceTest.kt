@@ -75,6 +75,15 @@ class PollPaceTest {
         assertTrue("woke after $ms ms", ms < 2_000)
     }
 
+    /** The wait was worked out as nothing mattered, and a block was enabled before it began. */
+    @Test
+    fun aSlowWaitThatBeginsAsItMattersEndsAtOnce() = runBlocking {
+        val began = System.nanoTime()
+        pollPause(MutableStateFlow(Follow.STEADY), LookPace.LOOSE_MS)
+        val ms = (System.nanoTime() - began) / 1_000_000
+        assertTrue("waited $ms ms", ms < 1_500)
+    }
+
     @Test
     fun whatABlockCoversOrCountsIsFollowedClosely() {
         val videos = phone(block())

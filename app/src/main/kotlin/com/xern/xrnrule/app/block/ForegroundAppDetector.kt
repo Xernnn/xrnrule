@@ -151,10 +151,11 @@ class LookPace(private val now: () -> Long) {
 
 /**
  * The wait of [ms] between two looks at the foreground. A loose one ends the moment something could
- * meet a block (a block enabled, a lockdown started, one arriving from the laptop).
+ * meet a block (a block enabled, a lockdown started, one arriving from the laptop), also when that
+ * came between [ms] being worked out and the wait: the wait itself says whether it's a loose one.
  */
 suspend fun pollPause(follow: StateFlow<Follow>, ms: Long) {
-    if (follow.value != Follow.LOOSE) delay(ms) else withTimeoutOrNull(ms) { follow.first { it != Follow.LOOSE } }
+    if (ms < LookPace.LOOSE_MS) delay(ms) else withTimeoutOrNull(ms) { follow.first { it != Follow.LOOSE } }
 }
 
 /** N7: how closely what's in front has to be followed, as [foregroundMatters] and what is in front say. */
