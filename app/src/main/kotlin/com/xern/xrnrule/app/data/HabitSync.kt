@@ -1,7 +1,7 @@
 package com.xern.xrnrule.app.data
 
 import android.content.Context
-import android.os.PowerManager
+import android.os.SystemClock
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.HabitChanges
 import com.xern.xrnrule.domain.HabitRecords
@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -39,8 +40,10 @@ import java.net.URL
  * refused comes back newer and is rebased, then sent again.
  *
  * Rounds run when a habit or an entry changes here (after a second, so a run of taps goes as one),
- * on service start and unlock, when the shield appears over a habit item, when the app opens, and
- * every minute while the screen is on. While a shield shows a habit item, [watch] long-polls the
+ * on service start and unlock, when the shield appears over a habit item, when the app opens, when
+ * xrnloop says a habit changed, when an unlock from the laptop waits here for its tick (I55), and
+ * every two minutes while the screen is on, every minute where a tick could be about to open
+ * something ([look], [HabitPace]). While a shield shows a habit item, [watch] long-polls the
  * server, so a tick in the web app or on the laptop lifts it within a second or two.
  */
 class HabitSync(
@@ -52,6 +55,7 @@ class HabitSync(
     private val json = HabitRecords.json
     private val mutex = Mutex()
     private var pending: Job? = null
+    private val pace = HabitPace()
 
     private val _status = MutableStateFlow<SharedSyncStatus?>(null)
     val status: StateFlow<SharedSyncStatus?> = _status.asStateFlow()
@@ -70,18 +74,36 @@ class HabitSync(
                 .distinctUntilChanged()
                 .collect { dirty -> if (dirty > 0) request(CHANGE_DEBOUNCE_MS) }
         }
+        // I55: an unlock made elsewhere opens a guarded block here only once its tick is here too.
+        // Those held since before the start are asked for by the service's first round.
         scope.launch {
-            val power = context.getSystemService(PowerManager::class.java)
-            while (true) {
-                delay(PERIOD_MS)
-                if (power.isInteractive) request(0)
-            }
+            store.settled.map { w -> w.heldSessions.values.mapTo(HashSet()) { it.session.key } + w.heldCredits.map { (id, c) -> "$id@${c.earnedAtWall}" } }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { if (it.isNotEmpty()) request(0) }
         }
+    }
+
+    /**
+     * From the service, with what is in front: each second while the screen is on and unlocked, and
+     * as soon as it changes. Asks again when it's time ([HabitPace]).
+     */
+    fun look(pkg: String?, site: String?) {
+        val world = store.world.value
+        val due = pace.due(
+            SystemClock.elapsedRealtime(),
+            front = pkg to site,
+            failing = _failingSince.value != null,
+            waits = world::habitWaits,
+            near = { pkg == context.packageName || world.habitNear(store.engine, pkg, site) },
+        )
+        if (due) request(0)
     }
 
     /** A round after [delayMs], replacing one still waiting; one under way finishes. */
     @Synchronized
     fun request(delayMs: Long = 0): Job? {
+        if (delayMs == 0L) pace.asked(SystemClock.elapsedRealtime())
         if (!settings.isConfigured) return null
         pending?.cancel()
         return scope.launch {
@@ -94,6 +116,7 @@ class HabitSync(
     suspend fun syncNow(): Boolean {
         if (!settings.isConfigured) return false
         return mutex.withLock {
+            pace.asked(SystemClock.elapsedRealtime())
             withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
                 try {
@@ -237,7 +260,6 @@ class HabitSync(
 
     companion object {
         private const val CHANGE_DEBOUNCE_MS = 1_000L
-        private const val PERIOD_MS = 60_000L
         private const val MAX_TRIES = 4
         private const val MAX_PAGES = 200
         private const val TIMEOUT_MS = 15_000

@@ -222,10 +222,11 @@ class BlockerForegroundService : LifecycleService() {
         )
         watchCalls()
 
-        // Every 300 ms while an app coming to the front could meet a block here, else every 2 s (N7).
-        val fast = container.store.world.map { it.foregroundMatters(container.clock.nowWallMs()) }
-            .stateIn(lifecycleScope, SharingStarted.Eagerly, container.store.world.value.foregroundMatters(container.clock.nowWallMs()))
-        val detector = UsageStatsDetector(this, fast = fast)
+        // Closely while a covered app is in front or could just have come there, never over half a
+        // second apart while one could come at all, else every 2 s (N7).
+        val follow = container.store.world.map { it.follow(container.clock.nowWallMs()) }
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, container.store.world.value.follow(container.clock.nowWallMs()))
+        val detector = UsageStatsDetector(this, follow)
         usageDetector = detector
 
         // 1. cold-start rebuild (I8), done before anything feeds the engine (see WorldStore.coldStart);
@@ -333,6 +334,8 @@ class BlockerForegroundService : LifecycleService() {
                 if (browser == null) browserInFront = null
                 else if (browserInFront?.first != browser) browserInFront = browser to SystemClock.elapsedRealtime()
                 container.store.dispatch(BlockEvent.ForegroundChanged(fg.pkg, fg.site, fg.channels))
+                // A tick made elsewhere is known, where it can be, before the block screen would come up.
+                if (awake.value) container.habits.look(fg.pkg, fg.site)
             }
             videos.next(video, fg.site, SystemClock.elapsedRealtime())?.let(container.store::dispatch)
         }
@@ -394,6 +397,7 @@ class BlockerForegroundService : LifecycleService() {
             }
             if (seconds % 5 == 0) checkHealth(container.store.world.value)
             container.outside.look() // I76: focus events and nights, each at most so often
+            if (awake.value) foreground.value.let { container.habits.look(it.pkg, it.site) } // ticks made elsewhere, likewise
             sayLapses(container)
             checkShown(container.store.world.value)
             updateCornerClock()
