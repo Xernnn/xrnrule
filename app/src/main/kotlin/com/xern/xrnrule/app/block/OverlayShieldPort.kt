@@ -252,7 +252,7 @@ class OverlayShieldPort(
         uiState.value = ui
         if (screen.ofABlock) {
             // Hitting the shield asks the habit server, so a tick made elsewhere is caught now rather
-            // than at the next minute's check.
+            // than at the next check.
             if (!window.shown && showsHabitItem) habits.request()
             // Likewise the laptop: an unlock redeemed there lifts this shield a moment later.
             if (!window.shown) shared.request()

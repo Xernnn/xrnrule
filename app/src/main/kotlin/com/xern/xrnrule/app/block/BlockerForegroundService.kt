@@ -334,6 +334,8 @@ class BlockerForegroundService : LifecycleService() {
                 if (browser == null) browserInFront = null
                 else if (browserInFront?.first != browser) browserInFront = browser to SystemClock.elapsedRealtime()
                 container.store.dispatch(BlockEvent.ForegroundChanged(fg.pkg, fg.site, fg.channels))
+                // A tick made elsewhere is known, where it can be, before the block screen would come up.
+                if (awake.value) container.habits.look(fg.pkg, fg.site)
             }
             videos.next(video, fg.site, SystemClock.elapsedRealtime())?.let(container.store::dispatch)
         }
@@ -395,6 +397,7 @@ class BlockerForegroundService : LifecycleService() {
             }
             if (seconds % 5 == 0) checkHealth(container.store.world.value)
             container.outside.look() // I76: focus events and nights, each at most so often
+            if (awake.value) foreground.value.let { container.habits.look(it.pkg, it.site) } // ticks made elsewhere, likewise
             sayLapses(container)
             checkShown(container.store.world.value)
             updateCornerClock()
