@@ -3,6 +3,8 @@ package com.xern.xrnrule.app.block
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.SystemClock
+import com.xern.xrnrule.domain.Block
 import com.xern.xrnrule.domain.BlockEdits
 import com.xern.xrnrule.domain.BlockMode
 import com.xern.xrnrule.domain.BlockState
@@ -48,24 +50,24 @@ interface ForegroundAppDetector {
  * stops collecting while the screen is off (polling then is pure battery drain) and the next
  * collection carries on from where the last one stopped, catching up on everything in between.
  *
- * It polls every [fastPollMs] while [fast] says an app coming to the front could be met by a
- * block here ([foregroundMatters]), and only every [slowPollMs] otherwise; [fast] turning true
- * cuts the slow wait short, so nothing that can be blocked waits longer than before (N7).
+ * [follow] says how closely it looks and [LookPace] how long until the next look: never more than
+ * [LookPace.STEADY_MS] while an app coming to the front could be met by a block here (N7).
  */
 class UsageStatsDetector(
     context: Context,
-    private val fastPollMs: Long = 300L,
-    private val slowPollMs: Long = 2_000L,
-    private val fast: StateFlow<Boolean> = MutableStateFlow(true),
+    private val follow: StateFlow<Follow> = MutableStateFlow(Follow.CLOSE),
 ) : ForegroundAppDetector {
 
     private val usm = context.getSystemService(UsageStatsManager::class.java)
     private val tracker = ForegroundTracker(::moves)
+    private val pace = LookPace(SystemClock::elapsedRealtime)
 
     override val foregroundPackage: Flow<String?> = flow {
+        pace.begin()
         while (true) {
-            emit(tracker.poll())
-            pollPause(fast, fastPollMs, slowPollMs)
+            val pkg = tracker.poll()
+            emit(pkg)
+            pollPause(follow, pace.after(pkg, follow.value))
         }
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -90,17 +92,90 @@ class UsageStatsDetector(
     }
 }
 
+/** N7: how closely the app in front has to be followed ([follow]). */
+enum class Follow {
+    /** Nothing that comes to the front could meet a block here. */
+    LOOSE,
+
+    /** Something could, but no block here has anything to do with what is in front now. */
+    STEADY,
+
+    /** A block covers or counts what is in front: when it goes counts as much as when it came. */
+    CLOSE,
+}
+
 /**
- * The wait between two looks at the foreground: [fastMs] while [fast], else up to [slowMs], ended
- * the moment [fast] turns true (a block enabled, a lockdown started, one arriving from the laptop).
+ * How long until the next look at the app in front. Every [CLOSE_MS] while a covered app could just
+ * have come up or is there: for [MOVED_MS] after the looks begin (the screen came on) or another
+ * app came to the front, as an app is mostly opened from the home screen a moment after that
+ * came up; and for as long as a block covers what's in front, so leaving it is seen as soon as ever.
+ * Every [STEADY_MS] while the same app that no block covers stays in front, which is most of the
+ * time a screen is on. An app a block covers may still come up from there, by a notification or a
+ * link: [STEADY_MS], the look itself and drawing the block screen come to half a second at most.
+ *
+ * Time isn't counted by looks but by the clock, between one app and the next: fewer looks while
+ * nothing changes count the same.
  */
-suspend fun pollPause(fast: StateFlow<Boolean>, fastMs: Long, slowMs: Long) {
-    if (fast.value) delay(fastMs) else withTimeoutOrNull(slowMs) { fast.first { it } }
+class LookPace(private val now: () -> Long) {
+    private var front: String? = null
+    private var movedAt = 0L
+
+    /** The looks begin, or begin again: the screen came on. */
+    fun begin() {
+        movedAt = now()
+    }
+
+    /** The wait after a look that found [pkg] in front. */
+    fun after(pkg: String?, follow: Follow): Long {
+        val at = now()
+        if (pkg != front) {
+            front = pkg
+            movedAt = at
+        }
+        return when {
+            follow == Follow.LOOSE -> LOOSE_MS
+            follow == Follow.CLOSE || at - movedAt < MOVED_MS -> CLOSE_MS
+            else -> STEADY_MS
+        }
+    }
+
+    companion object {
+        const val CLOSE_MS = 300L
+        const val STEADY_MS = 450L
+        const val LOOSE_MS = 2_000L
+
+        /** How long after another app came to the front the looks stay close. */
+        const val MOVED_MS = 10_000L
+    }
+}
+
+/**
+ * The wait of [ms] between two looks at the foreground. A loose one ends the moment something could
+ * meet a block (a block enabled, a lockdown started, one arriving from the laptop).
+ */
+suspend fun pollPause(follow: StateFlow<Follow>, ms: Long) {
+    if (follow.value != Follow.LOOSE) delay(ms) else withTimeoutOrNull(ms) { follow.first { it != Follow.LOOSE } }
+}
+
+/** N7: how closely what's in front has to be followed, as [foregroundMatters] and what is in front say. */
+fun World.follow(nowWall: Long = 0): Follow = when {
+    !foregroundMatters(nowWall) -> Follow.LOOSE
+    blocks.any(::meetsFront) -> Follow.CLOSE
+    else -> Follow.STEADY
+}
+
+/** Whether [block] covers or counts the app or the site in front, here. */
+private fun World.meetsFront(block: Block): Boolean {
+    if (!block.enabled) return false
+    val pkg = foregroundPkg
+    if (pkg != null && pkg in block.trigger.habitPackages) return true
+    if (!appliesHere(block)) return false
+    return pkg != null && pkg in appTargets(block) || foregroundSite?.let(block::coversSite) == true
 }
 
 /**
  * N7: whether an app coming to the front could meet a block here, which is when the foreground is
- * looked at every 300 ms. A block that holds on this phone (I42) with an app or a site to block or
+ * looked at closely ([Follow]). A block that holds on this phone (I42) with an app or a site to block or
  * count, unless it's a lockdown that isn't running (only a change to the world starts one); a
  * habit timer counting in other apps, which counts on any device (I16, I42); or a hardcore block,
  * which guards the phone's Settings whether it's on or off, as one locked at [nowWall] does

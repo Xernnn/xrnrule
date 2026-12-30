@@ -222,10 +222,11 @@ class BlockerForegroundService : LifecycleService() {
         )
         watchCalls()
 
-        // Every 300 ms while an app coming to the front could meet a block here, else every 2 s (N7).
-        val fast = container.store.world.map { it.foregroundMatters(container.clock.nowWallMs()) }
-            .stateIn(lifecycleScope, SharingStarted.Eagerly, container.store.world.value.foregroundMatters(container.clock.nowWallMs()))
-        val detector = UsageStatsDetector(this, fast = fast)
+        // Closely while a covered app is in front or could just have come there, never over half a
+        // second apart while one could come at all, else every 2 s (N7).
+        val follow = container.store.world.map { it.follow(container.clock.nowWallMs()) }
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, container.store.world.value.follow(container.clock.nowWallMs()))
+        val detector = UsageStatsDetector(this, follow)
         usageDetector = detector
 
         // 1. cold-start rebuild (I8), done before anything feeds the engine (see WorldStore.coldStart);
