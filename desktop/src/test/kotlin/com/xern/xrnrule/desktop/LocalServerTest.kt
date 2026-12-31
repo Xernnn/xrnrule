@@ -44,12 +44,14 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.time.ZoneId
@@ -270,6 +272,33 @@ class LocalServerTest {
         d.clock.looks.set(0)
         runBlocking { d.store.dispatchAndGet(BlockEvent.Tick) }
         assertTrue("a tick: ${d.clock.looks.get()} looks", d.clock.looks.get() <= 6)
+    }
+
+    @Test
+    fun anAnswerLeavesAtOnce() {
+        // Headers, then body: held back until the browser had confirmed the headers, the body came 40 ms
+        // late at every question on a kept connection, the block page's first one among them.
+        val d = Daemon()
+        Socket("127.0.0.1", d.port).use { s ->
+            s.tcpNoDelay = true
+            val input = s.getInputStream().buffered()
+            fun askMs(): Long {
+                val asked = System.nanoTime()
+                s.getOutputStream().write("GET /api/front HTTP/1.1\r\nHost: 127.0.0.1:${d.port}\r\n\r\n".toByteArray())
+                var length = 0
+                while (true) {
+                    val line = generateSequence { input.read().takeIf { it != '\n'.code && it >= 0 }?.toChar() }.joinToString("").trim()
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+                }
+                assertEquals(length, input.readNBytes(length).size)
+                return (System.nanoTime() - asked) / 1_000_000
+            }
+            repeat(40) { askMs() } // a new connection confirms at once; one in use waits
+            // The quickest of them: a busy machine makes one slow, never one quick.
+            val quickest = (1..20).minOf { askMs() }
+            assertTrue("the quickest of 20 answers took $quickest ms", quickest < 25)
+        }
     }
 
     private fun await(what: String, ok: () -> Boolean) {
@@ -660,6 +689,49 @@ class LocalServerTest {
         // Unpaired, every browser pairs again.
         assertEquals(JsonObject(emptyMap()), d.postJson("/api/pair/forget", "{}"))
         assertEquals(401, d.get("/ext/rules?focused=1", signWith = handed))
+    }
+
+    @Test
+    fun i56_aRefusedBrowserIsHandedAKeyBeforeItWouldBeClosed() {
+        // The grace over, or its key lost: refused, the browser was closed after two minutes and
+        // then ten seconds into each return, and the Pair button is on a page in that browser.
+        val d = Daemon(listOf(habitOn("mine", "youtube.com")), known = "zen\n", paired = false)
+        d.foreground.active = AppWindow("zen", "zen", 10)
+        fun handed() = d.gate.handAgain(d.foreground.silentInFront())
+        fun refused(focused: Int = 1) = assertEquals(401, d.get("/ext/rules?focused=$focused", signWith = null))
+        refused()
+        d.clock.mono += ExtensionGate.HAND_MS - 1
+        assertNull("time to press Pair oneself", handed())
+        d.clock.mono += 1
+        val key = handed()!!
+        assertNull("still open", d.foreground.browsers.toClose(d.clock.mono))
+        assertTrue("before the extension closes every site (I48)", ExtensionGate.HAND_MS < 60_000)
+        d.clock.mono += 60_000
+        refused()
+        assertNull("one that can't take it gets no tab after tab", handed())
+        // The extension takes it from that tab: heard from again, the browser stays.
+        assertEquals(200, d.get("/ext/pair", signWith = key))
+        assertFalse("and the page doesn't go on saying it isn't paired", d.getJson("/api/state")["extensionRefused"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(200, d.get("/ext/rules?focused=1", signWith = key))
+        d.clock.mono += ExtensionGate.HAND_AGAIN_MS
+        assertNull("paired", handed())
+    }
+
+    @Test
+    fun i56_onlyTheBrowserInFrontRefusedIsHandedAKey() {
+        val d = Daemon(listOf(habitOn("mine", "youtube.com")), known = "zen\n")
+        d.foreground.active = AppWindow("zen", "zen", 10)
+        fun handed() = d.gate.handAgain(d.foreground.silentInFront())
+        d.clock.mono += ExtensionGate.HAND_AGAIN_MS // since the key it was paired with
+        assertNull("the extension turned off asks for nothing, and gets nothing", handed())
+        assertEquals(401, d.get("/ext/rules?focused=0", signWith = null))
+        assertEquals(401, d.post("/ext/heartbeat", """{"host":"example.org","focused":false}""", signWith = null))
+        assertNull("one behind isn't the one in front", handed())
+        d.foreground.active = AppWindow("foot", "foot", 11)
+        assertEquals(401, d.post("/ext/heartbeat", """{"host":"example.org","focused":true}""", signWith = null))
+        assertNull("no browser in front", handed())
+        d.foreground.active = AppWindow("zen", "zen", 10)
+        assertNotNull(handed())
     }
 
     @Test

@@ -39,6 +39,7 @@
   }
   $("engine").textContent = v?.reachable ? "Connected" : v?.unpaired ? "Not paired" : "Offline";
   $("engine").classList.toggle("bad", !v?.reachable);
+  if (v?.unpaired && !android) $("open").href = `${engine}/#settings`; // where Pair is
   if (!host) return;
   if (v?.blocked) $("state").textContent = "Blocked";
   else if (v?.left) $("state").textContent = `${X.mmss(v.left.ms)} ${X.CLOCK_LABEL[v.left.kind] ?? "left"}${v.label ? ` · ${v.label}` : ""}`;

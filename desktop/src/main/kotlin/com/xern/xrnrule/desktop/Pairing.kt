@@ -21,6 +21,13 @@ class ExtensionGate(private val file: File, private val clock: Clock, private va
     @Volatile
     private var refusedAtMono: Long? = null
 
+    /** The same, by a caller that spoke for the window in front ([refusedInFront]). */
+    @Volatile
+    private var frontRefusedAtMono: Long? = null
+
+    /** When a key was last handed out, by the button or by [handAgain]. */
+    private var handedAtMono: Long? = null
+
     private fun load(): ExtensionPairing.State {
         if (!file.exists()) return ExtensionPairing.State()
         return runCatching { json.decodeFromString(ExtensionPairing.State.serializer(), file.readText()) }.getOrElse { e ->
@@ -44,6 +51,10 @@ class ExtensionGate(private val file: File, private val clock: Clock, private va
     @Synchronized
     fun check(header: String?, method: String, target: String, body: String): ExtensionPairing.Caller {
         val checked = ExtensionPairing.check(state, header, method, target, body, clock.nowWallMs(), rawWall())
+        if (checked.state.paired > state.paired) { // it was the browser turned away
+            refusedAtMono = null
+            frontRefusedAtMono = null
+        }
         save(checked.state)
         if (checked.caller == ExtensionPairing.Caller.NotPaired) refusedAtMono = clock.nowMonotonicMs()
         return checked.caller
@@ -54,11 +65,41 @@ class ExtensionGate(private val file: File, private val clock: Clock, private va
     fun issue(): ExtensionPairing.Key {
         val (next, key) = ExtensionPairing.issue(state, clock.nowWallMs())
         save(next)
+        handedAtMono = clock.nowMonotonicMs()
         return key
     }
 
     @Synchronized
-    fun forget() = save(ExtensionPairing.forget(state))
+    fun forget() {
+        save(ExtensionPairing.forget(state))
+        handedAtMono = null
+    }
+
+    /** The caller just turned away said it speaks for the window in front. Nobody's signature on that: it only leads to [handAgain]. */
+    fun refusedInFront() {
+        frontRefusedAtMono = clock.nowMonotonicMs()
+    }
+
+    /**
+     * A key to open in the browser without anyone pressing Pair, or null. A browser that lost its
+     * key, or never had one when the grace ended, is closed after two minutes and then ten seconds
+     * into each return (I49), and the Pair button is on a page in that same browser. So before
+     * that, and before the extension has been without an answer for its minute (I48), the browser
+     * gets one. [silentMs]: how long the extension has been silent in the browser in front, one
+     * known to have it; null without one.
+     *
+     * No way past anything: like the button's, the key goes to the default browser and nowhere
+     * else, an extension turned off asks for nothing, and one that takes the key speaks again.
+     * Once in [HAND_AGAIN_MS]: an extension that can't take a key isn't sent a tab after tab.
+     */
+    @Synchronized
+    fun handAgain(silentMs: Long?): ExtensionPairing.Key? {
+        if (silentMs == null || silentMs < HAND_MS) return null
+        val now = clock.nowMonotonicMs()
+        if (frontRefusedAtMono?.let { now - it <= REFUSED_MS } != true) return null
+        if (handedAtMono?.let { now - it < HAND_AGAIN_MS } == true) return null
+        return issue()
+    }
 
     /** Browsers paired. */
     val paired: Int @Synchronized get() = state.paired
@@ -92,5 +133,12 @@ class ExtensionGate(private val file: File, private val clock: Clock, private va
 
         /** The extension asks at least once a minute. */
         const val REFUSED_MS = 90_000L
+
+        /** The silence in front after which a refused browser is handed a key: time to press Pair, and before I48's minute. */
+        const val HAND_MS = 30_000L
+        const val HAND_AGAIN_MS = 10 * 60_000L
+
+        /** The address that hands [key] to the browser it's opened in ([ExtensionPairing]). */
+        fun link(engine: String, key: ExtensionPairing.Key) = "$engine/pair#${key.text}"
     }
 }

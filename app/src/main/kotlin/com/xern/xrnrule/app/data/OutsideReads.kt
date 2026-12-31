@@ -5,6 +5,7 @@ import android.net.Uri
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.OutsideHours
+import com.xern.xrnrule.domain.World
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,8 +23,9 @@ import java.net.URL
  * What blocks hear from outside the app (I76), and the number of cards left for the block screen:
  * the focus events in the owner's calendar and the cards left today, from the sync server set in
  * Settings with its login ([server] null: sync is off, and nothing is asked), at most every
- * [SERVER_MS]; and the nights from xrntool's bedtime ([nights]), at most every [BED_MS]. Each read
- * the service asks for right after it starts. Hours that can't be read are never sent: the engine
+ * [SERVER_MS]; and the nights from xrntool's bedtime ([nights]), at most every [BED_MS]. The hours
+ * only while a block goes by them, and as soon as one does. Each read the service asks for right
+ * after it starts. Hours that can't be read are never sent: the engine
  * keeps the ones it has, so a server down or xrntool gone opens nothing. Nothing here throws.
  */
 class OutsideReads(
@@ -33,41 +35,62 @@ class OutsideReads(
     private val dispatch: (BlockEvent) -> Unit,
     private val clock: Clock,
     private val scope: CoroutineScope,
+    /** The world, for whether any block goes by a kind of hours: none does, and nobody asks for them. */
+    private val world: () -> World,
 ) {
     /** The cards left today, in memory only: the block screen's, never shared. */
     val cards = CardsLeft()
 
     @Volatile
-    private var serverAt: Long? = null
+    private var focusAt: Long? = null
+
+    @Volatile
+    private var cardsAt: Long? = null
 
     @Volatile
     private var bedAt: Long? = null
 
     /** The service started: the next [look] reads everything. */
     fun restart() {
-        serverAt = null
+        focusAt = null
+        cardsAt = null
         bedAt = null
     }
 
     /** From the blocker service's tick: starts whatever read is due, off the caller's thread. */
     fun look() {
         val now = clock.nowMonotonicMs()
-        if (serverAt.let { it == null || now - it >= SERVER_MS }) {
-            serverAt = now
-            scope.launch(Dispatchers.IO) { readServer() }
+        val blocks = world().blocks
+        fun due(at: Long?, every: Long) = at == null || now - at >= every
+        // The first look after a block starts following them reads them at once.
+        if (blocks.none { it.followFocus }) {
+            focusAt = null
+        } else if (due(focusAt, SERVER_MS)) {
+            focusAt = now
+            scope.launch(Dispatchers.IO) { readFocus() }
         }
-        if (bedAt.let { it == null || now - it >= BED_MS }) {
+        if (due(cardsAt, SERVER_MS)) {
+            cardsAt = now
+            scope.launch(Dispatchers.IO) { readCards() }
+        }
+        if (blocks.none { it.followBed }) {
+            bedAt = null
+        } else if (due(bedAt, BED_MS)) {
             bedAt = now
             scope.launch(Dispatchers.IO) { readNights() }
         }
     }
 
-    /** The focus hours and the cards, from the sync server. Blocking. */
-    fun readServer() {
+    /** The focus hours, from the sync server. Blocking. */
+    fun readFocus() {
         val to = server() ?: return
-        runCatching { get(to, "/outside?kind=focus") }.getOrNull()?.let { (code, body) ->
-            if (code == 200) focusHours(body)?.let { dispatch(BlockEvent.OutsideRead(OutsideHours.FOCUS, it)) }
-        }
+        val (code, body) = runCatching { get(to, "/outside?kind=focus") }.getOrNull() ?: return
+        if (code == 200) focusHours(body)?.let { dispatch(BlockEvent.OutsideRead(OutsideHours.FOCUS, it)) }
+    }
+
+    /** The cards left, from the sync server. Blocking. */
+    fun readCards() {
+        val to = server() ?: return
         // Not reached: what was heard last ages out by itself.
         val (code, body) = runCatching { get(to, "/cards") }.getOrNull() ?: return
         val left = if (code == 200) cardsLeft(body) else null

@@ -178,7 +178,10 @@ class OverlayShieldPort(
             AppIcons.load(context, browser)
             // The extension's own browser, the extension silent there (I49): nowhere else to send you.
             val use = homeBrowser()?.takeIf { it.pkg != browser }
-            val ui = OverlayUi(subject = appLabel(browser), pkg = browser, isSite = false, block = null, items = emptyList(), useBrowser = use, extensionOff = use == null)
+            val ui = OverlayUi(
+                subject = appLabel(browser), pkg = browser, isSite = false, block = null, items = emptyList(),
+                useBrowser = use, extensionOff = use == null, unpaired = use == null && websites.pairing.refusedLately(),
+            )
             return Screenful(ui, ofABlock = false)
         }
         val engine = store.engine
@@ -361,6 +364,7 @@ class OverlayShieldPort(
                     onOpenHabits = { habitsApp()?.let { runCatching { context.startActivity(it) } } },
                     onLeave = ::leave,
                     onOpenApp = ::openApp,
+                    onPair = { runCatching { context.startActivity(websites.pairIntent()) } },
                     onBeginOverride = { ids -> onEvent(BlockEvent.BeginOverride(ids)) },
                     onClaimOverride = { phrase -> onEvent(BlockEvent.ClaimOverride(phrase)) },
                     onCancelOverride = { onEvent(BlockEvent.CancelOverride) },
@@ -467,6 +471,8 @@ class OverlayShieldPort(
         val useBrowser: UseBrowser? = null,
         /** [subject] is the extension's own browser, the extension silent there too long (I49). */
         val extensionOff: Boolean = false,
+        /** The same, silent because it's refused: not paired (I56). */
+        val unpaired: Boolean = false,
         /** The blocked app, for its icon; null for a site. */
         val pkg: String? = null,
         val isSite: Boolean,

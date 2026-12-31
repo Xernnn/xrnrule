@@ -15,6 +15,7 @@ import com.xern.xrnrule.domain.Telemetry
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.applyOutcome
 import com.xern.xrnrule.domain.withoutBookkeeping
+import com.xern.xrnrule.domain.worthSaving
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -224,8 +225,9 @@ val json = Json {
 /**
  * The whole [World] as one JSON file, replaced atomically (written, synced, then moved over).
  * Saves that only move timer bookkeeping forward are held back for up to 30 s, as on the phone:
- * the 1 s tick would otherwise write the disk every second. An unreadable file is kept aside
- * rather than overwritten.
+ * the 1 s tick would otherwise write the disk every second. With nothing counted in use nothing
+ * moves that a start would miss ([worthSaving]), and nothing is written. An unreadable file is kept
+ * aside rather than overwritten.
  *
  * [sharedBase] is the base of the shared state ([SharedSyncClient]), which means something only
  * beside the world that agreed on it: when the world is gone or unreadable, it is kept, and
@@ -239,6 +241,11 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
         private set
 
     private var saved: World? = null
+
+    /** [saved] as the next save is compared with it. */
+    private var savedRest: World? = null
+
+    /** When [saved] was written, or found to need no writing. */
     private var savedAtMono = 0L
     private var pending: World? = null
 
@@ -278,8 +285,7 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
         // what it means (BlockEdits.sane), as what comes by sync is: no limit, an unlock of no
         // length. The engine never meets one: a negative unlock, once redeemed, threw on every event.
         world = BlockEdits.sane(world)
-        saved = world
-        savedAtMono = clock.nowMonotonicMs()
+        keep(world)
         return world
     }
 
@@ -291,23 +297,27 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
 
     @Synchronized
     override fun save(world: World) {
-        val last = saved
-        val bookkeepingOnly = last != null && world.withoutBookkeeping() == last.withoutBookkeeping()
-        if (bookkeepingOnly && clock.nowMonotonicMs() - savedAtMono < 30_000) {
-            pending = world
-            return
-        }
-        write(world)
+        if (world.withoutBookkeeping() != savedRest) return write(world)
+        pending = world
+        if (clock.nowMonotonicMs() - savedAtMono >= 30_000) writePending()
     }
 
     /** What is held back, written now. A write that fails is only said: what it held goes with the next save. */
     @Synchronized
     fun flush() {
         try {
-            pending?.let(::write)
+            writePending()
         } catch (e: WriteFailed) {
             System.err.println("xrnrule-desktop: ${e.message}")
         }
+    }
+
+    /** What is held back, if there is anything in it. */
+    private fun writePending() {
+        val world = pending ?: return
+        if (world.worthSaving() != saved?.worthSaving()) return write(world)
+        savedAtMono = clock.nowMonotonicMs()
+        pending = null
     }
 
     private fun write(world: World) {
@@ -318,11 +328,15 @@ class FilePersist(private val file: File, private val clock: Clock, private val 
             savedEntries = world.habitEntries
         }
         writeAtomically(file, json.encodeToString(World.serializer(), world.copy(habitEntries = emptyMap())))
+        keep(world)
+    }
+
+    private fun keep(world: World) {
         saved = world
+        savedRest = world.withoutBookkeeping()
         savedAtMono = clock.nowMonotonicMs()
         pending = null
     }
-
 }
 
 /** A data file that couldn't be written; what was there before is still there. */

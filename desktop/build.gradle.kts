@@ -23,18 +23,28 @@ kotlin {
     }
 }
 
+// The local server's answers leave at once. The JDK's sends the headers and the body one after the
+// other, and without this the body waits for the browser to say it has the headers: 40 ms, at every
+// question the extension and the pages ask. The JDK reads it once, so the tests are run with it too.
+val answerAtOnce = "-Dsun.net.httpserver.nodelay=true"
+
 application {
     applicationName = "xrnrule-desktop"
     mainClass.set("com.xern.xrnrule.desktop.MainKt")
     // A small, always-on daemon: keep the heap and the JIT modest.
     // The heap starts small and grows to what is used: started at the JVM's own guess (a 64th of the
     // machine's memory, so the whole 96 MB here) it kept all of it.
-    applicationDefaultJvmArgs = listOf("-Xmx96m", "-Xms16m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k")
+    // Once a minute what the JVM freed of its native memory goes back to the machine: glibc kept it.
+    // (Not every Java 17 knows that one, and a JVM stops at an option it doesn't know.)
+    applicationDefaultJvmArgs = listOf(
+        "-Xmx96m", "-Xms16m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k",
+        "-XX:+IgnoreUnrecognizedVMOptions", "-XX:TrimNativeHeapInterval=60000", answerAtOnce,
+    )
 }
 
 // The laptop's own version: the page's Settings and the sync servers (X-Version) get it. The repo's
 // tags are the phone's releases, so `git describe` called this daemon by the phone's number.
-version = "0.17.2"
+version = "0.18.0"
 
 // The checkout it was built from (install.sh builds from one), in the start's log line and over the
 // version in Settings, so whether the installed daemon is behind main can be told.
@@ -79,6 +89,7 @@ dependencies {
 // A failed test's message in full, not only its class and line: AppJsTest's message is everything
 // node printed, and on CI the console is the only place to read it.
 tasks.test {
+    jvmArgs(answerAtOnce)
     // The tests' own temporary folders go in one that is gone after the run: some 150 a run stayed
     // in /tmp. Its path is short, because IdleWatchTest's sockets have 108 letters for theirs, and
     // this checkout's own each time, so the last results still count as up to date.

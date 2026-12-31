@@ -255,6 +255,51 @@ class PersistTest {
     }
 
     @Test
+    fun nothingIsWrittenWhileNothingCountedIsInUse() {
+        // Only the marks time is counted from moved, and which app was in front, and world.json was
+        // written again and synced to the disk every 30 s, for as long as the laptop was on.
+        val dir = Files.createTempDirectory("xrnrule-idle").toFile()
+        try {
+            val clock = Hands()
+            val limit = Block(
+                "b", "B", targetSites = setOf("youtube.com"), trigger = Trigger(TriggerType.TIMER, 0, TriggerUnit.MS),
+                mode = BlockMode.ALLOWANCE, dailyAllowanceMs = 60 * 60_000,
+            )
+            val file = File(dir, "world.json")
+            val persist = FilePersist(file, clock)
+            persist.save(World(blocks = listOf(limit), deviceId = "laptop-1", deviceKind = DeviceKind.LAPTOP))
+            val store = Store(BlockEngine(), persist, clock, CoroutineScope(Dispatchers.Unconfined))
+            fun see(event: BlockEvent) = runBlocking { store.dispatchAndGet(event) }
+
+            /** Ten minutes of ticks, from one of [fronts] to the next every seven seconds: how often the file was written. */
+            fun writes(vararg fronts: Pair<String, String?>): Int {
+                var writes = 0
+                repeat(600) {
+                    clock.mono += 1_000
+                    see(BlockEvent.Tick)
+                    if (it % 7 == 0) fronts[it / 7 % fronts.size].let { (app, site) -> see(BlockEvent.ForegroundChanged(app, site)) }
+                    if (file.delete()) writes++
+                }
+                return writes
+            }
+            see(BlockEvent.BootOrColdStart)
+            repeat(2) { see(BlockEvent.ForegroundChanged("code")) }
+            file.delete()
+            assertEquals(0, writes("code" to null, "zen" to "news.example", "foot" to null))
+            persist.flush() // the daemon stops
+            assertFalse(file.exists())
+            assertTrue("use is, as before", writes("zen" to "youtube.com") in 19..22)
+            clock.mono += 1_000
+            see(BlockEvent.Tick)
+            persist.flush() // the daemon stops: the last second is in it too
+            val used = FilePersist(file, clock).loadWorld().progress.getValue("b").limitUsed(limit)
+            assertTrue("$used", used in 590_000..601_000)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aLimitRunsOutWithADataFolderThatCantBeWritten() {
         // A full disk, or `chmod a-w` on the folder: every event failed at its save, so the world
         // stood still, and a site's limit kept what it had left for as long as the folder stayed so.

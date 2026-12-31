@@ -1,6 +1,6 @@
 # How xrnrule works
 
-A tour of the whole app as it is in phone 0.16.2, laptop 0.17.2 and browser extension 2.6.0. Names in
+A tour of the whole app as it is in phone 0.17.0, laptop 0.18.0 and browser extension 2.7.0. Names in
 **bold** are what the screens say. The blocks in the examples are made up.
 
 1. [The idea](#1-the-idea)
@@ -211,9 +211,9 @@ server passes changes between them, usually within seconds.
 Websites are blocked by the browser extension, so it has to be in every browser you use:
 
 - **Pair** it once on each device: laptop page → **Settings → Pairing**; phone →
-  **Settings → Browser extension**. From 1 January 2027 an extension that was never paired is
-  refused, and then blocks every site with a rule. A device with none paired says so in the week
-  before.
+  **Settings → Browser extension**. An extension that isn't paired blocks every site with a rule.
+  A laptop browser that loses its pairing is paired again by itself, in a tab that opens; the phone
+  has **Pair** on the block screen.
 - Allow it in private windows, or they aren't covered.
 - **Block other browsers** closes browsers that don't have it.
 

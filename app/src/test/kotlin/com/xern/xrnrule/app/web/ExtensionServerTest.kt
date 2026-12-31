@@ -67,6 +67,53 @@ class ExtensionServerTest {
     }
 
     @Test
+    fun i56_aRefusedBrowserIsSaidToNeedPairingUntilItIs() {
+        // Paired once, then its data cleared: the only word of it was "Sites aren't blocked in …",
+        // of a browser the extension had closed every one of them in.
+        var mono = 0L
+        val prefs = MemoryPrefs()
+        val pairing = PhonePairing(prefs, { after }, { after }, { mono })
+        fun paired() = pairing.issue().also { pairing.check(ExtensionPairing.sign(it, after, "GET", "/ext/pair", ""), "GET", "/ext/pair", "") }
+        fun call(key: ExtensionPairing.Key?) = pairing.check(key?.let { ExtensionPairing.sign(it, after, "GET", "/ext/rules", "") }, "GET", "/ext/rules", "")
+        val key = paired()
+        assertFalse(pairing.toPair)
+        call(null)
+        assertFalse("one call turned away isn't a browser", pairing.toPair)
+        mono += 60_000
+        call(null)
+        mono += 60_000
+        call(null)
+        assertTrue(pairing.toPair)
+        call(key)
+        assertFalse("a paired browser in use too", pairing.toPair)
+        call(null)
+        mono += 100_000
+        assertTrue(pairing.toPair)
+        paired()
+        assertFalse(pairing.toPair)
+        assertFalse("nor do the settings go on saying so", pairing.refusedLately())
+    }
+
+    @Test
+    fun i56_pairingIsTheExtensionSpeakingInItsBrowser() {
+        // Covered for its silence (I49), then paired: it lands on its own page, which is no site,
+        // and was covered again ten seconds later though everything worked.
+        val silence = ExtensionSilence()
+        var t = 0L
+        while (t <= ExtensionSilence.ALLOWANCE_MS) silence.look(true, t.also { t += 5_000 })
+        assertTrue(silence.spent)
+        val pairing = PhonePairing(MemoryPrefs(), { after }, { after }, { t }, onPaired = silence::spoke)
+        pairing.check(null, "GET", "/ext/pair", "")
+        assertTrue("a call without the key is nobody", silence.spent)
+        val key = pairing.issue()
+        pairing.check(ExtensionPairing.sign(key, after, "GET", "/ext/pair", ""), "GET", "/ext/pair", "")
+        assertFalse(silence.spent)
+        while (t <= 3 * ExtensionSilence.ALLOWANCE_MS) silence.look(true, t.also { t += 5_000 })
+        pairing.check(ExtensionPairing.sign(key, after, "GET", "/ext/rules", ""), "GET", "/ext/rules", "")
+        assertTrue("once a pairing: a call later says nothing of the browser in front", silence.spent)
+    }
+
+    @Test
     fun i56_pairingTakesOnlyTheKeyHandedOutAndTheGraceEndsWithIt() {
         val before = ExtensionPairing.GRACE_END_WALL - 86_400_000L
         val (fresh, _) = pairing(wall = before, paired = false)

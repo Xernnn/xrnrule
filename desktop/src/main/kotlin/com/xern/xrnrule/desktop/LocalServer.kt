@@ -190,7 +190,15 @@ class LocalServer(
         val body = if (ex.requestMethod == "POST") body(ex) else ""
         val target = ex.requestURI.rawPath + (ex.requestURI.rawQuery?.let { "?$it" } ?: "")
         val caller = gate.check(ex.requestHeaders.getFirst(ExtensionPairing.HEADER), ex.requestMethod, target, body)
-        if (caller !is ExtensionPairing.Caller.Extension) return send(ex, 401, NOT_PAIRED)
+        if (caller !is ExtensionPairing.Caller.Extension) {
+            val front = when (path) {
+                "/ext/rules" -> query["focused"] == "1"
+                "/ext/heartbeat" -> runCatching { json.decodeFromString(Foreground.Heartbeat.serializer(), body).focused }.getOrDefault(false)
+                else -> false
+            }
+            if (front) gate.refusedInFront()
+            return send(ex, 401, NOT_PAIRED)
+        }
         when {
             ex.requestMethod == "GET" && path == "/ext/check" -> send(ex, 200, siteVerdict(query["host"]))
             ex.requestMethod == "GET" && path == "/ext/rules" -> {
@@ -226,7 +234,7 @@ class LocalServer(
      */
     private fun pair(): String {
         val key = gate.issue()
-        return runCatching { opener("${config.localUrl}/pair#${key.text}") }.fold({ "{}" }, { error("Couldn't open the browser.") })
+        return runCatching { opener(ExtensionGate.link(config.localUrl, key)) }.fold({ "{}" }, { error("Couldn't open the browser.") })
     }
 
     /** Where the extension sends a blocked tab: this daemon's block page. */

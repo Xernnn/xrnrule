@@ -459,6 +459,17 @@ test("I56: paired, every call is signed with the key, and the secret itself neve
   assert.ok(unpaired.calls.every((c) => !("X-Xrnrule-Key" in c.init.headers)));
 });
 
+test("I56: a page with an apostrophe in its address is asked about like any other, paired", async () => {
+  // As the browser sends a call: what it writes otherwise ("'" as %27 in a query) is what arrives.
+  const arrived = (url, init) => ({ url: ENGINE + new URL(url).pathname + new URL(url).search, init });
+  const bg = withEngine((url, init) => (signedWith(KEY, arrived(url, init)) ? {} : { status: 401, body: { error: "not paired" } }), { pairKey: KEY });
+  await bg.sandbox.refreshRules();
+  for (const page of ["example.com/it's", "example.com/a'b/c(1)*!~", "example.com/caf%C3%A9 & more"]) {
+    await vm.runInContext(`call("/ext/check?host=" + encodeURIComponent(${JSON.stringify(page)}))`, bg.sandbox);
+  }
+  assert.ok(!bg.titles.includes("xrnrule: not paired"), "never taken for unpaired");
+});
+
 test("I56: xrnrule's pairing page hands the key over; one xrnrule doesn't take is never kept", async () => {
   const handedOut = KEY;
   const made = `ffeeddccbbaa9988.${"f".repeat(64)}`; // a page sent a tab there with a key of its making
@@ -493,6 +504,7 @@ test("I56: 'not paired' is no answer: the badge says so, and a minute on everyth
   await bg.sandbox.refreshRules();
   assert.equal(bg.titles.at(-1), "xrnrule: not paired");
   assert.equal(stored.offlineSince != null, true, "silent from the first refusal");
+  assert.equal((await vm.runInContext('beat("reddit.com", true)', bg.sandbox)).unpaired, true, "and the block page can say why");
   now += bg.sandbox.Xrn.FAIL_CLOSED_MS;
   await bg.sandbox.refreshRules();
   await settle();

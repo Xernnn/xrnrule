@@ -37,9 +37,10 @@ at the top of this repo (the phone's Quetta uses the same extension). On its Det
 allow it in incognito windows, or incognito tabs aren't blocked: a private window it can't see,
 kept in front, has the browser closed as if the extension were off. Then pair it: the page's
 Settings → Pairing → **Pair** opens a pairing tab in the default browser, where the extension
-takes its key and goes back to the page ("Paired · 1"). Until it is paired, a daemon that has
-paired with none takes it as before, up to 1 January 2027; after that, or once any browser has
-paired, an extension not paired is refused and blocks as if the daemon were down (I56).
+takes its key and goes back to the page ("Paired · 1"). An extension not paired is refused and
+blocks as if the daemon were down (I56). A browser that had it and is refused in front for half a
+minute gets the pairing tab by itself, once in ten minutes at most: it would be closed soon after,
+with the Pair button in it.
 
 Moving from xrnhabit: `install.sh` stops `xrnhabit-desktop`, removes its KWin script, and
 moves `~/.config/xrnhabit` and `~/.local/share/xrnhabit` over, so the blocks and this

@@ -108,6 +108,8 @@ fun BlockOverlayContent(
     onOpenHabits: () -> Unit = {},
     onLeave: () -> Unit,
     onOpenApp: (String) -> Unit = {},
+    /** Pairs the browser this screen is over (I56). */
+    onPair: () -> Unit = {},
     /** Buying minutes (contract I34): start the wait for these blocks, type the sentence, or drop it. */
     onBeginOverride: (Set<String>) -> Unit = {},
     onClaimOverride: (String) -> Unit = {},
@@ -166,6 +168,7 @@ fun BlockOverlayContent(
                         Text(
                             when {
                                 ui?.useBrowser != null -> "$subject can't block sites"
+                                ui?.unpaired == true -> "$subject isn't paired"
                                 ui?.extensionOff == true -> "Sites aren't blocked in $subject"
                                 earned && ui.redeemRejection == RejectReason.CAP_REACHED -> "Nice work, but no unlock time\nis left for $subject ${if (ui.unlocksFromMorning) "until ${BlockTexts.EVENING_ENDS}" else "today"}"
                                 earned -> "Nice work!\n$subject is ready to open"
@@ -262,6 +265,10 @@ fun BlockOverlayContent(
                 }
                 ui?.useBrowser?.let { use ->
                     PillButton("Open ${use.label}", onClick = { onOpenApp(use.pkg) })
+                    Gap(10)
+                }
+                if (ui?.unpaired == true) {
+                    PillButton("Pair", onClick = onPair)
                     Gap(10)
                 }
                 if (!typing) PillButton(

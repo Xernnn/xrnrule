@@ -397,6 +397,13 @@ fun TodayLeftPreview() = BlockOverlayContent(
     onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
 )
 
+@Preview(name = "Block screen, browser not paired", widthDp = 393, heightDp = 860, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun NotPairedPreview() = BlockOverlayContent(
+    ui = OverlayShieldPort.OverlayUi(subject = "Quetta", pkg = "net.quetta.browser", isSite = false, block = null, items = emptyList(), extensionOff = true, unpaired = true),
+    onToggleItem = { _, _ -> }, onSetTimer = { _, _ -> }, onRedeem = {}, onLeave = {},
+)
+
 /** Each way [HeldCard] can look, one under another. */
 @Composable
 private fun HeldCards() = Frame {
