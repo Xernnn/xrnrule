@@ -98,6 +98,7 @@ class AppContainer(context: Context) {
         dispatch = store::dispatch,
         clock = clock,
         scope = appScope,
+        world = { store.world.value },
     )
 
     private fun syncServer(): IconUpload.Server? =

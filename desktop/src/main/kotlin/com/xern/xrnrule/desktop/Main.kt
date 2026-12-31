@@ -105,6 +105,8 @@ private suspend fun daemon() {
         dispatch = { store.dispatch(it) },
         clock = { clock.nowMonotonicMs() },
         scope = scope,
+        world = { store.world.value },
+        inUse = { !foreground.locked },
     )
 
     // The blocked apps' and sites' logos: the laptop's own, and the phone's through the server.

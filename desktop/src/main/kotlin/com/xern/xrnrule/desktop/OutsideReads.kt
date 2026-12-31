@@ -2,6 +2,7 @@ package com.xern.xrnrule.desktop
 
 import com.xern.xrnrule.domain.BlockEvent
 import com.xern.xrnrule.domain.OutsideHours
+import com.xern.xrnrule.domain.World
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -14,7 +15,9 @@ import kotlinx.serialization.json.longOrNull
 /**
  * Focus events from the sync server (I76) and today's cards left for the block page: the same
  * `GET /outside?kind=focus` and `GET /cards` the phone asks, with the same login as `/state`.
- * Hours that can't be read are never sent. Cards stay in memory only.
+ * Hours that can't be read are never sent. Cards stay in memory only. Each at most every
+ * [SERVER_MS]: the hours only while a block goes by them, and as soon as one does; the cards only
+ * while somebody is there to see them ([inUse]).
  */
 class OutsideReads(
     private val config: Config,
@@ -22,25 +25,47 @@ class OutsideReads(
     private val dispatch: (BlockEvent) -> Unit,
     private val clock: () -> Long,
     private val scope: CoroutineScope,
+    private val world: () -> World,
+    private val inUse: () -> Boolean = { true },
 ) {
     val cards = CardsLeft()
+
+    private var focusAt: Long? = null
+    private var cardsAt: Long? = null
 
     fun start() {
         if (!config.syncConfigured) return
         scope.launch(Dispatchers.IO) {
             while (true) {
-                runCatching { read() }
-                delay(SERVER_MS)
+                runCatching { look() }
+                delay(LOOK_MS)
             }
         }
     }
 
-    /** One round: focus hours, then cards. Blocking. */
-    fun read() {
-        val client = http() ?: return
-        runCatching { client.send("${config.ruleUrl}/outside?kind=focus") }.getOrNull()?.let { r ->
-            if (r.statusCode() == 200) focusHours(r.body())?.let { dispatch(BlockEvent.OutsideRead(OutsideHours.FOCUS, it)) }
+    /** Reads what is due: focus hours, then cards. Blocking. */
+    fun look() {
+        fun due(at: Long?) = at == null || clock() - at >= SERVER_MS
+        if (world().blocks.none { it.followFocus }) {
+            focusAt = null
+        } else if (due(focusAt)) {
+            focusAt = clock()
+            readFocus()
         }
+        if (inUse() && due(cardsAt)) {
+            cardsAt = clock()
+            readCards()
+        }
+    }
+
+    private fun readFocus() {
+        val client = http() ?: return
+        val r = runCatching { client.send("${config.ruleUrl}/outside?kind=focus") }.getOrNull() ?: return
+        if (r.statusCode() == 200) focusHours(r.body())?.let { dispatch(BlockEvent.OutsideRead(OutsideHours.FOCUS, it)) }
+    }
+
+    private fun readCards() {
+        val client = http() ?: return
         val r = runCatching { client.send("${config.ruleUrl}/cards") }.getOrNull() ?: return
         val left = if (r.statusCode() == 200) cardsLeft(r.body()) else null
         if (left == null) cards.unknown() else cards.heard(left, clock())
@@ -48,6 +73,9 @@ class OutsideReads(
 
     companion object {
         const val SERVER_MS = 5 * 60_000L
+
+        /** How often [look] sees whether anything is due. */
+        const val LOOK_MS = 5_000L
         private val json = Json { ignoreUnknownKeys = true }
 
         fun focusHours(body: String): Map<String, OutsideHours>? {
