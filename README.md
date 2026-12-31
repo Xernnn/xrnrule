@@ -15,7 +15,7 @@ xrnrule was called xrnhabit until 24 Oct 2026, when it took in
 [xrnfocus](https://github.com/Xernnn/xrnfocus), a browser extension that put time limits on
 sites. One set of rules now covers apps and sites on both devices.
 
-Phone app 0.16.2 (build 48), laptop app 0.17.2, browser extension 2.6.0.
+Phone app 0.17.0 (build 51), laptop app 0.18.0, browser extension 2.7.0.
 
 **New here? [How xrnrule works](docs/guide.md)** goes through every kind of rule, with examples.
 
