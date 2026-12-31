@@ -42,6 +42,7 @@ import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.LapseNotices
 import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.Sites
+import com.xern.xrnrule.domain.SyncTrouble
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
 import com.xern.xrnrule.domain.countsHabitTime
@@ -110,6 +111,11 @@ class BlockerForegroundService : LifecycleService() {
     /** The unlock session already warned about, so the 30 s warning fires once per unlock. */
     private var warnedSession: Pair<String, Long>? = null
     private var lastHealth: String? = null
+
+    /** For the "not syncing" alert: blocks, habits, and xrnloop's own. */
+    private val blocksTrouble = SyncTrouble()
+    private val habitsTrouble = SyncTrouble()
+    private val loopTrouble = SyncTrouble()
 
     /** I1: the earned unlock about to be lost. The tick sleeps with the screen, so an alarm says it then. */
     private lateinit var lapses: LapseNotices
@@ -503,10 +509,11 @@ class BlockerForegroundService : LifecycleService() {
         val sitesOff = other == null && silentBrowser != null && world.blocks.any { it.inForce && it.hasSites }
         // Sync failing for an hour: unlocks and ticks from the laptop stop arriving, silently.
         val now = System.currentTimeMillis()
-        val blocksStuck = container.shared.failingSince.value?.let { now - it >= SYNC_ALERT_MS } == true
-        val habitsStuck = container.habits.failingSince.value?.let { now - it >= SYNC_ALERT_MS } == true
+        val mono = SystemClock.elapsedRealtime()
+        val blocksStuck = blocksTrouble.look(container.shared.failingSince.value, now, mono)
+        val habitsStuck = habitsTrouble.look(container.habits.failingSince.value, now, mono)
         container.loop.check()
-        val loopStuck = container.loop.serverFailingSince.value?.let { now - it >= SYNC_ALERT_MS } == true
+        val loopStuck = loopTrouble.look(container.loop.serverFailingSince.value, now, mono)
         val loopUnreachable = loopStuck && container.loop.unreachable.value
         // The phone turns this off at every install, and nothing else shows until a kill goes unrepaired.
         val autostartOff = world.blocks.isNotEmpty() && OemAutostart.enabled(this) == false
@@ -696,8 +703,6 @@ class BlockerForegroundService : LifecycleService() {
     companion object {
         /** A warning about the next 30 s is out of date soon: it doesn't stay around. */
         private const val ALERT_GONE_MS = 10_000L
-        /** How long sync may fail before the "not syncing" alert. */
-        private const val SYNC_ALERT_MS = 60 * 60 * 1000L
 
         /** How long a browser may be in front without a word from the extension. */
         private const val BROWSER_SETTLE_MS = 3_000L

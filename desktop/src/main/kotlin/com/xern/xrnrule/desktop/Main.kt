@@ -10,6 +10,7 @@ import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
 import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.LapseNotices
+import com.xern.xrnrule.domain.SyncTrouble
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
 import com.xern.xrnrule.domain.countsHabitTime
@@ -165,6 +166,7 @@ private suspend fun daemon() {
     var lastMono = clock.nowMonotonicMs()
     var extensionAlerted = false
     var syncFailingSince: Long? = null
+    val syncTrouble = SyncTrouble()
     var syncAlerted = false
     var phoneAlerted = false
     val lapses = LapseNotices(BlockEngine())
@@ -225,7 +227,7 @@ private suspend fun daemon() {
             val failing = listOfNotNull(shared.status.value, habits.status.value).firstOrNull { !it.ok }
             val wall = System.currentTimeMillis()
             syncFailingSince = if (failing == null) null else syncFailingSince ?: wall
-            val stuck = syncFailingSince?.let { wall - it >= SYNC_ALERT_MS } == true
+            val stuck = syncTrouble.look(syncFailingSince, wall, now)
             if (stuck && !syncAlerted) {
                 notifier.notify(
                     "Not syncing with your home server",
@@ -242,9 +244,6 @@ private suspend fun daemon() {
         }
     }
 }
-
-/** How long sync may fail before the "not syncing" notification. */
-private const val SYNC_ALERT_MS = 60 * 60 * 1000L
 
 /** Whether time alone can change anything here: else the daemon's tick leaves the engine be. */
 internal fun needsTicking(world: World): Boolean =
