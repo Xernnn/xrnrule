@@ -34,9 +34,11 @@ application {
     // A small, always-on daemon: keep the heap and the JIT modest.
     // The heap starts small and grows to what is used: started at the JVM's own guess (a 64th of the
     // machine's memory, so the whole 96 MB here) it kept all of it.
+    // Once a minute what the JVM freed of its native memory goes back to the machine: glibc kept it.
+    // (Not every Java 17 knows that one, and a JVM stops at an option it doesn't know.)
     applicationDefaultJvmArgs = listOf(
         "-Xmx96m", "-Xms16m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xss512k",
-        answerAtOnce,
+        "-XX:+IgnoreUnrecognizedVMOptions", "-XX:TrimNativeHeapInterval=60000", answerAtOnce,
     )
 }
 
