@@ -77,18 +77,22 @@ function setUnpaired(value) {
  */
 async function call(path, body, key) {
   const engine = await engineUrl();
+  // As the browser will send it: a "'" in the query goes as %27, and signed as it's spelt here,
+  // the call would be refused as not paired.
+  const to = new URL(path, engine);
+  const target = to.pathname + to.search;
   const method = body === undefined ? "GET" : "POST";
   const text = body === undefined ? undefined : JSON.stringify(body);
   const headers = { "Content-Type": "application/json", "X-Xrnrule": "1" };
   const signWith = key ?? (await pairKey());
-  if (signWith) headers["X-Xrnrule-Key"] = await signature(signWith, Date.now(), method, path, text ?? "");
+  if (signWith) headers["X-Xrnrule-Key"] = await signature(signWith, Date.now(), method, target, text ?? "");
   // Stopped (kill -STOP) or hung, xrnrule still takes the connection and never answers: without
   // a limit the call would wait for good, and with one refresh at a time, it would never be
   // counted as gone, nor everything with a rule blocked a minute on (I48).
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), CALL_TIMEOUT_MS);
   try {
-    const res = await fetch(`${engine}${path}`, { method, headers, body: text, cache: "no-store", signal: abort.signal });
+    const res = await fetch(`${engine}${target}`, { method, headers, body: text, cache: "no-store", signal: abort.signal });
     if (res.status === 401 && key === undefined) setUnpaired(true);
     if (!res.ok) throw new Error(`xrnrule answered ${res.status}`);
     if (key === undefined) setUnpaired(false);
