@@ -51,6 +51,7 @@ import org.junit.Test
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.time.ZoneId
@@ -271,6 +272,33 @@ class LocalServerTest {
         d.clock.looks.set(0)
         runBlocking { d.store.dispatchAndGet(BlockEvent.Tick) }
         assertTrue("a tick: ${d.clock.looks.get()} looks", d.clock.looks.get() <= 6)
+    }
+
+    @Test
+    fun anAnswerLeavesAtOnce() {
+        // Headers, then body: held back until the browser had confirmed the headers, the body came 40 ms
+        // late at every question on a kept connection, the block page's first one among them.
+        val d = Daemon()
+        Socket("127.0.0.1", d.port).use { s ->
+            s.tcpNoDelay = true
+            val input = s.getInputStream().buffered()
+            fun askMs(): Long {
+                val asked = System.nanoTime()
+                s.getOutputStream().write("GET /api/front HTTP/1.1\r\nHost: 127.0.0.1:${d.port}\r\n\r\n".toByteArray())
+                var length = 0
+                while (true) {
+                    val line = generateSequence { input.read().takeIf { it != '\n'.code && it >= 0 }?.toChar() }.joinToString("").trim()
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+                }
+                assertEquals(length, input.readNBytes(length).size)
+                return (System.nanoTime() - asked) / 1_000_000
+            }
+            repeat(40) { askMs() } // a new connection confirms at once; one in use waits
+            // The quickest of them: a busy machine makes one slow, never one quick.
+            val quickest = (1..20).minOf { askMs() }
+            assertTrue("the quickest of 20 answers took $quickest ms", quickest < 25)
+        }
     }
 
     private fun await(what: String, ok: () -> Boolean) {
