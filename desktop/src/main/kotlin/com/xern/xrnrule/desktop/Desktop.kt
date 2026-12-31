@@ -294,6 +294,10 @@ class Foreground(private val store: Store, private val browsersFile: File? = nul
         return app to site
     }
 
+    /** How long the extension has been silent in the browser in front, one known to have it; null without one there. */
+    fun silentInFront(): Long? =
+        browserInFront()?.takeIf { it in browsers.known }?.let { browsers.silentFor(store.clock.nowMonotonicMs()) }
+
     /** A browser is in front but the extension has gone quiet for it: website blocking isn't working. */
     fun extensionMissing(): Boolean =
         browserInFront() != null && browsers.silentFor(store.clock.nowMonotonicMs()) > EXTENSION_SILENCE_MS

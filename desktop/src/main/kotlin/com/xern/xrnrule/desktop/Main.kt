@@ -199,11 +199,19 @@ private suspend fun daemon() {
                 notifier.notify(lapse.title, "${lapse.text(clock)}.")
             }
         }
+        val sites = world.blocks.any { it.inForce && it.hasSites && world.appliesHere(it) }
+        if (seconds % 5 == 0 && sites) {
+            // I56: refused, the browser would be closed below, with the Pair button in it.
+            gate.handAgain(foreground.silentInFront())?.let { key ->
+                runCatching { withContext(Dispatchers.IO) { notifier.openInBrowser(ExtensionGate.link(config.localUrl, key)) } }
+            }
+        }
         if (seconds % 5 == 0 && ExtensionApi.otherBrowsersMatter(world, Moment(clock))) {
             foreground.browsers.toClose(now)?.let { app ->
                 // I49: a browser that can't block sites, or the extension turned off in this one.
+                val unpaired = app in foreground.browsers.known && gate.refusedLately()
                 withContext(Dispatchers.IO) { windows.closeWindowsOf(setOf(app)) }
-                notifier.notify("${DesktopApps.name(app)} closed", "Your site blocks only work in a browser with the xrnrule extension.", urgent = true)
+                notifier.notify("${DesktopApps.name(app)} closed", if (unpaired) NOT_PAIRED else "Your site blocks only work in a browser with the xrnrule extension.", urgent = true)
             }
         }
         if (seconds % 30 == 0) {
@@ -211,7 +219,8 @@ private suspend fun daemon() {
             val missing = foreground.extensionMissing() && world.blocks.any { it.hasSites }
             if (missing && !extensionAlerted) {
                 if (gate.refusedLately()) {
-                    notifier.notify("Website blocking is off", "The xrnrule extension in this browser isn't paired with the laptop. Pair it in Settings on xrnrule's page.", urgent = true)
+                    // Not off: the extension, refused, closes every site with a rule itself (I48).
+                    notifier.notify("This laptop's browser isn't paired", "Every site with a rule is closed. $NOT_PAIRED", urgent = true)
                 } else {
                     notifier.notify("Website blocking is off", "The xrnrule extension isn't answering for this window. Turn it on in the extensions page, allow it in private windows, or use a profile that has it.", urgent = true)
                 }
@@ -219,7 +228,7 @@ private suspend fun daemon() {
             extensionAlerted = missing
 
             // I56: from 1 January 2027 a browser never paired is refused, and then closes every site with a rule.
-            if (gate.sayPairSoon(here = !foreground.locked && foreground.browsers.known.isNotEmpty(), sites = world.blocks.any { it.inForce && it.hasSites && world.appliesHere(it) })) {
+            if (gate.sayPairSoon(here = !foreground.locked && foreground.browsers.known.isNotEmpty(), sites = sites)) {
                 notifier.notify("This laptop's browser isn't paired", "${ExtensionPairing.closesText(clock.zone())}. Pair it in Settings on xrnrule's page.", urgent = true)
             }
 
@@ -244,6 +253,9 @@ private suspend fun daemon() {
         }
     }
 }
+
+/** What to do about a browser refused for not being paired (I56). */
+private const val NOT_PAIRED = "Pair it in Settings on xrnrule's page."
 
 /** Whether time alone can change anything here: else the daemon's tick leaves the engine be. */
 internal fun needsTicking(world: World): Boolean =
