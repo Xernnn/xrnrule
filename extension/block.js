@@ -49,6 +49,8 @@
   const leaveButton = document.getElementById("leave");
   /** Without xrnrule there's no telling when it's back, only that it stays blocked. */
   const offline = "xrnrule offline";
+  /** It answers, but takes this browser for nobody's (I56): xrnrule's own page has the button that pairs it. */
+  const unpaired = "This browser isn't paired";
 
   /** What xrnrule says about the site, or that it says nothing. */
   function show(v) {
@@ -57,12 +59,17 @@
     when.textContent = off ? "" : v.back ?? "";
     when.hidden = !when.textContent;
     const why = document.getElementById("why");
-    why.textContent = off ? offline : v.why ?? "";
+    why.textContent = v.unpaired ? unpaired : off ? offline : v.why ?? "";
     why.hidden = !why.textContent;
+    if (!android) {
+      open.hidden = !v.unpaired;
+      if (v.unpaired && !open.href) chrome.runtime.sendMessage({ type: "engine" }, (engine) => { if (engine) open.href = `${engine}/#settings`; });
+    }
     document.body?.classList.toggle("backdrop", backdrop && !off);
     // Leaving is the point of this page, unless opening xrnrule is what gets it going again.
-    leaveButton.classList.toggle("primary", !(off && android));
-    open.classList.toggle("primary", off && android);
+    const openIt = off && (android || !!v.unpaired);
+    leaveButton.classList.toggle("primary", !openIt);
+    open.classList.toggle("primary", openIt);
   }
 
   let gone = false;

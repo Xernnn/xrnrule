@@ -504,6 +504,7 @@ test("I56: 'not paired' is no answer: the badge says so, and a minute on everyth
   await bg.sandbox.refreshRules();
   assert.equal(bg.titles.at(-1), "xrnrule: not paired");
   assert.equal(stored.offlineSince != null, true, "silent from the first refusal");
+  assert.equal((await vm.runInContext('beat("reddit.com", true)', bg.sandbox)).unpaired, true, "and the block page can say why");
   now += bg.sandbox.Xrn.FAIL_CLOSED_MS;
   await bg.sandbox.refreshRules();
   await settle();

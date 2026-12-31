@@ -11,7 +11,7 @@ const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf
  * block.js opened at [url], with xrnrule answering every beat with [verdict]. [android]: in the
  * phone's browser; [answer]: xrnrule's own answer to the served page (null: it doesn't answer).
  */
-function blockPage(url, verdict, { android = false, answer = verdict, framed = false, storage } = {}) {
+function blockPage(url, verdict, { android = false, answer = verdict, framed = false, storage, engine } = {}) {
   const u = new URL(url);
   const elements = {};
   const element = (id) => (elements[id] ??= {
@@ -34,7 +34,7 @@ function blockPage(url, verdict, { android = false, answer = verdict, framed = f
     history: { length: 1, back() {} },
     location: { href: url, origin: u.origin, protocol: u.protocol, search: u.search, hash: u.hash, replace: (to) => { replaced.push(to); } },
     setInterval: () => 0, setTimeout: () => 0, clearTimeout() {},
-    chrome: { runtime: { sendMessage: (msg, reply) => { asked.push(msg); reply(verdict); }, lastError: undefined } },
+    chrome: { runtime: { sendMessage: (msg, reply) => { if (msg.type === "engine") return reply(engine); asked.push(msg); reply(verdict); }, lastError: undefined } },
     // Answered at once, as a then() chain: what follows runs in the same turn as the await below.
     fetch: (...call) => (asked.push(call), answer ? { then: (f) => ({ then: (g) => g(f({ ok: true, json: () => answer })) }) } : { then: () => ({ then: (_g, h) => h(new Error("refused")) }) }),
   };
@@ -109,6 +109,17 @@ test("on the phone, under xrnrule's own block screen, the page is only a backdro
   assert.equal(unanswered.elements.why.textContent, "xrnrule offline");
   assert.ok(!blockPage(`${PAGE}?site=youtube.com`, blocked, { android: true }).bodyClasses.has("backdrop"), "the extension's own copy is for when xrnrule doesn't answer");
   assert.ok(!blockPage(served, blocked).bodyClasses.has("backdrop"), "the laptop has no block screen over it");
+});
+
+test("I56: refused for not being paired, the page says so and leads to where Pair is, not \"offline\"", () => {
+  const url = `${PAGE}?site=example.com#https://example.com/`;
+  const p = blockPage(url, { site: "example.com", blocked: true, offline: true, unpaired: true }, { engine: "http://127.0.0.1:47321" });
+  assert.equal(p.elements.why.textContent, "This browser isn't paired");
+  assert.equal(p.elements.open.hidden, false);
+  assert.equal(p.elements.open.href, "http://127.0.0.1:47321/#settings");
+  const off = blockPage(url, { site: "example.com", blocked: true, offline: true, unpaired: false }, { engine: "http://127.0.0.1:47321" });
+  assert.equal(off.elements.why.textContent, "xrnrule offline");
+  assert.equal(off.elements.open.hidden, true, "nothing to open while it doesn't answer");
 });
 
 test("served, the page reports as xrnrule's own page, never as the extension (I56)", () => {

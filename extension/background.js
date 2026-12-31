@@ -522,7 +522,7 @@ async function drawable(blob) {
 async function unanswered(host) {
   const rules = await rulesInForce();
   const site = host ? locationOf(`https://${host}`) : null;
-  return { site, blocked: !!blockedBy(rules, site), page: null, showClock: false, offline: true };
+  return { site, blocked: !!blockedBy(rules, site), page: null, showClock: false, offline: true, unpaired };
 }
 
 /** The active tab, for switches between tabs and windows: pages beat on their own every few seconds. */
