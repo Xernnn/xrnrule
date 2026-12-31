@@ -211,9 +211,9 @@ server passes changes between them, usually within seconds.
 Websites are blocked by the browser extension, so it has to be in every browser you use:
 
 - **Pair** it once on each device: laptop page → **Settings → Pairing**; phone →
-  **Settings → Browser extension**. From 1 January 2027 an extension that was never paired is
-  refused, and then blocks every site with a rule. A device with none paired says so in the week
-  before.
+  **Settings → Browser extension**. An extension that isn't paired blocks every site with a rule.
+  A laptop browser that loses its pairing is paired again by itself, in a tab that opens; the phone
+  has **Pair** on the block screen.
 - Allow it in private windows, or they aren't covered.
 - **Block other browsers** closes browsers that don't have it.
 

@@ -367,8 +367,18 @@ fun WebsiteMonitor.tracking(context: Context): WebsiteTracking = when {
 class ExtensionWebsiteMonitor(private val context: Context, wall: () -> Long) : WebsiteMonitor {
     private val prefs = context.getSharedPreferences("extension", Context.MODE_PRIVATE)
 
-    /** I56: the keys handed to the extension's browser, in this app's own preferences. */
-    val pairing = PhonePairing(context.getSharedPreferences("pairing", Context.MODE_PRIVATE), wall, mono = SystemClock::elapsedRealtime)
+    /** I49: how long the extension has been silent in its own browser. */
+    val homeSilence = ExtensionSilence()
+
+    /**
+     * I56: the keys handed to the extension's browser, in this app's own preferences. Its first
+     * call with one is the extension speaking there, as naming a site is: it lands on its own page,
+     * which is none, and was covered ten seconds later as a browser without the extension.
+     */
+    val pairing = PhonePairing(
+        context.getSharedPreferences("pairing", Context.MODE_PRIVATE), wall,
+        mono = SystemClock::elapsedRealtime, onPaired = homeSilence::spoke,
+    )
 
     /**
      * Pairs the extension (I56): a new key, sent in a link to the extension's browser only (Quetta

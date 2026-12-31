@@ -80,6 +80,9 @@ object ExtensionPairing {
         return "Every site with a rule closes on ${day.dayOfMonth} ${day.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)}"
     }
 
+    /** The same once it has ended, or in any browser refused: the extension closes them itself (I48). */
+    const val CLOSED_TEXT = "Every site with a rule is closed"
+
     /** A new key to hand to a browser: the one waiting before it is dropped, as are keys past [MAX_KEYS]. */
     fun issue(state: State, nowWall: Long, random: SecureRandom = SecureRandom()): Pair<State, Key> {
         fun hex(bytes: Int) = hex(ByteArray(bytes).also(random::nextBytes))

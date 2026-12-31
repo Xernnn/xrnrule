@@ -30,7 +30,6 @@ import com.xern.xrnrule.app.data.isGranted
 import android.os.SystemClock
 import com.xern.xrnrule.app.web.Browsers
 import com.xern.xrnrule.app.web.Sighting
-import com.xern.xrnrule.app.web.ExtensionSilence
 import com.xern.xrnrule.app.web.SiteSightings
 import com.xern.xrnrule.app.web.VideoFollow
 import com.xern.xrnrule.domain.BlockEvent
@@ -39,6 +38,7 @@ import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.BlockTexts
 import com.xern.xrnrule.domain.Effect
 import com.xern.xrnrule.domain.ExtensionApi
+import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.LapseNotices
 import com.xern.xrnrule.domain.OverrideRejection
 import com.xern.xrnrule.domain.Sites
@@ -91,8 +91,6 @@ class BlockerForegroundService : LifecycleService() {
     /** I49: the browser in front, if it's one that can't block sites and has to stay closed. */
     private val otherBrowser = MutableStateFlow<String?>(null)
 
-    /** I49: the extension silent in its own browser in front, across returns. */
-    private val homeSilence = ExtensionSilence()
     private var usageDetector: UsageStatsDetector? = null
     private val awake = MutableStateFlow(true)
 
@@ -488,7 +486,7 @@ class BlockerForegroundService : LifecycleService() {
         inFront?.takeIf { (_, since) -> SiteSightings.voice.namedSiteSince(since + BROWSER_SETTLE_MS) }
             ?.let { (pkg, _) ->
                 container.websites.extensionBrowser = pkg
-                homeSilence.spoke()
+                container.websites.homeSilence.spoke()
             }
         // I49: a browser that can't block sites, once one that can is known.
         val other = inFront?.takeIf { (pkg, since) ->
@@ -500,9 +498,9 @@ class BlockerForegroundService : LifecycleService() {
         // minutes in all (turned off, or a private tab it may not run in): from then on it gets
         // the same few seconds in front each time, which is where the extension gets fixed.
         val home = container.websites.extensionBrowser
-        homeSilence.look(silentBrowser != null && silentBrowser == home, SystemClock.elapsedRealtime())
+        container.websites.homeSilence.look(silentBrowser != null && silentBrowser == home, SystemClock.elapsedRealtime())
         val homeShielded = inFront?.takeIf { (pkg, since) ->
-            pkg == home && homeSilence.spent && SystemClock.elapsedRealtime() - since >= EXTENSION_GRACE_MS &&
+            pkg == home && container.websites.homeSilence.spent && SystemClock.elapsedRealtime() - since >= EXTENSION_GRACE_MS &&
                 !inCustomTab() && ExtensionApi.otherBrowsersMatter(world, container.clock)
         }?.first
         otherBrowser.value = other ?: homeShielded
@@ -517,12 +515,13 @@ class BlockerForegroundService : LifecycleService() {
         val loopUnreachable = loopStuck && container.loop.unreachable.value
         // The phone turns this off at every install, and nothing else shows until a kill goes unrepaired.
         val autostartOff = world.blocks.isNotEmpty() && OemAutostart.enabled(this) == false
-        // I56: from 1 January 2027 an extension never paired is refused, and then closes every site with a rule.
+        // I56: refused for not being paired, the extension closes every site with a rule.
         val monitor = container.websites
-        val pairSoon = monitor.pairing.pairSoon && monitor.isEnabled(this) &&
+        val toPair = monitor.pairing.toPair && monitor.isEnabled(this) &&
             world.blocks.any { it.inForce && it.hasSites && world.appliesHere(it) }
+        val closesOn = ExtensionPairing.closesText(container.clock.zone()).takeIf { monitor.pairing.pairSoon }
         val notPaired = monitor.pairing.refusedLately()
-        val health = "${missing.joinToString()}|$sitesOff|$silentBrowser|$blocksStuck|$habitsStuck|$loopStuck|$loopUnreachable|$autostartOff|$pairSoon|$notPaired"
+        val health = "${missing.joinToString()}|$sitesOff|$silentBrowser|$blocksStuck|$habitsStuck|$loopStuck|$loopUnreachable|$autostartOff|$toPair|$closesOn|$notPaired"
         if (health == lastHealth) return
         lastHealth = health
 
@@ -551,8 +550,8 @@ class BlockerForegroundService : LifecycleService() {
             notifications.cancel(Notifications.ALERT_AUTOSTART_OFF)
         }
 
-        if (pairSoon) {
-            notifications.notPaired(appLabel(monitor.pairingBrowser), container.clock.zone())
+        if (toPair) {
+            notifications.notPaired(appLabel(monitor.pairingBrowser), closesOn ?: ExtensionPairing.CLOSED_TEXT)
         } else {
             notifications.cancel(Notifications.ALERT_NOT_PAIRED)
         }
@@ -566,20 +565,18 @@ class BlockerForegroundService : LifecycleService() {
                 "Turn on ${missing.joinToString(" and ") { "\"${it.label}\"" }} for xrnrule. Tap to fix.",
             )
         }
-        if (sitesOff && silentBrowser != null) {
+        val atHome = home == null || home == silentBrowser
+        // Refused, the extension has every site with a rule closed there: the notice above, not this one.
+        if (sitesOff && silentBrowser != null && !(notPaired && atHome)) {
             val name = appLabel(silentBrowser)
-            val home = container.websites.extensionBrowser
             notifications.alert(
                 Notifications.ALERT_WEBSITES_OFF,
                 "Sites aren't blocked in $name",
-                if (notPaired && (home == null || home == silentBrowser)) {
-                    "The xrnrule extension in $name isn't paired with this phone. Tap to pair it."
-                } else if (home == null || home == silentBrowser) {
+                if (atHome) {
                     "The xrnrule extension in $name isn't answering. Turn it on in $name's extensions page."
                 } else {
                     "Only ${appLabel(home)} has the xrnrule extension. Use it for the sites you block."
                 },
-                tap = if (notPaired) notifications.openPairing() else notifications.openApp(),
             )
         } else {
             notifications.cancel(Notifications.ALERT_WEBSITES_OFF)

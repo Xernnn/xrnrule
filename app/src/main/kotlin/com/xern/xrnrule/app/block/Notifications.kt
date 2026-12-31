@@ -17,11 +17,9 @@ import com.xern.xrnrule.domain.BlockEngine
 import com.xern.xrnrule.domain.BlockState
 import com.xern.xrnrule.domain.Clock
 import com.xern.xrnrule.domain.ClockKind
-import com.xern.xrnrule.domain.ExtensionPairing
 import com.xern.xrnrule.domain.Lapse
 import com.xern.xrnrule.domain.World
 import com.xern.xrnrule.domain.appliesHere
-import java.time.ZoneId
 
 /**
  * The service's notifications: the ongoing status line that keeps it in the foreground (what's
@@ -218,11 +216,11 @@ class Notifications(private val context: Context) {
         ongoing = true,
     )
 
-    /** I56: [browser] was never paired and soon has to be. Stays until it is; a tap opens where. */
-    fun notPaired(browser: String, zone: ZoneId) = alert(
+    /** I56: [browser] isn't paired, and [closes] says what that does. Stays until it is; a tap opens where. */
+    fun notPaired(browser: String, closes: String) = alert(
         ALERT_NOT_PAIRED,
         "$browser isn't paired",
-        ExtensionPairing.closesText(zone),
+        closes,
         tap = openPairing(),
         ongoing = true,
     )
