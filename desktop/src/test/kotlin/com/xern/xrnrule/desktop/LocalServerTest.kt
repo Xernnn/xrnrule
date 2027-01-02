@@ -378,7 +378,10 @@ class LocalServerTest {
         assertFalse("not asked yet", wanted("manga.example"))
         send("manga.example")
         assertEquals(404, d.get("/api/icon?key=site:manga.example", xrnrule = false)) // asks the site, which gives none
-        assertTrue(File(d.icons, "manga.example.miss").exists())
+        val missed = File(d.icons, "manga.example.miss") // written beside the answer, so maybe after it
+        val giveUp = System.nanoTime() + 5_000_000_000
+        while (!missed.exists() && System.nanoTime() < giveUp) Thread.sleep(10)
+        assertTrue(missed.exists())
         assertTrue(wanted("manga.example/title/1"))
         assertFalse("a subdomain's logo can be another", wanted("forum.manga.example"))
         assertFalse(wanted("unnamed.example"))

@@ -234,15 +234,3 @@ fun andList(names: List<String>): String = when (names.size) {
 /** Time left in a block's unlock (or use left, for a self-paced one, I41), 0 if it has none. */
 fun sessionLeftMs(world: World, blockId: String, clock: Clock): Long =
     world.sessions[blockId]?.leftMs(clock) ?: 0
-
-/** "1h 14m", "25m", "40s": a compact countdown for the card's corner. */
-fun compactDuration(ms: Long): String {
-    val s = (ms / 1000).coerceAtLeast(0)
-    val h = s / 3600
-    val m = (s % 3600) / 60
-    return when {
-        h > 0 -> "${h}h ${m}m"
-        m > 0 -> "${m}m"
-        else -> "${s}s"
-    }
-}

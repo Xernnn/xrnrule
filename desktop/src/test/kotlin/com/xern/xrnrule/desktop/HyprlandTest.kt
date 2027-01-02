@@ -247,7 +247,7 @@ class HyprlandTest {
             bus.calls.clear()
             hypr.clients = """[{"address": "0xaaa", "class": "zen", "pid": 10}]"""
             hypr.dropListeners()
-            waitFor("the second listing") { connections == 2 && bus.calls.size >= 4 }
+            waitFor("the second listing") { connections == 2 && bus.calls.size >= 4 && hypr.listening == 1 }
             assertEquals(listOf("Activated  0", "Removed 10", "Added zen 10", "Activated zen 10"), bus.calls.toList())
 
             // A window gone from a listing without its close event (missed) is gone with its process.

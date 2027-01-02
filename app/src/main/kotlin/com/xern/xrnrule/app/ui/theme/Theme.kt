@@ -167,15 +167,6 @@ object StatusPalette {
 }
 
 /**
- * Single-series data colour for charts: the green, which sits in the lightness band for marks
- * on both card surfaces (#FFFFFF / #2B2B30) with >= 3:1 contrast.
- */
-object ChartPalette {
-    val seriesLight = GreenLight
-    val seriesDark = Green
-}
-
-/**
  * xrnrule's orange (its tile): the one colour for single-series data, in both themes: the
  * heatmap's ramp, a lone bar series, a limit's meter until it nears the limit. The web pages'
  * `--data`.
