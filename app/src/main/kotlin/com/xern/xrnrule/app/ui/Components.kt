@@ -46,8 +46,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -85,7 +83,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xern.xrnrule.app.R
 import com.xern.xrnrule.app.XrnruleApp
-import com.xern.xrnrule.app.ui.theme.ChartPalette
 import com.xern.xrnrule.app.ui.theme.Tones
 import com.xern.xrnrule.app.ui.theme.TonesDark
 import com.xern.xrnrule.app.ui.theme.TonesLight
@@ -146,10 +143,6 @@ fun statusStyleFor(state: BlockState): StatusStyle {
     }
 }
 
-@Composable
-fun chartSeriesColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminanceIsDark()) ChartPalette.seriesDark else ChartPalette.seriesLight
-
 /** The muted colours of small marks ([Tones]) for the theme in use. */
 @Composable
 fun tones(): Tones = if (MaterialTheme.colorScheme.background.luminanceIsDark()) TonesDark else TonesLight
@@ -173,11 +166,6 @@ fun summarizeNames(names: List<String>, empty: String): String {
         2 -> "${names[0]} + ${names[1]}"
         else -> "${names[0]} + ${names.size - 1} more"
     }
-}
-
-fun formatMs(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
 // ---- page furniture -------------------------------------------------------------------
@@ -225,30 +213,6 @@ fun BrandTile(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 @Composable
 fun LoopTile(modifier: Modifier = Modifier, size: Dp = 28.dp) {
     Image(painterResource(R.drawable.tile_xrnloop), contentDescription = "xrnloop", modifier = modifier.size(size))
-}
-
-/**
- * [TopAppBar] with its container colour pinned to the screen background instead of the
- * default surface tone, so there's no visible seam between the bar and the scrolling content
- * underneath it.
- */
-@Composable
-fun HFTopAppBar(
-    title: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
-    navigationIcon: @Composable () -> Unit = {},
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    TopAppBar(
-        title = title,
-        modifier = modifier,
-        navigationIcon = navigationIcon,
-        actions = actions,
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.background,
-        ),
-    )
 }
 
 /**
@@ -516,17 +480,6 @@ fun SwitchRow(
     ) {
         XSwitch(checked = checked, onCheckedChange = { onCheckedChange(it) }, enabled = enabled)
     }
-}
-
-/** A grey explanation line under a group. */
-@Composable
-fun FootNote(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-    )
 }
 
 // ---- habit rows ---------------------------------------------------------------------
@@ -853,48 +806,6 @@ fun StatusChip(label: String, icon: ImageVector, tone: BlockState, modifier: Mod
     ) {
         Icon(icon, contentDescription = null, tint = style.content, modifier = Modifier.size(14.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = style.content)
-    }
-}
-
-@Composable
-fun EmptyState(
-    icon: ImageVector,
-    title: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-        )
-        Spacer(Modifier.height(16.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
-fun KeyValueRow(key: String, value: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(key, style = MaterialTheme.typography.bodyLarge)
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-fun BigStat(value: String, label: String, modifier: Modifier = Modifier) {
-    HFCard(modifier) {
-        Text(value, style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
